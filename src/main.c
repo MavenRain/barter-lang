@@ -11,7 +11,7 @@
 #include "front/lower.h"
 #include "target.h"
 
-#define ARENA_LIMIT_BYTES ((size_t)1 << 31) /* 1 << 30 before S8c u3b (Q-S8c-12 (a)): the u3b domain load adds 65 MB to each row; fpPtGuest rows 5 and 6 take 1.11 GB */
+#define ARENA_LIMIT_BYTES ((size_t)5 << 30) /* 1 << 32 before S8c2 u6 (Q-S8c2-u6-7 (a)): the FA verifier row stopped at 4 GiB; 1 << 31 before S8c2 u4 (ruling A): the FA delta row (one feInv) stopped at 2 GB; 1 << 30 before S8c u3b (Q-S8c-12 (a)): the u3b domain load adds 65 MB to each row; fpPtGuest rows 5 and 6 take 1.11 GB */
 
 typedef enum {
   CMD_CHECK,

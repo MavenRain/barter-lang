@@ -1524,6 +1524,314 @@ family Reason := badProof | badShare | expired | reused | badPair | belowFloor |
 -- A verdict is accept with a value or reject with a reason. The value
 -- field is vdVal, because vdOk is the name of a law of S6.
 family Verdict (A : Type 0) := accept (vdVal : A) | reject (vdWhy : Reason)
+-- The honk proof codec (S8c2). A proof is a list of Words in stream order:
+-- 8 Words make one 256-bit value, the top Word first. elim calculates the
+-- induction value of each tail before the case, thus each def here is one
+-- fold with a function result. Do not read a head with one elim for each
+-- Word: the cost grows as a power of the length.
+family WL := wlNil | wlCons (wlHead : Word) (wlTail : WL)
+family FeL := flNil | flCons (flHead : Fe) (flTail : FeL)
+family PtL := ptlNil | ptlCons (ptlHead : Pt1) (ptlTail : PtL)
+-- wlShift a w moves each limb of a one place up and puts w in the low limb.
+def wlShift : Fe -> Word -> Fe :=
+  fun (a : Fe) (w : Word) => fe w (fe0 a) (fe1 a) (fe2 a) (fe3 a) (fe4 a) (fe5 a) (fe6 a)
+-- flPush x v puts x at the head of the list of an accept.
+def flPush : Fe -> Verdict FeL -> Verdict FeL :=
+  fun (x : Fe) (v : Verdict FeL) =>
+    elim (fun (u : Verdict FeL) => Verdict FeL) (fun (r : FeL) => accept FeL (flCons x r)) (fun (w : Reason) => reject FeL w) v
+-- wlFesOn r l puts the 256-bit values of l before the values of r. The
+-- values are not reduced and not in Montgomery form. A length that is not
+-- a multiple of 8 gives reject (no partial read).
+def wlFesOn : Verdict FeL -> WL -> Verdict FeL :=
+  fun (r : Verdict FeL) (l : WL) => elim (fun (k : WL) => Fe -> Word -> Verdict FeL)
+    (fun (a : Fe) (n : Word) => either (fun (u : Unit) => reject FeL badProof) (fun (u : Unit) => r) (wEq n 0w))
+    (fun (w : Word) (t : WL) (ih : Fe -> Word -> Verdict FeL) => fun (a : Fe) (n : Word) =>
+      either (fun (u : Unit) => ih (wlShift a w) (wAdd n 1w)) (fun (u : Unit) => flPush (wlShift a w) (ih feZero 0w)) (wEq n 7w)) l feZero 0w
+-- wlFes l is the list of the 256-bit values of l.
+def wlFes : WL -> Verdict FeL :=
+  fun (l : WL) => wlFesOn (accept FeL flNil) l
+-- A chunk list holds a long Word list as short Word lists: the evaluation
+-- of wlFesOn nests 2 levels for each Word of one list, and the evaluator
+-- has a depth limit. wllFes c is the list of the 256-bit values of the
+-- chunks of c. Each chunk must hold a multiple of 8 Words.
+family WLL := wllNil | wllCons (wllHead : WL) (wllTail : WLL)
+def wllFes : WLL -> Verdict FeL :=
+  fun (c : WLL) => elim (fun (k : WLL) => Verdict FeL) (accept FeL flNil)
+    (fun (h : WL) (t : WLL) (ih : Verdict FeL) => wlFesOn ih h) c
+-- ptOnCurveBy mul md p is ptOnCurve md p with the product mul (mul is the
+-- Montgomery product of md).
+def ptOnCurveBy : (Fe -> Fe -> Fe) -> FeMod -> Pt1 -> Sum Unit Unit :=
+  fun (mul : Fe -> Fe -> Fe) (md : FeMod) (p : Pt1) =>
+    feAll (feLt (ptX p) (modM md)) (fun (u : Unit) => feAll (feLt (ptY p) (modM md)) (fun (u1 : Unit) =>
+    either (fun (u2 : Unit) => feEq (mul (ptY p) (ptY p)) (feAdd md (mul (mul (ptX p) (ptX p)) (ptX p)) (feAdd md (feAdd md (modR1 md) (modR1 md)) (modR1 md))))
+      (fun (u2 : Unit) => feYes) (ptIsInf p)))
+-- The kinds of a value of the proof. hkLimb: a limb of the pairing points,
+-- less than 2^136 (even place) or 2^120 (odd place), not changed. hkPt: one
+-- coordinate of a G1 point, x then y, each less than q; the point must be
+-- on the curve; (0, 0) is the identity. hkFr: a scalar less than r. The
+-- point and the scalar go to Montgomery form.
+family HkKind := hkLimb | hkPt | hkFr
+-- A shape is the layout of a proof: hsRun k n s is n values of the kind k,
+-- then s. n is not zero. n is even for hkLimb and hkPt.
+family HkShape := hsEnd | hsRun (hsKind : HkKind) (hsN : Word) (hsNext : HkShape)
+-- The decoded proof: the limbs, the points and the scalars, each list in
+-- stream order.
+family HkDec := hkDec (hkLimbs : FeL) (hkPts : PtL) (hkFrs : FeL)
+def hkB136 : Fe := fe 0w 0w 0w 0w 0x00000100w 0w 0w 0w
+def hkB120 : Fe := fe 0w 0w 0w 0x01000000w 0w 0w 0w 0w
+-- The state of the decode. The decode reads the values from the last to
+-- the first. hkStDec is the decoded values after the place. hkStShape is
+-- the layout of the values before the place, in the opposite order. hkStY
+-- is the y coordinate that waits for its x coordinate.
+family HkSt := hkSt (hkStDec : HkDec) (hkStShape : HkShape) (hkStY : Fe)
+-- hsRevOn a s puts the runs of s in the opposite order before the runs of a.
+def hsRevOn : HkShape -> HkShape -> HkShape :=
+  fun (a : HkShape) (s : HkShape) => elim (fun (j : HkShape) => HkShape -> HkShape) (fun (b : HkShape) => b)
+    (fun (k : HkKind) (n : Word) (nx : HkShape) (ih : HkShape -> HkShape) => fun (b : HkShape) => ih (hsRun k n b)) s a
+-- hkIf s k is k unit when s is inr unit, else reject badProof.
+def hkIf : Sum Unit Unit -> (Unit -> Verdict HkSt) -> Verdict HkSt :=
+  fun (s : Sum Unit Unit) (k : Unit -> Verdict HkSt) => either (fun (u : Unit) => reject HkSt badProof) k s
+def hkPutLimb : Fe -> HkDec -> HkDec :=
+  fun (x : Fe) (d : HkDec) => hkDec (flCons x (hkLimbs d)) (hkPts d) (hkFrs d)
+def hkPutPt : Pt1 -> HkDec -> HkDec :=
+  fun (x : Pt1) (d : HkDec) => hkDec (hkLimbs d) (ptlCons x (hkPts d)) (hkFrs d)
+def hkPutFr : Fe -> HkDec -> HkDec :=
+  fun (x : Fe) (d : HkDec) => hkDec (hkLimbs d) (hkPts d) (flCons x (hkFrs d))
+-- hsDec k n s is the shape after one value of the run hsRun k n s.
+def hsDec : HkKind -> Word -> HkShape -> HkShape :=
+  fun (k : HkKind) (n : Word) (s : HkShape) => either (fun (u : Unit) => hsRun k (wSub n 1w) s) (fun (u : Unit) => s) (wEq n 1w)
+-- hkOne x k ev s d y decodes the value x of the kind k and puts it before
+-- the values of d. ev is 1w at an even place of the run (a limb less than
+-- 2^136, or an x coordinate). y is the y coordinate when x is an x
+-- coordinate. s is the layout of the values before x.
+def hkOne : Fe -> HkKind -> Word -> HkShape -> HkDec -> Fe -> Verdict HkSt :=
+  fun (x : Fe) (k : HkKind) (ev : Word) (s : HkShape) (d : HkDec) (y : Fe) =>
+    elim (fun (j : HkKind) => Unit -> Verdict HkSt)
+      (fun (u : Unit) => hkIf (feLt x (either (fun (v : Unit) => hkB120) (fun (v : Unit) => hkB136) (wEq ev 1w))) (fun (v : Unit) => accept HkSt (hkSt (hkPutLimb x d) s y)))
+      (fun (u : Unit) => hkIf (feLt x (modM fpMod)) (fun (v : Unit) =>
+        either (fun (v1 : Unit) => accept HkSt (hkSt d s x))
+          (fun (v1 : Unit) => (fun (q : Pt1) => hkIf (ptOnCurveBy f2FeMulC fpMod q) (fun (v2 : Unit) => accept HkSt (hkSt (hkPutPt q d) s feZero))) (pt1 (f2FeMulC x (modR2 fpMod)) (f2FeMulC y (modR2 fpMod))))
+          (wEq ev 1w)))
+      (fun (u : Unit) => hkIf (feLt x (modM frMod)) (fun (v : Unit) => accept HkSt (hkSt (hkPutFr (feMulC frMod x (modR2 frMod)) d) s y)))
+      k unit
+-- hkStep x t decodes x, the value before the place of the state t. The
+-- count of a run from its end is odd at an even place. A value before the
+-- start of the layout gives reject.
+def hkStep : Fe -> HkSt -> Verdict HkSt :=
+  fun (x : Fe) (t : HkSt) =>
+    elim (fun (j : HkShape) => Unit -> Verdict HkSt)
+      (fun (u : Unit) => reject HkSt badProof)
+      (fun (k : HkKind) (n : Word) (nx : HkShape) (ih : Unit -> Verdict HkSt) => fun (u : Unit) => hkOne x k (wAnd n 1w) (hsDec k n nx) (hkStDec t) (hkStY t))
+      (hkStShape t) unit
+-- hkGo s l decodes the value list l from its last value to its first. s is
+-- the layout in the opposite order. The result of the fold is data: the
+-- evaluation nests 1 level for each value.
+def hkGo : HkShape -> FeL -> Verdict HkSt :=
+  fun (s : HkShape) (l : FeL) => elim (fun (k : FeL) => Verdict HkSt) (accept HkSt (hkSt (hkDec flNil ptlNil flNil) s feZero))
+    (fun (x : Fe) (t : FeL) (ih : Verdict HkSt) => elim (fun (u : Verdict HkSt) => Verdict HkSt) (fun (a : HkSt) => hkStep x a) (fun (w : Reason) => reject HkSt w) ih) l
+-- hkDone v is the decoded proof of the state of v when no layout stays
+-- before the place, else reject (a short list).
+def hkDone : Verdict HkSt -> Verdict HkDec :=
+  fun (v : Verdict HkSt) => elim (fun (u : Verdict HkSt) => Verdict HkDec)
+    (fun (t : HkSt) => elim (fun (j : HkShape) => Verdict HkDec) (accept HkDec (hkStDec t))
+      (fun (k : HkKind) (n : Word) (nx : HkShape) (ih : Verdict HkDec) => reject HkDec badProof) (hkStShape t))
+    (fun (w : Reason) => reject HkDec w) v
+-- hkOfFes s v is the decoded proof of the value list v with the layout s.
+def hkOfFes : HkShape -> Verdict FeL -> Verdict HkDec :=
+  fun (s : HkShape) (v : Verdict FeL) =>
+    elim (fun (u : Verdict FeL) => Verdict HkDec) (fun (f : FeL) => hkDone (hkGo (hsRevOn hsEnd s) f)) (fun (w : Reason) => reject HkDec w) v
+-- hkDecode s l is the decoded proof of the Word list l with the layout s.
+def hkDecode : HkShape -> WL -> Verdict HkDec :=
+  fun (s : HkShape) (l : WL) => hkOfFes s (wlFes l)
+-- hkDecodeAll s c is the decoded proof of the chunk list c with the layout
+-- s.
+def hkDecodeAll : HkShape -> WLL -> Verdict HkDec :=
+  fun (s : HkShape) (c : WLL) => hkOfFes s (wllFes c)
+-- hkProofShape n is the layout of a ZK honk proof with log circuit size n.
+-- The counts are counts of values (a point is 2 values): 8 limbs, 20
+-- coordinates, 9 n + 44 scalars, 2 n + 2 coordinates, n + 4 scalars and 4
+-- coordinates.
+def hkProofShape : Word -> HkShape :=
+  fun (n : Word) => hsRun hkLimb 8w (hsRun hkPt 20w (hsRun hkFr (wAdd (wMul 9w n) 44w)
+    (hsRun hkPt (wAdd (wAdd n n) 2w) (hsRun hkFr (wAdd n 4w) (hsRun hkPt 4w hsEnd)))))
+-- hkVkShape is the layout of a verification key: 3 header numbers, each as a
+-- scalar less than r, then 28 G1 points.
+def hkVkShape : HkShape := hsRun hkFr 3w (hsRun hkPt 56w hsEnd)
+-- The keccak sponge on a Word list (S8c2). The Words are in stream order,
+-- 4 bytes for each Word, the top byte first. 2 Words make one lane (kcLane)
+-- and 34 Words make one block of 136 bytes.
+-- kcXorAt s i m is s with m in the xor of lane i, for i from 0 to 16. An
+-- index above 16 goes to lane 16.
+def kcXorAt : KState -> Word -> Lane -> KState :=
+  fun (s : KState) (i : Word) (m : Lane) =>
+    either (fun (u0 : Unit) => either (fun (u1 : Unit) => either (fun (u2 : Unit) => either (fun (u3 : Unit) => either (fun (u4 : Unit) => either (fun (u5 : Unit) => either (fun (u6 : Unit) => either (fun (u7 : Unit) => either (fun (u8 : Unit) => either (fun (u9 : Unit) => either (fun (u10 : Unit) => either (fun (u11 : Unit) => either (fun (u12 : Unit) => either (fun (u13 : Unit) => either (fun (u14 : Unit) => either (fun (u15 : Unit) =>
+      kstate (ks0 s) (ks1 s) (ks2 s) (ks3 s) (ks4 s) (ks5 s) (ks6 s) (ks7 s) (ks8 s) (ks9 s) (ks10 s) (ks11 s) (ks12 s) (ks13 s) (ks14 s) (ks15 s) (lnXor (ks16 s) m) (ks17 s) (ks18 s) (ks19 s) (ks20 s) (ks21 s) (ks22 s) (ks23 s) (ks24 s))
+      (fun (u15 : Unit) => kstate (ks0 s) (ks1 s) (ks2 s) (ks3 s) (ks4 s) (ks5 s) (ks6 s) (ks7 s) (ks8 s) (ks9 s) (ks10 s) (ks11 s) (ks12 s) (ks13 s) (ks14 s) (lnXor (ks15 s) m) (ks16 s) (ks17 s) (ks18 s) (ks19 s) (ks20 s) (ks21 s) (ks22 s) (ks23 s) (ks24 s)) (wEq i 15w))
+      (fun (u14 : Unit) => kstate (ks0 s) (ks1 s) (ks2 s) (ks3 s) (ks4 s) (ks5 s) (ks6 s) (ks7 s) (ks8 s) (ks9 s) (ks10 s) (ks11 s) (ks12 s) (ks13 s) (lnXor (ks14 s) m) (ks15 s) (ks16 s) (ks17 s) (ks18 s) (ks19 s) (ks20 s) (ks21 s) (ks22 s) (ks23 s) (ks24 s)) (wEq i 14w))
+      (fun (u13 : Unit) => kstate (ks0 s) (ks1 s) (ks2 s) (ks3 s) (ks4 s) (ks5 s) (ks6 s) (ks7 s) (ks8 s) (ks9 s) (ks10 s) (ks11 s) (ks12 s) (lnXor (ks13 s) m) (ks14 s) (ks15 s) (ks16 s) (ks17 s) (ks18 s) (ks19 s) (ks20 s) (ks21 s) (ks22 s) (ks23 s) (ks24 s)) (wEq i 13w))
+      (fun (u12 : Unit) => kstate (ks0 s) (ks1 s) (ks2 s) (ks3 s) (ks4 s) (ks5 s) (ks6 s) (ks7 s) (ks8 s) (ks9 s) (ks10 s) (ks11 s) (lnXor (ks12 s) m) (ks13 s) (ks14 s) (ks15 s) (ks16 s) (ks17 s) (ks18 s) (ks19 s) (ks20 s) (ks21 s) (ks22 s) (ks23 s) (ks24 s)) (wEq i 12w))
+      (fun (u11 : Unit) => kstate (ks0 s) (ks1 s) (ks2 s) (ks3 s) (ks4 s) (ks5 s) (ks6 s) (ks7 s) (ks8 s) (ks9 s) (ks10 s) (lnXor (ks11 s) m) (ks12 s) (ks13 s) (ks14 s) (ks15 s) (ks16 s) (ks17 s) (ks18 s) (ks19 s) (ks20 s) (ks21 s) (ks22 s) (ks23 s) (ks24 s)) (wEq i 11w))
+      (fun (u10 : Unit) => kstate (ks0 s) (ks1 s) (ks2 s) (ks3 s) (ks4 s) (ks5 s) (ks6 s) (ks7 s) (ks8 s) (ks9 s) (lnXor (ks10 s) m) (ks11 s) (ks12 s) (ks13 s) (ks14 s) (ks15 s) (ks16 s) (ks17 s) (ks18 s) (ks19 s) (ks20 s) (ks21 s) (ks22 s) (ks23 s) (ks24 s)) (wEq i 10w))
+      (fun (u9 : Unit) => kstate (ks0 s) (ks1 s) (ks2 s) (ks3 s) (ks4 s) (ks5 s) (ks6 s) (ks7 s) (ks8 s) (lnXor (ks9 s) m) (ks10 s) (ks11 s) (ks12 s) (ks13 s) (ks14 s) (ks15 s) (ks16 s) (ks17 s) (ks18 s) (ks19 s) (ks20 s) (ks21 s) (ks22 s) (ks23 s) (ks24 s)) (wEq i 9w))
+      (fun (u8 : Unit) => kstate (ks0 s) (ks1 s) (ks2 s) (ks3 s) (ks4 s) (ks5 s) (ks6 s) (ks7 s) (lnXor (ks8 s) m) (ks9 s) (ks10 s) (ks11 s) (ks12 s) (ks13 s) (ks14 s) (ks15 s) (ks16 s) (ks17 s) (ks18 s) (ks19 s) (ks20 s) (ks21 s) (ks22 s) (ks23 s) (ks24 s)) (wEq i 8w))
+      (fun (u7 : Unit) => kstate (ks0 s) (ks1 s) (ks2 s) (ks3 s) (ks4 s) (ks5 s) (ks6 s) (lnXor (ks7 s) m) (ks8 s) (ks9 s) (ks10 s) (ks11 s) (ks12 s) (ks13 s) (ks14 s) (ks15 s) (ks16 s) (ks17 s) (ks18 s) (ks19 s) (ks20 s) (ks21 s) (ks22 s) (ks23 s) (ks24 s)) (wEq i 7w))
+      (fun (u6 : Unit) => kstate (ks0 s) (ks1 s) (ks2 s) (ks3 s) (ks4 s) (ks5 s) (lnXor (ks6 s) m) (ks7 s) (ks8 s) (ks9 s) (ks10 s) (ks11 s) (ks12 s) (ks13 s) (ks14 s) (ks15 s) (ks16 s) (ks17 s) (ks18 s) (ks19 s) (ks20 s) (ks21 s) (ks22 s) (ks23 s) (ks24 s)) (wEq i 6w))
+      (fun (u5 : Unit) => kstate (ks0 s) (ks1 s) (ks2 s) (ks3 s) (ks4 s) (lnXor (ks5 s) m) (ks6 s) (ks7 s) (ks8 s) (ks9 s) (ks10 s) (ks11 s) (ks12 s) (ks13 s) (ks14 s) (ks15 s) (ks16 s) (ks17 s) (ks18 s) (ks19 s) (ks20 s) (ks21 s) (ks22 s) (ks23 s) (ks24 s)) (wEq i 5w))
+      (fun (u4 : Unit) => kstate (ks0 s) (ks1 s) (ks2 s) (ks3 s) (lnXor (ks4 s) m) (ks5 s) (ks6 s) (ks7 s) (ks8 s) (ks9 s) (ks10 s) (ks11 s) (ks12 s) (ks13 s) (ks14 s) (ks15 s) (ks16 s) (ks17 s) (ks18 s) (ks19 s) (ks20 s) (ks21 s) (ks22 s) (ks23 s) (ks24 s)) (wEq i 4w))
+      (fun (u3 : Unit) => kstate (ks0 s) (ks1 s) (ks2 s) (lnXor (ks3 s) m) (ks4 s) (ks5 s) (ks6 s) (ks7 s) (ks8 s) (ks9 s) (ks10 s) (ks11 s) (ks12 s) (ks13 s) (ks14 s) (ks15 s) (ks16 s) (ks17 s) (ks18 s) (ks19 s) (ks20 s) (ks21 s) (ks22 s) (ks23 s) (ks24 s)) (wEq i 3w))
+      (fun (u2 : Unit) => kstate (ks0 s) (ks1 s) (lnXor (ks2 s) m) (ks3 s) (ks4 s) (ks5 s) (ks6 s) (ks7 s) (ks8 s) (ks9 s) (ks10 s) (ks11 s) (ks12 s) (ks13 s) (ks14 s) (ks15 s) (ks16 s) (ks17 s) (ks18 s) (ks19 s) (ks20 s) (ks21 s) (ks22 s) (ks23 s) (ks24 s)) (wEq i 2w))
+      (fun (u1 : Unit) => kstate (ks0 s) (lnXor (ks1 s) m) (ks2 s) (ks3 s) (ks4 s) (ks5 s) (ks6 s) (ks7 s) (ks8 s) (ks9 s) (ks10 s) (ks11 s) (ks12 s) (ks13 s) (ks14 s) (ks15 s) (ks16 s) (ks17 s) (ks18 s) (ks19 s) (ks20 s) (ks21 s) (ks22 s) (ks23 s) (ks24 s)) (wEq i 1w))
+      (fun (u0 : Unit) => kstate (lnXor (ks0 s) m) (ks1 s) (ks2 s) (ks3 s) (ks4 s) (ks5 s) (ks6 s) (ks7 s) (ks8 s) (ks9 s) (ks10 s) (ks11 s) (ks12 s) (ks13 s) (ks14 s) (ks15 s) (ks16 s) (ks17 s) (ks18 s) (ks19 s) (ks20 s) (ks21 s) (ks22 s) (ks23 s) (ks24 s)) (wEq i 0w)
+-- A KSp is the state of the sponge: the keccak state, the first Word of a
+-- lane that is not full, and the count of the Words in the block (0 to 33).
+family KSp := ksp (kspS : KState) (kspP : Word) (kspN : Word)
+def kspZero : KSp := ksp ksZero 0w 0w
+-- kcPut a w puts the Word w into the sponge. With an even count the sponge
+-- holds w. With an odd count the held Word and w make a lane, and the lane
+-- goes into the xor of the state. Word 34 of a block does keccakF.
+def kcPut : KSp -> Word -> KSp :=
+  fun (a : KSp) (w : Word) =>
+    either (fun (u : Unit) =>
+        either (fun (u1 : Unit) => ksp (kcXorAt (kspS a) (wShr (kspN a) 1w) (kcLane (kspP a) w)) 0w (wAdd (kspN a) 1w))
+          (fun (u1 : Unit) => ksp (keccakF (kcXorAt (kspS a) 16w (kcLane (kspP a) w))) 0w 0w) (wEq (kspN a) 33w))
+      (fun (u : Unit) => ksp (kspS a) w (wAdd (kspN a) 1w)) (wEq (wAnd (kspN a) 1w) 0w)
+-- kcPutWl l a puts each Word of l into a, the first Word first.
+def kcPutWl : WL -> KSp -> KSp :=
+  fun (l : WL) => elim (fun (k : WL) => KSp -> KSp) (fun (a : KSp) => a)
+    (fun (w : Word) (t : WL) (ih : KSp -> KSp) => fun (a : KSp) => ih (kcPut a w)) l
+-- kcPutWll c a puts each chunk of c into a, the first chunk first.
+def kcPutWll : WLL -> KSp -> KSp :=
+  fun (c : WLL) => elim (fun (k : WLL) => KSp -> KSp) (fun (a : KSp) => a)
+    (fun (h : WL) (t : WLL) (ih : KSp -> KSp) => fun (a : KSp) => ih (kcPutWl h a)) c
+-- kcDone a is the digest of a as one big-endian number. The pad byte 0x01
+-- goes after the last byte and 0x80 goes to byte 135 of the block. With an
+-- odd count the 4 bytes of the held Word are the low half of the pad lane.
+def kcDone : KSp -> Fe :=
+  fun (a : KSp) =>
+    kcDigest (keccakF (kcXorAt (kcXorAt (kspS a) (wShr (kspN a) 1w)
+      (either (fun (u : Unit) => lane (kcBswap (kspP a)) 0x00000001w) (fun (u : Unit) => lane 0x00000001w 0x00000000w) (wEq (wAnd (kspN a) 1w) 0w)))
+      16w (lane 0x00000000w 0x80000000w)))
+-- kcWl l is keccak256 of the bytes of l. kcWll c is keccak256 of the bytes
+-- of the chunks of c, the first chunk first. The value is not reduced.
+def kcWl : WL -> Fe := fun (l : WL) => kcDone (kcPutWl l kspZero)
+def kcWll : WLL -> Fe := fun (c : WLL) => kcDone (kcPutWll c kspZero)
+-- The transcript of the honk verifier (S8c2). Each challenge is the
+-- keccak256 of a list of values of 32 bytes, as one big-endian number, mod
+-- r. kcPutFe x a puts the 8 Words of x into a, the most significant Word
+-- first. kcPutFes l a puts each value of l into a, the first value first.
+def kcPutFe : Fe -> KSp -> KSp :=
+  fun (x : Fe) (a : KSp) =>
+    kcPut (kcPut (kcPut (kcPut (kcPut (kcPut (kcPut (kcPut a (fe7 x)) (fe6 x)) (fe5 x)) (fe4 x)) (fe3 x)) (fe2 x)) (fe1 x)) (fe0 x)
+def kcPutFes : FeL -> KSp -> KSp :=
+  fun (l : FeL) => elim (fun (k : FeL) => KSp -> KSp) (fun (a : KSp) => a)
+    (fun (x : Fe) (t : FeL) (ih : KSp -> KSp) => fun (a : KSp) => ih (kcPutFe x a)) l
+-- hkCh a is the challenge of the sponge a. hkCh1 x is the challenge of the
+-- one value x.
+def hkCh : KSp -> Fe := fun (a : KSp) => kcModR (kcDone a)
+def hkCh1 : Fe -> Fe := fun (x : Fe) => hkCh (kcPutFe x kspZero)
+-- A HkRd is the result of one round of the transcript: the challenge and
+-- the rest of the proof stream. The stream is the list of the values of
+-- the proof (wllFes), not reduced.
+family HkRd := hkRd (hkRdCh : Fe) (hkRdRest : FeL)
+-- hkTake l n a puts the first n values of l into a. The result has the
+-- challenge of a and the rest of l. A list with less than n values gives
+-- reject.
+def hkTake : FeL -> Word -> KSp -> Verdict HkRd :=
+  fun (l : FeL) => elim (fun (k : FeL) => Word -> KSp -> Verdict HkRd)
+    (fun (n : Word) (a : KSp) => either (fun (u : Unit) => reject HkRd badProof) (fun (u : Unit) => accept HkRd (hkRd (hkCh a) flNil)) (wEq n 0w))
+    (fun (x : Fe) (t : FeL) (ih : Word -> KSp -> Verdict HkRd) => fun (n : Word) (a : KSp) =>
+      either (fun (u : Unit) => ih (wSub n 1w) (kcPutFe x a)) (fun (u : Unit) => accept HkRd (hkRd (hkCh a) (flCons x t))) (wEq n 0w)) l
+-- hkEta h p l is round 1 of the transcript: the challenge of the hash h of
+-- the key, the public inputs p and the first 16 values of the stream l.
+def hkEta : Fe -> FeL -> FeL -> Verdict HkRd :=
+  fun (h : Fe) (p : FeL) (l : FeL) => hkTake l 16w (kcPutFes p (kcPutFe h kspZero))
+-- hkRound c n l is a round after round 1: the challenge of the value c and
+-- the first n values of l. hkNext v n is the round after the round v: c is
+-- the challenge of v and l is the rest of v. hkNext2 v n is the round after
+-- a round v that has a second challenge: c is the challenge of the
+-- challenge of v (hkCh1). A reject stays a reject.
+def hkRound : Fe -> Word -> FeL -> Verdict HkRd :=
+  fun (c : Fe) (n : Word) (l : FeL) => hkTake l n (kcPutFe c kspZero)
+def hkNext : Verdict HkRd -> Word -> Verdict HkRd :=
+  fun (v : Verdict HkRd) (n : Word) =>
+    elim (fun (k : Verdict HkRd) => Verdict HkRd) (fun (r : HkRd) => hkRound (hkRdCh r) n (hkRdRest r)) (fun (w : Reason) => reject HkRd w) v
+def hkNext2 : Verdict HkRd -> Word -> Verdict HkRd :=
+  fun (v : Verdict HkRd) (n : Word) =>
+    elim (fun (k : Verdict HkRd) => Verdict HkRd) (fun (r : HkRd) => hkRound (hkCh1 (hkRdCh r)) n (hkRdRest r)) (fun (w : Reason) => reject HkRd w) v
+-- A HkSc is the result of the sumcheck rounds of the transcript: the
+-- challenge of the last round, the challenges of all the rounds (the first
+-- round first) and the rest of the stream. hkScCons c v puts the challenge c
+-- before the challenges of v. A reject stays a reject.
+family HkSc := hkSc (hkScCh : Fe) (hkScUs : FeL) (hkScRest : FeL)
+def hkScCons : Fe -> Verdict HkSc -> Verdict HkSc :=
+  fun (c : Fe) (v : Verdict HkSc) =>
+    elim (fun (k : Verdict HkSc) => Verdict HkSc) (fun (r : HkSc) => accept HkSc (hkSc (hkScCh r) (flCons c (hkScUs r)) (hkScRest r))) (fun (w : Reason) => reject HkSc w) v
+-- hkScEnd c m t ih is the end of a round that has the challenge c. m is the
+-- number of rounds that stay, with this round, and t is the rest of the
+-- stream. For m = 1 the result has c and t. For other m, ih does the rounds
+-- that stay on t: the sponge of the next round starts with c, and the round
+-- has 9 values.
+def hkScEnd : Fe -> Word -> FeL -> (Word -> Word -> KSp -> Verdict HkSc) -> Verdict HkSc :=
+  fun (c : Fe) (m : Word) (t : FeL) (ih : Word -> Word -> KSp -> Verdict HkSc) =>
+    either (fun (u : Unit) => hkScCons c (ih (wSub m 1w) 9w (kcPutFe c kspZero))) (fun (u : Unit) => accept HkSc (hkSc c (flCons c flNil) t)) (wEq m 1w)
+-- hkScGo l m n a does m sumcheck rounds on the stream l. The first round
+-- has the sponge a, and n values of this round stay. m and n must be 1 or
+-- more. A stream that ends before the end of the last round gives reject.
+def hkScGo : FeL -> Word -> Word -> KSp -> Verdict HkSc :=
+  fun (l : FeL) => elim (fun (k : FeL) => Word -> Word -> KSp -> Verdict HkSc)
+    (fun (m : Word) (n : Word) (a : KSp) => reject HkSc badProof)
+    (fun (x : Fe) (t : FeL) (ih : Word -> Word -> KSp -> Verdict HkSc) => fun (m : Word) (n : Word) (a : KSp) =>
+      either (fun (u : Unit) => ih m (wSub n 1w) (kcPutFe x a)) (fun (u : Unit) => hkScEnd (hkCh (kcPutFe x a)) m t ih) (wEq n 1w)) l
+-- hkSumRds v m is the m sumcheck rounds after the round v. Each round has 9
+-- values of the stream, and its sponge starts with the challenge of the
+-- round before. m = 0 gives reject.
+def hkSumRds : Verdict HkRd -> Word -> Verdict HkSc :=
+  fun (v : Verdict HkRd) (m : Word) =>
+    elim (fun (k : Verdict HkRd) => Verdict HkSc)
+      (fun (r : HkRd) => either (fun (u : Unit) => hkScGo (hkRdRest r) m 9w (kcPutFe (hkRdCh r) kspZero)) (fun (u : Unit) => reject HkSc badProof) (wEq m 0w))
+      (fun (w : Reason) => reject HkSc w) v
+-- hkScRd v is v as a round: it has the challenge of the last sumcheck round
+-- and the rest of the stream. hkNext of it is the first round after the
+-- sumcheck rounds. A reject stays a reject.
+def hkScRd : Verdict HkSc -> Verdict HkRd :=
+  fun (v : Verdict HkSc) =>
+    elim (fun (k : Verdict HkSc) => Verdict HkRd) (fun (r : HkSc) => accept HkRd (hkRd (hkScCh r) (hkScRest r))) (fun (w : Reason) => reject HkRd w) v
+-- A HkTr has the challenges of the whole transcript: eta and the second
+-- challenge of its round, beta, gamma, alpha, the first gate challenge, the
+-- libra challenge, the challenges of the sumcheck rounds (the first round
+-- first), rho, geminiR, shplonkNu and shplonkZ.
+family HkTr := hkTr (hkTrEta : Fe) (hkTrLogupGamma : Fe) (hkTrBeta : Fe) (hkTrGamma : Fe) (hkTrAlpha : Fe) (hkTrGate0 : Fe) (hkTrLibra : Fe) (hkTrUs : FeL) (hkTrRho : Fe) (hkTrGeminiR : Fe) (hkTrShplonkNu : Fe) (hkTrShplonkZ : Fe)
+-- hkThen A v k gives k x for an accept of x and the same reject for a
+-- reject. The result is a Verdict HkTr.
+def hkThen : (A : Type 0) -> Verdict A -> (A -> Verdict HkTr) -> Verdict HkTr :=
+  fun (A : Type 0) (v : Verdict A) (k : A -> Verdict HkTr) =>
+    elim (fun (u : Verdict A) => Verdict HkTr) (fun (x : A) => k x) (fun (w : Reason) => reject HkTr w) v
+-- hkLenIs l n r gives accept of r if the list l has n values and no more.
+-- A list with a different number of values gives reject.
+def hkLenIs : FeL -> Word -> HkTr -> Verdict HkTr :=
+  fun (l : FeL) => elim (fun (k : FeL) => Word -> HkTr -> Verdict HkTr)
+    (fun (n : Word) (r : HkTr) => either (fun (u : Unit) => reject HkTr badProof) (fun (u : Unit) => accept HkTr r) (wEq n 0w))
+    (fun (x : Fe) (t : FeL) (ih : Word -> HkTr -> Verdict HkTr) => fun (n : Word) (r : HkTr) =>
+      either (fun (u : Unit) => ih (wSub n 1w) r) (fun (u : Unit) => reject HkTr badProof) (wEq n 0w)) l
+-- hkTrans h p n l is the whole transcript of a proof: h is the hash of the
+-- key, p has the public inputs, n is the number of sumcheck rounds and l is
+-- the stream of the proof. The rounds before the sumcheck rounds are hkEta
+-- and rounds of 6, 4 and 3 values. The rounds after the sumcheck rounds
+-- have 47, 2n - 2, n + 4 and 2 values. Then the stream must have 2 values
+-- and no more. A stream that is too short or too long gives reject, and
+-- n = 0 gives reject.
+def hkTrans : Fe -> FeL -> Word -> FeL -> Verdict HkTr :=
+  fun (h : Fe) (p : FeL) (n : Word) (l : FeL) =>
+    hkThen HkRd (hkEta h p l) (fun (a : HkRd) =>
+    hkThen HkRd (hkNext2 (accept HkRd a) 6w) (fun (b : HkRd) =>
+    hkThen HkRd (hkNext2 (accept HkRd b) 4w) (fun (c : HkRd) =>
+    hkThen HkRd (hkNext2 (accept HkRd c) 3w) (fun (d : HkRd) =>
+    hkThen HkSc (hkSumRds (accept HkRd d) n) (fun (s : HkSc) =>
+    hkThen HkRd (hkNext (hkScRd (accept HkSc s)) 47w) (fun (e : HkRd) =>
+    hkThen HkRd (hkNext (accept HkRd e) (wSub (wAdd n n) 2w)) (fun (f : HkRd) =>
+    hkThen HkRd (hkNext (accept HkRd f) (wAdd n 4w)) (fun (g : HkRd) =>
+    hkThen HkRd (hkNext (accept HkRd g) 2w) (fun (z : HkRd) =>
+    hkLenIs (hkRdRest z) 2w (hkTr (hkRdCh a) (hkCh1 (hkRdCh a)) (hkRdCh b) (hkCh1 (hkRdCh b)) (hkRdCh c) (hkCh1 (hkRdCh c)) (hkRdCh d) (hkScUs s) (hkRdCh e) (hkRdCh f) (hkRdCh g) (hkRdCh z)))))))))))
 -- The outcome of a settle is two transfers. unfilled comes with the replay
 -- of S7.
 family Outcome := settled (stIn : Transfer) (stOut : Transfer) | unfilled
@@ -1794,7 +2102,7 @@ def fdFlag : Book -> Intent -> Quote -> Sum Unit Unit :=
 def fdPick : Sum Unit Unit -> Intent -> Quote -> Outcome :=
   fun (f : Sum Unit Unit) (i : Intent) (q : Quote) =>
     elim (fun (s : Sum Unit Unit) => Outcome) (fun (u : Unit) => unfilled) (fun (u : Unit) => settleOut i q) f
--- settle p b i q c h (S7, Q-S7-3 (a), Q-S7-5 (a)) is a chain of checks,
+-- settle p b i q c h z (S7, Q-S7-3 (a), Q-S7-5 (a)) is a chain of checks,
 -- with the first check outermost: reused (the spent nullifiers of the
 -- book b), expired, badPair (the pairs of the Params p), badProof,
 -- badCert, belowFloor. Then the funds tail gives the two transfers or
@@ -1804,6 +2112,7 @@ def fdPick : Sum Unit Unit -> Intent -> Quote -> Outcome :=
 -- fill statement (the nullifier and the height h), and the floor test
 -- opens the sealed values only after the certificate check (the shape of
 -- certOpen).
+-- The badProof check also compares z with the statement word itStmt i.
 def settleFunds : Book -> Intent -> Quote -> Outcome :=
   fun (b : Book) (i : Intent) (q : Quote) => fdPick (fdFlag b i q) i q
 def settleFloor : Book -> Intent -> Quote -> Height -> Verdict Outcome :=
@@ -1821,18 +2130,23 @@ opaque def itMsg : Intent -> Fe :=
     (fun (s : Height) (l : Height) => msIntent (elim (fun (u : Nullifier) => Fe) (fun (j : Nat) => natToFr j) (itNf i))
       (elim (fun (u : Token) => Fe) (fun (j : Nat) => natToFr j) (itInTok i)) (elim (fun (u : Token) => Fe) (fun (j : Nat) => natToFr j) (itOutTok i))
       (amToFr (itStartOut i)) (htToFr s) (htToFr l) (htToFr (itDeadline i))) (itWindow i)
-def settleProof : Params -> Book -> Intent -> Quote -> Certificate -> Height -> Verdict Outcome :=
-  fun (p : Params) (b : Book) (i : Intent) (q : Quote) (c : Certificate) (h : Height) =>
-    vdCheck Outcome (sgVrf (itOwner i) (itSig i) (itMsg i)) badProof (settleCert p b i q c h)
-def settlePair : Params -> Book -> Intent -> Quote -> Certificate -> Height -> Verdict Outcome :=
-  fun (p : Params) (b : Book) (i : Intent) (q : Quote) (c : Certificate) (h : Height) =>
-    vdCheck Outcome (paOk p i) badPair (settleProof p b i q c h)
-def settleRest : Params -> Book -> Intent -> Quote -> Certificate -> Height -> Verdict Outcome :=
-  fun (p : Params) (b : Book) (i : Intent) (q : Quote) (c : Certificate) (h : Height) =>
-    vdCheck Outcome (htLe h (itDeadline i)) expired (settlePair p b i q c h)
-def settle : Params -> Book -> Intent -> Quote -> Certificate -> Height -> Verdict Outcome :=
-  fun (p : Params) (b : Book) (i : Intent) (q : Quote) (c : Certificate) (h : Height) =>
-    vdCheck Outcome (sNot (bkHas (itNf i) b)) reused (settleRest p b i q c h)
+-- itStmt i is the statement word of the intent i (Q-S8c2-5). Check 4 of
+-- settle compares it with the word z of the caller: when the two words
+-- are not equal, check 4 gives reject badProof. At S8c2 the statement
+-- word is the message word itMsg i. S12 gives the real word.
+def itStmt : Intent -> Fe := fun (i : Intent) => itMsg i
+def settleProof : Params -> Book -> Intent -> Quote -> Certificate -> Height -> Fe -> Verdict Outcome :=
+  fun (p : Params) (b : Book) (i : Intent) (q : Quote) (c : Certificate) (h : Height) (z : Fe) =>
+    vdCheck Outcome (sAnd (sgVrf (itOwner i) (itSig i) (itMsg i)) (feEq z (itStmt i))) badProof (settleCert p b i q c h)
+def settlePair : Params -> Book -> Intent -> Quote -> Certificate -> Height -> Fe -> Verdict Outcome :=
+  fun (p : Params) (b : Book) (i : Intent) (q : Quote) (c : Certificate) (h : Height) (z : Fe) =>
+    vdCheck Outcome (paOk p i) badPair (settleProof p b i q c h z)
+def settleRest : Params -> Book -> Intent -> Quote -> Certificate -> Height -> Fe -> Verdict Outcome :=
+  fun (p : Params) (b : Book) (i : Intent) (q : Quote) (c : Certificate) (h : Height) (z : Fe) =>
+    vdCheck Outcome (htLe h (itDeadline i)) expired (settlePair p b i q c h z)
+def settle : Params -> Book -> Intent -> Quote -> Certificate -> Height -> Fe -> Verdict Outcome :=
+  fun (p : Params) (b : Book) (i : Intent) (q : Quote) (c : Certificate) (h : Height) (z : Fe) =>
+    vdCheck Outcome (sNot (bkHas (itNf i) b)) reused (settleRest p b i q c h z)
 -- govAmend p a c h (design sec 5, Q-S7-2 (a)) gives reject badCert when c
 -- does not give prQuorum p signatures of the members of p on the
 -- amendment statement (the Root digest of a and the height h), reject
@@ -1855,99 +2169,597 @@ def govAmend : Params -> Amendment -> Certificate -> Height -> Verdict Params :=
 -- unfilled. When the flags before a check are yes and the flag of that
 -- check is no, settle gives reject with its reason. Each law is a trans
 -- chain of vdOk, then one vdBad or one cong on the funds flag.
-law def s1Accept : (p : Params) -> (b : Book) -> (i : Intent) -> (q : Quote) -> (c : Certificate) -> (h : Height) -> Path (Sum Unit Unit) (sNot (bkHas (itNf i) b)) (inr unit) -> Path (Sum Unit Unit) (htLe h (itDeadline i)) (inr unit) -> Path (Sum Unit Unit) (paOk p i) (inr unit) -> Path (Sum Unit Unit) (sgVrf (itOwner i) (itSig i) (itMsg i)) (inr unit) -> Path (Sum Unit Unit) (ctCheck (prMembers p) (prT p) (smFill (itNf i) h) c) (inr unit) -> Path (Sum Unit Unit) (open (Sum Unit Unit) (cross i q h)) (inr unit) -> Path (Sum Unit Unit) (fdFlag b i q) (inr unit) -> Path (Verdict Outcome) (settle p b i q c h) (accept Outcome (settleOut i q)) :=
-  fun (p : Params) (b : Book) (i : Intent) (q : Quote) (c : Certificate) (h : Height) (p1 : Path (Sum Unit Unit) (sNot (bkHas (itNf i) b)) (inr unit)) (p2 : Path (Sum Unit Unit) (htLe h (itDeadline i)) (inr unit)) (p3 : Path (Sum Unit Unit) (paOk p i) (inr unit)) (p4 : Path (Sum Unit Unit) (sgVrf (itOwner i) (itSig i) (itMsg i)) (inr unit)) (p5 : Path (Sum Unit Unit) (ctCheck (prMembers p) (prT p) (smFill (itNf i) h) c) (inr unit)) (p6 : Path (Sum Unit Unit) (open (Sum Unit Unit) (cross i q h)) (inr unit)) (p7 : Path (Sum Unit Unit) (fdFlag b i q) (inr unit)) =>
-    trans (Verdict Outcome) (settle p b i q c h) (settleRest p b i q c h) (accept Outcome (settleOut i q))
-      (vdOk Outcome (sNot (bkHas (itNf i) b)) reused (settleRest p b i q c h) p1)
-      (trans (Verdict Outcome) (settleRest p b i q c h) (settlePair p b i q c h) (accept Outcome (settleOut i q))
-        (vdOk Outcome (htLe h (itDeadline i)) expired (settlePair p b i q c h) p2)
-        (trans (Verdict Outcome) (settlePair p b i q c h) (settleProof p b i q c h) (accept Outcome (settleOut i q))
-          (vdOk Outcome (paOk p i) badPair (settleProof p b i q c h) p3)
-          (trans (Verdict Outcome) (settleProof p b i q c h) (settleCert p b i q c h) (accept Outcome (settleOut i q))
-            (vdOk Outcome (sgVrf (itOwner i) (itSig i) (itMsg i)) badProof (settleCert p b i q c h) p4)
+law def s1Accept : (p : Params) -> (b : Book) -> (i : Intent) -> (q : Quote) -> (c : Certificate) -> (h : Height) -> (z : Fe) -> Path (Sum Unit Unit) (sNot (bkHas (itNf i) b)) (inr unit) -> Path (Sum Unit Unit) (htLe h (itDeadline i)) (inr unit) -> Path (Sum Unit Unit) (paOk p i) (inr unit) -> Path (Sum Unit Unit) (sAnd (sgVrf (itOwner i) (itSig i) (itMsg i)) (feEq z (itStmt i))) (inr unit) -> Path (Sum Unit Unit) (ctCheck (prMembers p) (prT p) (smFill (itNf i) h) c) (inr unit) -> Path (Sum Unit Unit) (open (Sum Unit Unit) (cross i q h)) (inr unit) -> Path (Sum Unit Unit) (fdFlag b i q) (inr unit) -> Path (Verdict Outcome) (settle p b i q c h z) (accept Outcome (settleOut i q)) :=
+  fun (p : Params) (b : Book) (i : Intent) (q : Quote) (c : Certificate) (h : Height) (z : Fe) (p1 : Path (Sum Unit Unit) (sNot (bkHas (itNf i) b)) (inr unit)) (p2 : Path (Sum Unit Unit) (htLe h (itDeadline i)) (inr unit)) (p3 : Path (Sum Unit Unit) (paOk p i) (inr unit)) (p4 : Path (Sum Unit Unit) (sAnd (sgVrf (itOwner i) (itSig i) (itMsg i)) (feEq z (itStmt i))) (inr unit)) (p5 : Path (Sum Unit Unit) (ctCheck (prMembers p) (prT p) (smFill (itNf i) h) c) (inr unit)) (p6 : Path (Sum Unit Unit) (open (Sum Unit Unit) (cross i q h)) (inr unit)) (p7 : Path (Sum Unit Unit) (fdFlag b i q) (inr unit)) =>
+    trans (Verdict Outcome) (settle p b i q c h z) (settleRest p b i q c h z) (accept Outcome (settleOut i q))
+      (vdOk Outcome (sNot (bkHas (itNf i) b)) reused (settleRest p b i q c h z) p1)
+      (trans (Verdict Outcome) (settleRest p b i q c h z) (settlePair p b i q c h z) (accept Outcome (settleOut i q))
+        (vdOk Outcome (htLe h (itDeadline i)) expired (settlePair p b i q c h z) p2)
+        (trans (Verdict Outcome) (settlePair p b i q c h z) (settleProof p b i q c h z) (accept Outcome (settleOut i q))
+          (vdOk Outcome (paOk p i) badPair (settleProof p b i q c h z) p3)
+          (trans (Verdict Outcome) (settleProof p b i q c h z) (settleCert p b i q c h) (accept Outcome (settleOut i q))
+            (vdOk Outcome (sAnd (sgVrf (itOwner i) (itSig i) (itMsg i)) (feEq z (itStmt i))) badProof (settleCert p b i q c h) p4)
             (trans (Verdict Outcome) (settleCert p b i q c h) (settleFloor b i q h) (accept Outcome (settleOut i q))
               (vdOk Outcome (ctCheck (prMembers p) (prT p) (smFill (itNf i) h) c) badCert (settleFloor b i q h) p5)
               (trans (Verdict Outcome) (settleFloor b i q h) (accept Outcome (settleFunds b i q)) (accept Outcome (settleOut i q))
                 (vdOk Outcome (open (Sum Unit Unit) (cross i q h)) belowFloor (accept Outcome (settleFunds b i q)) p6)
                 (cong (fun (f : Sum Unit Unit) => accept Outcome (fdPick f i q)) p7))))))
-law def s1Unfilled : (p : Params) -> (b : Book) -> (i : Intent) -> (q : Quote) -> (c : Certificate) -> (h : Height) -> Path (Sum Unit Unit) (sNot (bkHas (itNf i) b)) (inr unit) -> Path (Sum Unit Unit) (htLe h (itDeadline i)) (inr unit) -> Path (Sum Unit Unit) (paOk p i) (inr unit) -> Path (Sum Unit Unit) (sgVrf (itOwner i) (itSig i) (itMsg i)) (inr unit) -> Path (Sum Unit Unit) (ctCheck (prMembers p) (prT p) (smFill (itNf i) h) c) (inr unit) -> Path (Sum Unit Unit) (open (Sum Unit Unit) (cross i q h)) (inr unit) -> Path (Sum Unit Unit) (fdFlag b i q) (inl unit) -> Path (Verdict Outcome) (settle p b i q c h) (accept Outcome unfilled) :=
-  fun (p : Params) (b : Book) (i : Intent) (q : Quote) (c : Certificate) (h : Height) (p1 : Path (Sum Unit Unit) (sNot (bkHas (itNf i) b)) (inr unit)) (p2 : Path (Sum Unit Unit) (htLe h (itDeadline i)) (inr unit)) (p3 : Path (Sum Unit Unit) (paOk p i) (inr unit)) (p4 : Path (Sum Unit Unit) (sgVrf (itOwner i) (itSig i) (itMsg i)) (inr unit)) (p5 : Path (Sum Unit Unit) (ctCheck (prMembers p) (prT p) (smFill (itNf i) h) c) (inr unit)) (p6 : Path (Sum Unit Unit) (open (Sum Unit Unit) (cross i q h)) (inr unit)) (z7 : Path (Sum Unit Unit) (fdFlag b i q) (inl unit)) =>
-    trans (Verdict Outcome) (settle p b i q c h) (settleRest p b i q c h) (accept Outcome unfilled)
-      (vdOk Outcome (sNot (bkHas (itNf i) b)) reused (settleRest p b i q c h) p1)
-      (trans (Verdict Outcome) (settleRest p b i q c h) (settlePair p b i q c h) (accept Outcome unfilled)
-        (vdOk Outcome (htLe h (itDeadline i)) expired (settlePair p b i q c h) p2)
-        (trans (Verdict Outcome) (settlePair p b i q c h) (settleProof p b i q c h) (accept Outcome unfilled)
-          (vdOk Outcome (paOk p i) badPair (settleProof p b i q c h) p3)
-          (trans (Verdict Outcome) (settleProof p b i q c h) (settleCert p b i q c h) (accept Outcome unfilled)
-            (vdOk Outcome (sgVrf (itOwner i) (itSig i) (itMsg i)) badProof (settleCert p b i q c h) p4)
+law def s1Unfilled : (p : Params) -> (b : Book) -> (i : Intent) -> (q : Quote) -> (c : Certificate) -> (h : Height) -> (z : Fe) -> Path (Sum Unit Unit) (sNot (bkHas (itNf i) b)) (inr unit) -> Path (Sum Unit Unit) (htLe h (itDeadline i)) (inr unit) -> Path (Sum Unit Unit) (paOk p i) (inr unit) -> Path (Sum Unit Unit) (sAnd (sgVrf (itOwner i) (itSig i) (itMsg i)) (feEq z (itStmt i))) (inr unit) -> Path (Sum Unit Unit) (ctCheck (prMembers p) (prT p) (smFill (itNf i) h) c) (inr unit) -> Path (Sum Unit Unit) (open (Sum Unit Unit) (cross i q h)) (inr unit) -> Path (Sum Unit Unit) (fdFlag b i q) (inl unit) -> Path (Verdict Outcome) (settle p b i q c h z) (accept Outcome unfilled) :=
+  fun (p : Params) (b : Book) (i : Intent) (q : Quote) (c : Certificate) (h : Height) (z : Fe) (p1 : Path (Sum Unit Unit) (sNot (bkHas (itNf i) b)) (inr unit)) (p2 : Path (Sum Unit Unit) (htLe h (itDeadline i)) (inr unit)) (p3 : Path (Sum Unit Unit) (paOk p i) (inr unit)) (p4 : Path (Sum Unit Unit) (sAnd (sgVrf (itOwner i) (itSig i) (itMsg i)) (feEq z (itStmt i))) (inr unit)) (p5 : Path (Sum Unit Unit) (ctCheck (prMembers p) (prT p) (smFill (itNf i) h) c) (inr unit)) (p6 : Path (Sum Unit Unit) (open (Sum Unit Unit) (cross i q h)) (inr unit)) (z7 : Path (Sum Unit Unit) (fdFlag b i q) (inl unit)) =>
+    trans (Verdict Outcome) (settle p b i q c h z) (settleRest p b i q c h z) (accept Outcome unfilled)
+      (vdOk Outcome (sNot (bkHas (itNf i) b)) reused (settleRest p b i q c h z) p1)
+      (trans (Verdict Outcome) (settleRest p b i q c h z) (settlePair p b i q c h z) (accept Outcome unfilled)
+        (vdOk Outcome (htLe h (itDeadline i)) expired (settlePair p b i q c h z) p2)
+        (trans (Verdict Outcome) (settlePair p b i q c h z) (settleProof p b i q c h z) (accept Outcome unfilled)
+          (vdOk Outcome (paOk p i) badPair (settleProof p b i q c h z) p3)
+          (trans (Verdict Outcome) (settleProof p b i q c h z) (settleCert p b i q c h) (accept Outcome unfilled)
+            (vdOk Outcome (sAnd (sgVrf (itOwner i) (itSig i) (itMsg i)) (feEq z (itStmt i))) badProof (settleCert p b i q c h) p4)
             (trans (Verdict Outcome) (settleCert p b i q c h) (settleFloor b i q h) (accept Outcome unfilled)
               (vdOk Outcome (ctCheck (prMembers p) (prT p) (smFill (itNf i) h) c) badCert (settleFloor b i q h) p5)
               (trans (Verdict Outcome) (settleFloor b i q h) (accept Outcome (settleFunds b i q)) (accept Outcome unfilled)
                 (vdOk Outcome (open (Sum Unit Unit) (cross i q h)) belowFloor (accept Outcome (settleFunds b i q)) p6)
                 (cong (fun (f : Sum Unit Unit) => accept Outcome (fdPick f i q)) z7))))))
-law def s1Expired : (p : Params) -> (b : Book) -> (i : Intent) -> (q : Quote) -> (c : Certificate) -> (h : Height) -> Path (Sum Unit Unit) (sNot (bkHas (itNf i) b)) (inr unit) -> Path (Sum Unit Unit) (htLe h (itDeadline i)) (inl unit) -> Path (Verdict Outcome) (settle p b i q c h) (reject Outcome expired) :=
-  fun (p : Params) (b : Book) (i : Intent) (q : Quote) (c : Certificate) (h : Height) (p1 : Path (Sum Unit Unit) (sNot (bkHas (itNf i) b)) (inr unit)) (z2 : Path (Sum Unit Unit) (htLe h (itDeadline i)) (inl unit)) =>
-    trans (Verdict Outcome) (settle p b i q c h) (settleRest p b i q c h) (reject Outcome expired)
-      (vdOk Outcome (sNot (bkHas (itNf i) b)) reused (settleRest p b i q c h) p1)
-      (vdBad Outcome (htLe h (itDeadline i)) expired (settlePair p b i q c h) z2)
-law def s1BadPair : (p : Params) -> (b : Book) -> (i : Intent) -> (q : Quote) -> (c : Certificate) -> (h : Height) -> Path (Sum Unit Unit) (sNot (bkHas (itNf i) b)) (inr unit) -> Path (Sum Unit Unit) (htLe h (itDeadline i)) (inr unit) -> Path (Sum Unit Unit) (paOk p i) (inl unit) -> Path (Verdict Outcome) (settle p b i q c h) (reject Outcome badPair) :=
-  fun (p : Params) (b : Book) (i : Intent) (q : Quote) (c : Certificate) (h : Height) (p1 : Path (Sum Unit Unit) (sNot (bkHas (itNf i) b)) (inr unit)) (p2 : Path (Sum Unit Unit) (htLe h (itDeadline i)) (inr unit)) (z3 : Path (Sum Unit Unit) (paOk p i) (inl unit)) =>
-    trans (Verdict Outcome) (settle p b i q c h) (settleRest p b i q c h) (reject Outcome badPair)
-      (vdOk Outcome (sNot (bkHas (itNf i) b)) reused (settleRest p b i q c h) p1)
-      (trans (Verdict Outcome) (settleRest p b i q c h) (settlePair p b i q c h) (reject Outcome badPair)
-        (vdOk Outcome (htLe h (itDeadline i)) expired (settlePair p b i q c h) p2)
-        (vdBad Outcome (paOk p i) badPair (settleProof p b i q c h) z3))
-law def s1BadProof : (p : Params) -> (b : Book) -> (i : Intent) -> (q : Quote) -> (c : Certificate) -> (h : Height) -> Path (Sum Unit Unit) (sNot (bkHas (itNf i) b)) (inr unit) -> Path (Sum Unit Unit) (htLe h (itDeadline i)) (inr unit) -> Path (Sum Unit Unit) (paOk p i) (inr unit) -> Path (Sum Unit Unit) (sgVrf (itOwner i) (itSig i) (itMsg i)) (inl unit) -> Path (Verdict Outcome) (settle p b i q c h) (reject Outcome badProof) :=
-  fun (p : Params) (b : Book) (i : Intent) (q : Quote) (c : Certificate) (h : Height) (p1 : Path (Sum Unit Unit) (sNot (bkHas (itNf i) b)) (inr unit)) (p2 : Path (Sum Unit Unit) (htLe h (itDeadline i)) (inr unit)) (p3 : Path (Sum Unit Unit) (paOk p i) (inr unit)) (z4 : Path (Sum Unit Unit) (sgVrf (itOwner i) (itSig i) (itMsg i)) (inl unit)) =>
-    trans (Verdict Outcome) (settle p b i q c h) (settleRest p b i q c h) (reject Outcome badProof)
-      (vdOk Outcome (sNot (bkHas (itNf i) b)) reused (settleRest p b i q c h) p1)
-      (trans (Verdict Outcome) (settleRest p b i q c h) (settlePair p b i q c h) (reject Outcome badProof)
-        (vdOk Outcome (htLe h (itDeadline i)) expired (settlePair p b i q c h) p2)
-        (trans (Verdict Outcome) (settlePair p b i q c h) (settleProof p b i q c h) (reject Outcome badProof)
-          (vdOk Outcome (paOk p i) badPair (settleProof p b i q c h) p3)
-          (vdBad Outcome (sgVrf (itOwner i) (itSig i) (itMsg i)) badProof (settleCert p b i q c h) z4)))
-law def s1BadCert : (p : Params) -> (b : Book) -> (i : Intent) -> (q : Quote) -> (c : Certificate) -> (h : Height) -> Path (Sum Unit Unit) (sNot (bkHas (itNf i) b)) (inr unit) -> Path (Sum Unit Unit) (htLe h (itDeadline i)) (inr unit) -> Path (Sum Unit Unit) (paOk p i) (inr unit) -> Path (Sum Unit Unit) (sgVrf (itOwner i) (itSig i) (itMsg i)) (inr unit) -> Path (Sum Unit Unit) (ctCheck (prMembers p) (prT p) (smFill (itNf i) h) c) (inl unit) -> Path (Verdict Outcome) (settle p b i q c h) (reject Outcome badCert) :=
-  fun (p : Params) (b : Book) (i : Intent) (q : Quote) (c : Certificate) (h : Height) (p1 : Path (Sum Unit Unit) (sNot (bkHas (itNf i) b)) (inr unit)) (p2 : Path (Sum Unit Unit) (htLe h (itDeadline i)) (inr unit)) (p3 : Path (Sum Unit Unit) (paOk p i) (inr unit)) (p4 : Path (Sum Unit Unit) (sgVrf (itOwner i) (itSig i) (itMsg i)) (inr unit)) (z5 : Path (Sum Unit Unit) (ctCheck (prMembers p) (prT p) (smFill (itNf i) h) c) (inl unit)) =>
-    trans (Verdict Outcome) (settle p b i q c h) (settleRest p b i q c h) (reject Outcome badCert)
-      (vdOk Outcome (sNot (bkHas (itNf i) b)) reused (settleRest p b i q c h) p1)
-      (trans (Verdict Outcome) (settleRest p b i q c h) (settlePair p b i q c h) (reject Outcome badCert)
-        (vdOk Outcome (htLe h (itDeadline i)) expired (settlePair p b i q c h) p2)
-        (trans (Verdict Outcome) (settlePair p b i q c h) (settleProof p b i q c h) (reject Outcome badCert)
-          (vdOk Outcome (paOk p i) badPair (settleProof p b i q c h) p3)
-          (trans (Verdict Outcome) (settleProof p b i q c h) (settleCert p b i q c h) (reject Outcome badCert)
-            (vdOk Outcome (sgVrf (itOwner i) (itSig i) (itMsg i)) badProof (settleCert p b i q c h) p4)
+law def s1Expired : (p : Params) -> (b : Book) -> (i : Intent) -> (q : Quote) -> (c : Certificate) -> (h : Height) -> (z : Fe) -> Path (Sum Unit Unit) (sNot (bkHas (itNf i) b)) (inr unit) -> Path (Sum Unit Unit) (htLe h (itDeadline i)) (inl unit) -> Path (Verdict Outcome) (settle p b i q c h z) (reject Outcome expired) :=
+  fun (p : Params) (b : Book) (i : Intent) (q : Quote) (c : Certificate) (h : Height) (z : Fe) (p1 : Path (Sum Unit Unit) (sNot (bkHas (itNf i) b)) (inr unit)) (z2 : Path (Sum Unit Unit) (htLe h (itDeadline i)) (inl unit)) =>
+    trans (Verdict Outcome) (settle p b i q c h z) (settleRest p b i q c h z) (reject Outcome expired)
+      (vdOk Outcome (sNot (bkHas (itNf i) b)) reused (settleRest p b i q c h z) p1)
+      (vdBad Outcome (htLe h (itDeadline i)) expired (settlePair p b i q c h z) z2)
+law def s1BadPair : (p : Params) -> (b : Book) -> (i : Intent) -> (q : Quote) -> (c : Certificate) -> (h : Height) -> (z : Fe) -> Path (Sum Unit Unit) (sNot (bkHas (itNf i) b)) (inr unit) -> Path (Sum Unit Unit) (htLe h (itDeadline i)) (inr unit) -> Path (Sum Unit Unit) (paOk p i) (inl unit) -> Path (Verdict Outcome) (settle p b i q c h z) (reject Outcome badPair) :=
+  fun (p : Params) (b : Book) (i : Intent) (q : Quote) (c : Certificate) (h : Height) (z : Fe) (p1 : Path (Sum Unit Unit) (sNot (bkHas (itNf i) b)) (inr unit)) (p2 : Path (Sum Unit Unit) (htLe h (itDeadline i)) (inr unit)) (z3 : Path (Sum Unit Unit) (paOk p i) (inl unit)) =>
+    trans (Verdict Outcome) (settle p b i q c h z) (settleRest p b i q c h z) (reject Outcome badPair)
+      (vdOk Outcome (sNot (bkHas (itNf i) b)) reused (settleRest p b i q c h z) p1)
+      (trans (Verdict Outcome) (settleRest p b i q c h z) (settlePair p b i q c h z) (reject Outcome badPair)
+        (vdOk Outcome (htLe h (itDeadline i)) expired (settlePair p b i q c h z) p2)
+        (vdBad Outcome (paOk p i) badPair (settleProof p b i q c h z) z3))
+law def s1BadProof : (p : Params) -> (b : Book) -> (i : Intent) -> (q : Quote) -> (c : Certificate) -> (h : Height) -> (z : Fe) -> Path (Sum Unit Unit) (sNot (bkHas (itNf i) b)) (inr unit) -> Path (Sum Unit Unit) (htLe h (itDeadline i)) (inr unit) -> Path (Sum Unit Unit) (paOk p i) (inr unit) -> Path (Sum Unit Unit) (sAnd (sgVrf (itOwner i) (itSig i) (itMsg i)) (feEq z (itStmt i))) (inl unit) -> Path (Verdict Outcome) (settle p b i q c h z) (reject Outcome badProof) :=
+  fun (p : Params) (b : Book) (i : Intent) (q : Quote) (c : Certificate) (h : Height) (z : Fe) (p1 : Path (Sum Unit Unit) (sNot (bkHas (itNf i) b)) (inr unit)) (p2 : Path (Sum Unit Unit) (htLe h (itDeadline i)) (inr unit)) (p3 : Path (Sum Unit Unit) (paOk p i) (inr unit)) (z4 : Path (Sum Unit Unit) (sAnd (sgVrf (itOwner i) (itSig i) (itMsg i)) (feEq z (itStmt i))) (inl unit)) =>
+    trans (Verdict Outcome) (settle p b i q c h z) (settleRest p b i q c h z) (reject Outcome badProof)
+      (vdOk Outcome (sNot (bkHas (itNf i) b)) reused (settleRest p b i q c h z) p1)
+      (trans (Verdict Outcome) (settleRest p b i q c h z) (settlePair p b i q c h z) (reject Outcome badProof)
+        (vdOk Outcome (htLe h (itDeadline i)) expired (settlePair p b i q c h z) p2)
+        (trans (Verdict Outcome) (settlePair p b i q c h z) (settleProof p b i q c h z) (reject Outcome badProof)
+          (vdOk Outcome (paOk p i) badPair (settleProof p b i q c h z) p3)
+          (vdBad Outcome (sAnd (sgVrf (itOwner i) (itSig i) (itMsg i)) (feEq z (itStmt i))) badProof (settleCert p b i q c h) z4)))
+law def s1BadCert : (p : Params) -> (b : Book) -> (i : Intent) -> (q : Quote) -> (c : Certificate) -> (h : Height) -> (z : Fe) -> Path (Sum Unit Unit) (sNot (bkHas (itNf i) b)) (inr unit) -> Path (Sum Unit Unit) (htLe h (itDeadline i)) (inr unit) -> Path (Sum Unit Unit) (paOk p i) (inr unit) -> Path (Sum Unit Unit) (sAnd (sgVrf (itOwner i) (itSig i) (itMsg i)) (feEq z (itStmt i))) (inr unit) -> Path (Sum Unit Unit) (ctCheck (prMembers p) (prT p) (smFill (itNf i) h) c) (inl unit) -> Path (Verdict Outcome) (settle p b i q c h z) (reject Outcome badCert) :=
+  fun (p : Params) (b : Book) (i : Intent) (q : Quote) (c : Certificate) (h : Height) (z : Fe) (p1 : Path (Sum Unit Unit) (sNot (bkHas (itNf i) b)) (inr unit)) (p2 : Path (Sum Unit Unit) (htLe h (itDeadline i)) (inr unit)) (p3 : Path (Sum Unit Unit) (paOk p i) (inr unit)) (p4 : Path (Sum Unit Unit) (sAnd (sgVrf (itOwner i) (itSig i) (itMsg i)) (feEq z (itStmt i))) (inr unit)) (z5 : Path (Sum Unit Unit) (ctCheck (prMembers p) (prT p) (smFill (itNf i) h) c) (inl unit)) =>
+    trans (Verdict Outcome) (settle p b i q c h z) (settleRest p b i q c h z) (reject Outcome badCert)
+      (vdOk Outcome (sNot (bkHas (itNf i) b)) reused (settleRest p b i q c h z) p1)
+      (trans (Verdict Outcome) (settleRest p b i q c h z) (settlePair p b i q c h z) (reject Outcome badCert)
+        (vdOk Outcome (htLe h (itDeadline i)) expired (settlePair p b i q c h z) p2)
+        (trans (Verdict Outcome) (settlePair p b i q c h z) (settleProof p b i q c h z) (reject Outcome badCert)
+          (vdOk Outcome (paOk p i) badPair (settleProof p b i q c h z) p3)
+          (trans (Verdict Outcome) (settleProof p b i q c h z) (settleCert p b i q c h) (reject Outcome badCert)
+            (vdOk Outcome (sAnd (sgVrf (itOwner i) (itSig i) (itMsg i)) (feEq z (itStmt i))) badProof (settleCert p b i q c h) p4)
             (vdBad Outcome (ctCheck (prMembers p) (prT p) (smFill (itNf i) h) c) badCert (settleFloor b i q h) z5))))
-law def s1BelowFloor : (p : Params) -> (b : Book) -> (i : Intent) -> (q : Quote) -> (c : Certificate) -> (h : Height) -> Path (Sum Unit Unit) (sNot (bkHas (itNf i) b)) (inr unit) -> Path (Sum Unit Unit) (htLe h (itDeadline i)) (inr unit) -> Path (Sum Unit Unit) (paOk p i) (inr unit) -> Path (Sum Unit Unit) (sgVrf (itOwner i) (itSig i) (itMsg i)) (inr unit) -> Path (Sum Unit Unit) (ctCheck (prMembers p) (prT p) (smFill (itNf i) h) c) (inr unit) -> Path (Sum Unit Unit) (open (Sum Unit Unit) (cross i q h)) (inl unit) -> Path (Verdict Outcome) (settle p b i q c h) (reject Outcome belowFloor) :=
-  fun (p : Params) (b : Book) (i : Intent) (q : Quote) (c : Certificate) (h : Height) (p1 : Path (Sum Unit Unit) (sNot (bkHas (itNf i) b)) (inr unit)) (p2 : Path (Sum Unit Unit) (htLe h (itDeadline i)) (inr unit)) (p3 : Path (Sum Unit Unit) (paOk p i) (inr unit)) (p4 : Path (Sum Unit Unit) (sgVrf (itOwner i) (itSig i) (itMsg i)) (inr unit)) (p5 : Path (Sum Unit Unit) (ctCheck (prMembers p) (prT p) (smFill (itNf i) h) c) (inr unit)) (z6 : Path (Sum Unit Unit) (open (Sum Unit Unit) (cross i q h)) (inl unit)) =>
-    trans (Verdict Outcome) (settle p b i q c h) (settleRest p b i q c h) (reject Outcome belowFloor)
-      (vdOk Outcome (sNot (bkHas (itNf i) b)) reused (settleRest p b i q c h) p1)
-      (trans (Verdict Outcome) (settleRest p b i q c h) (settlePair p b i q c h) (reject Outcome belowFloor)
-        (vdOk Outcome (htLe h (itDeadline i)) expired (settlePair p b i q c h) p2)
-        (trans (Verdict Outcome) (settlePair p b i q c h) (settleProof p b i q c h) (reject Outcome belowFloor)
-          (vdOk Outcome (paOk p i) badPair (settleProof p b i q c h) p3)
-          (trans (Verdict Outcome) (settleProof p b i q c h) (settleCert p b i q c h) (reject Outcome belowFloor)
-            (vdOk Outcome (sgVrf (itOwner i) (itSig i) (itMsg i)) badProof (settleCert p b i q c h) p4)
+law def s1BelowFloor : (p : Params) -> (b : Book) -> (i : Intent) -> (q : Quote) -> (c : Certificate) -> (h : Height) -> (z : Fe) -> Path (Sum Unit Unit) (sNot (bkHas (itNf i) b)) (inr unit) -> Path (Sum Unit Unit) (htLe h (itDeadline i)) (inr unit) -> Path (Sum Unit Unit) (paOk p i) (inr unit) -> Path (Sum Unit Unit) (sAnd (sgVrf (itOwner i) (itSig i) (itMsg i)) (feEq z (itStmt i))) (inr unit) -> Path (Sum Unit Unit) (ctCheck (prMembers p) (prT p) (smFill (itNf i) h) c) (inr unit) -> Path (Sum Unit Unit) (open (Sum Unit Unit) (cross i q h)) (inl unit) -> Path (Verdict Outcome) (settle p b i q c h z) (reject Outcome belowFloor) :=
+  fun (p : Params) (b : Book) (i : Intent) (q : Quote) (c : Certificate) (h : Height) (z : Fe) (p1 : Path (Sum Unit Unit) (sNot (bkHas (itNf i) b)) (inr unit)) (p2 : Path (Sum Unit Unit) (htLe h (itDeadline i)) (inr unit)) (p3 : Path (Sum Unit Unit) (paOk p i) (inr unit)) (p4 : Path (Sum Unit Unit) (sAnd (sgVrf (itOwner i) (itSig i) (itMsg i)) (feEq z (itStmt i))) (inr unit)) (p5 : Path (Sum Unit Unit) (ctCheck (prMembers p) (prT p) (smFill (itNf i) h) c) (inr unit)) (z6 : Path (Sum Unit Unit) (open (Sum Unit Unit) (cross i q h)) (inl unit)) =>
+    trans (Verdict Outcome) (settle p b i q c h z) (settleRest p b i q c h z) (reject Outcome belowFloor)
+      (vdOk Outcome (sNot (bkHas (itNf i) b)) reused (settleRest p b i q c h z) p1)
+      (trans (Verdict Outcome) (settleRest p b i q c h z) (settlePair p b i q c h z) (reject Outcome belowFloor)
+        (vdOk Outcome (htLe h (itDeadline i)) expired (settlePair p b i q c h z) p2)
+        (trans (Verdict Outcome) (settlePair p b i q c h z) (settleProof p b i q c h z) (reject Outcome belowFloor)
+          (vdOk Outcome (paOk p i) badPair (settleProof p b i q c h z) p3)
+          (trans (Verdict Outcome) (settleProof p b i q c h z) (settleCert p b i q c h) (reject Outcome belowFloor)
+            (vdOk Outcome (sAnd (sgVrf (itOwner i) (itSig i) (itMsg i)) (feEq z (itStmt i))) badProof (settleCert p b i q c h) p4)
             (trans (Verdict Outcome) (settleCert p b i q c h) (settleFloor b i q h) (reject Outcome belowFloor)
               (vdOk Outcome (ctCheck (prMembers p) (prT p) (smFill (itNf i) h) c) badCert (settleFloor b i q h) p5)
               (vdBad Outcome (open (Sum Unit Unit) (cross i q h)) belowFloor (accept Outcome (settleFunds b i q)) z6)))))
 -- N1 (Q-S6-4 (a)): a nullifier that the book has spent gives reject
 -- with the reason reused.
-law def n1Reused : (p : Params) -> (b : Book) -> (i : Intent) -> (q : Quote) -> (c : Certificate) -> (h : Height) -> Path (Sum Unit Unit) (bkHas (itNf i) b) (inr unit) -> Path (Verdict Outcome) (settle p b i q c h) (reject Outcome reused) :=
-  fun (p : Params) (b : Book) (i : Intent) (q : Quote) (c : Certificate) (h : Height) (z : Path (Sum Unit Unit) (bkHas (itNf i) b) (inr unit)) =>
-    vdBad Outcome (sNot (bkHas (itNf i) b)) reused (settleRest p b i q c h) (cong (fun (s : Sum Unit Unit) => sNot s) z)
+law def n1Reused : (p : Params) -> (b : Book) -> (i : Intent) -> (q : Quote) -> (c : Certificate) -> (h : Height) -> (z : Fe) -> Path (Sum Unit Unit) (bkHas (itNf i) b) (inr unit) -> Path (Verdict Outcome) (settle p b i q c h z) (reject Outcome reused) :=
+  fun (p : Params) (b : Book) (i : Intent) (q : Quote) (c : Certificate) (h : Height) (z : Fe) (z1 : Path (Sum Unit Unit) (bkHas (itNf i) b) (inr unit)) =>
+    vdBad Outcome (sNot (bkHas (itNf i) b)) reused (settleRest p b i q c h z) (cong (fun (s : Sum Unit Unit) => sNot s) z1)
 -- S3: two quotes from one solver with equal open outputs give equal
 -- verdicts.
-law def s3Quote : (p : Params) -> (b : Book) -> (i : Intent) -> (k : Key) -> (c : Certificate) -> (h : Height) -> (m : Sealed Amount) -> (n : Sealed Amount) -> Path Amount (open Amount m) (open Amount n) -> Path (Verdict Outcome) (settle p b i (quote m k) c h) (settle p b i (quote n k) c h) :=
-  fun (p : Params) (b : Book) (i : Intent) (k : Key) (c : Certificate) (h : Height) (m : Sealed Amount) (n : Sealed Amount) =>
-    elim (fun (s : Sealed Amount) => Path Amount (open Amount s) (open Amount n) -> Path (Verdict Outcome) (settle p b i (quote s k) c h) (settle p b i (quote n k) c h))
+law def s3Quote : (p : Params) -> (b : Book) -> (i : Intent) -> (k : Key) -> (c : Certificate) -> (h : Height) -> (z : Fe) -> (m : Sealed Amount) -> (n : Sealed Amount) -> Path Amount (open Amount m) (open Amount n) -> Path (Verdict Outcome) (settle p b i (quote m k) c h z) (settle p b i (quote n k) c h z) :=
+  fun (p : Params) (b : Book) (i : Intent) (k : Key) (c : Certificate) (h : Height) (z : Fe) (m : Sealed Amount) (n : Sealed Amount) =>
+    elim (fun (s : Sealed Amount) => Path Amount (open Amount s) (open Amount n) -> Path (Verdict Outcome) (settle p b i (quote s k) c h z) (settle p b i (quote n k) c h z))
       (fun (a : Amount) =>
-        elim (fun (t : Sealed Amount) => Path Amount a (open Amount t) -> Path (Verdict Outcome) (settle p b i (quote (seal Amount a) k) c h) (settle p b i (quote t k) c h))
-          (fun (e : Amount) (r : Path Amount a e) => cong (fun (x : Amount) => settle p b i (quote (seal Amount x) k) c h) r) n) m
+        elim (fun (t : Sealed Amount) => Path Amount a (open Amount t) -> Path (Verdict Outcome) (settle p b i (quote (seal Amount a) k) c h z) (settle p b i (quote t k) c h z))
+          (fun (e : Amount) (r : Path Amount a e) => cong (fun (x : Amount) => settle p b i (quote (seal Amount x) k) c h z) r) n) m
 -- The replay of design sec 5 (S7, Q-S7-6 (a)). vdThen A B v k gives
 -- reject B w when v is reject A w, and k x when v is accept A x.
 def vdThen : (A : Type 0) -> (B : Type 0) -> Verdict A -> (A -> Verdict B) -> Verdict B :=
   fun (A : Type 0) (B : Type 0) (v : Verdict A) (k : A -> Verdict B) =>
     elim (fun (u : Verdict A) => Verdict B) (fun (x : A) => k x) (fun (w : Reason) => reject B w) v
+-- The derived challenges of the sumcheck. A challenge of a HkTr is a plain
+-- value. The values of the 2 lists are in Montgomery form (feToMont frMod):
+-- feMul frMod of such a value and a plain value gives a plain product.
+-- hkPw a x k is the list with x first, then the list k of the product of x
+-- and a. hkPw5 does 5 steps of hkPw. a and x are in Montgomery form.
+def hkPw : Fe -> Fe -> (Fe -> FeL) -> FeL :=
+  fun (a : Fe) (x : Fe) (k : Fe -> FeL) => flCons x (k (feMul frMod x a))
+def hkPw5 : Fe -> Fe -> (Fe -> FeL) -> FeL :=
+  fun (a : Fe) (x : Fe) (k : Fe -> FeL) =>
+    hkPw a x (fun (b : Fe) => hkPw a b (fun (c : Fe) => hkPw a c (fun (d : Fe) => hkPw a d (fun (e : Fe) => hkPw a e k))))
+-- hkAlphaL a is the list of the 30 values a^1 to a^30 (29 products).
+-- hkAlphas r is this list for the challenge alpha of r.
+def hkAlphaL : Fe -> FeL :=
+  fun (a : Fe) =>
+    hkPw5 a a (fun (b : Fe) => hkPw5 a b (fun (c : Fe) => hkPw5 a c (fun (d : Fe) => hkPw5 a d (fun (e : Fe) => hkPw5 a e (fun (f : Fe) =>
+    hkPw a f (fun (g : Fe) => hkPw a g (fun (h : Fe) => hkPw a h (fun (i : Fe) => hkPw a i (fun (j : Fe) => flCons j flNil)))))))))
+def hkAlphas : HkTr -> FeL := fun (r : HkTr) => hkAlphaL (feToMont frMod (hkTrAlpha r))
+-- hkSqs l x has one value for each value of l: x first, and each next value
+-- is the square of the value before it. hkGates r has the gate challenges
+-- of r, one for each sumcheck round: value i is gate0^(2^i).
+def hkSqs : FeL -> Fe -> FeL :=
+  fun (l : FeL) => elim (fun (k : FeL) => Fe -> FeL) (fun (x : Fe) => flNil)
+    (fun (y : Fe) (t : FeL) (ih : Fe -> FeL) => fun (x : Fe) => flCons x (ih (feMul frMod x x))) l
+def hkGates : HkTr -> FeL := fun (r : HkTr) => hkSqs (hkTrUs r) (feToMont frMod (hkTrGate0 r))
+-- The sumcheck rounds. Each value of these defs is in Montgomery form
+-- (frMod): the scalars of a decoded proof (hkFrs) have this form.
+-- hkUn T l n k is n for the empty list l, and k x t for a list l with the
+-- first value x and the rest t. hkMonts l has the Montgomery form of each
+-- value of l.
+def hkUn : (T : Type 0) -> FeL -> T -> (Fe -> FeL -> T) -> T :=
+  fun (T : Type 0) (l : FeL) (n : T) (k : Fe -> FeL -> T) =>
+    elim (fun (j : FeL) => Unit -> T) (fun (z : Unit) => n) (fun (x : Fe) (t : FeL) (ih : Unit -> T) => fun (z : Unit) => k x t) l unit
+def hkMonts : FeL -> FeL :=
+  fun (l : FeL) => elim (fun (k : FeL) => FeL) flNil (fun (x : Fe) (t : FeL) (ih : FeL) => flCons (feToMont frMod x) ih) l
+-- hkSym9 a b c d e is the list of 9 values a b c d e d c b a. hkBaryE is
+-- the list of the 9 constants e_0 to e_8 of the next target: e_i is the
+-- inverse of the product for j != i of (i - j), and e_i = e_(8 - i).
+def hkSym9 : Fe -> Fe -> Fe -> Fe -> Fe -> FeL :=
+  fun (a : Fe) (b : Fe) (c : Fe) (d : Fe) (e : Fe) => flCons a (flCons b (flCons c (flCons d (flCons e (flCons d (flCons c (flCons b (flCons a flNil))))))))
+def hkBaryE : FeL :=
+  hkSym9 (feToMont frMod (fe 0x7242be2cw 0x4a4a27a2w 0x09634083w 0xb04b91afw 0x92eca3b0w 0x73e29e9ew 0x9d7a153dw 0x05877fcbw))
+    (feToMont frMod (fe 0x5dea0ea1w 0xf190b880w 0x2e9f6c76w 0xa5d75ad0w 0xea1c3ad7w 0x193b50c1w 0xf560f63ew 0x04285015w))
+    (feToMont frMod (fe 0xaf4ccccdw 0x54767508w 0x99aebca8w 0xcfa8364bw 0x8d5dde3bw 0x83d88834w 0x95c5723bw 0x09a50eecw))
+    (feToMont frMod (fe 0x91666667w 0x9af50b82w 0x465bf740w 0x88e37bb1w 0x66c59be5w 0xb09f354dw 0xb5a6bbb2w 0x1d1a3099w))
+    (feToMont frMod (fe 0xae400001w 0x75191f5fw 0x3d118fedw 0x1b3e7be1w 0xa22b57c4w 0xa5c5775ew 0xe7066da9w 0x304ecc88w))
+-- A HkNt is the result of the steps i to 8 of the next target: the product
+-- of the factors (u - j) for j = i to 8, the sum of the terms of these
+-- steps, and the rest of the list.
+family HkNt := hkNt (hkNtQ : Fe) (hkNtSum : Fe) (hkNtRest : FeL)
+-- hkNtGo e l f b does one step for each constant of e, on the values of l.
+-- f is the factor of the first step, and the factor of each next step is 1
+-- less. b is the product of the factors of the steps before. The term of a
+-- step is its value of l times its constant times the product of the
+-- factors of the other steps. hkNtGo hkBaryE l u 1 has the next target of
+-- the 9 round values of l for the challenge u, with no inversion. The
+-- result is reject if l ends before e, or if the product of all the
+-- factors is 0 (u is 0 to 8).
+def hkNtGo : FeL -> FeL -> Fe -> Fe -> Verdict HkNt :=
+  fun (e : FeL) => elim (fun (k : FeL) => FeL -> Fe -> Fe -> Verdict HkNt)
+    (fun (l : FeL) (f : Fe) (b : Fe) => either (fun (z : Unit) => accept HkNt (hkNt (modR1 frMod) feZero l)) (fun (z : Unit) => reject HkNt badProof) (feIsZero b))
+    (fun (c : Fe) (t : FeL) (ih : FeL -> Fe -> Fe -> Verdict HkNt) => fun (l : FeL) (f : Fe) (b : Fe) =>
+      hkUn (Verdict HkNt) l (reject HkNt badProof) (fun (p : Fe) (m : FeL) =>
+        vdThen HkNt HkNt (ih m (feSub frMod f (modR1 frMod)) (feMul frMod b f)) (fun (r : HkNt) =>
+          accept HkNt (hkNt (feMul frMod (hkNtQ r) f) (feAdd frMod (hkNtSum r) (feMul frMod p (feMul frMod c (feMul frMod b (hkNtQ r))))) (hkNtRest r))))) e
+-- hkSum2 l is the sum of the first 2 values of l. A value that l does not
+-- have counts as 0.
+def hkSum2 : FeL -> Fe :=
+  fun (l : FeL) => hkUn Fe l feZero (fun (x : Fe) (t : FeL) => hkUn Fe t x (fun (y : Fe) (s : FeL) => feAdd frMod x y))
+-- A HkSr is the state of the sumcheck rounds: the target, the value pow and
+-- the scalars that stay.
+family HkSr := hkSr (hkSrT : Fe) (hkSrP : Fe) (hkSrRest : FeL)
+-- hkSrGo e us gs l t p does one round for each challenge of us. e is
+-- hkBaryE, gs has the gate challenge of each round, l has 9 values for each
+-- round, t is the target and p is pow. The test of a round: the sum of its
+-- first 2 values is t, else reject. Then the next target is that of hkNtGo
+-- for the challenge u, and the next pow is p (1 + u (g - 1)).
+def hkSrGo : FeL -> FeL -> FeL -> FeL -> Fe -> Fe -> Verdict HkSr :=
+  fun (e : FeL) (us : FeL) => elim (fun (k : FeL) => FeL -> FeL -> Fe -> Fe -> Verdict HkSr)
+    (fun (gs : FeL) (l : FeL) (t : Fe) (p : Fe) => accept HkSr (hkSr t p l))
+    (fun (u : Fe) (us1 : FeL) (ih : FeL -> FeL -> Fe -> Fe -> Verdict HkSr) => fun (gs : FeL) (l : FeL) (t : Fe) (p : Fe) =>
+      hkUn (Verdict HkSr) gs (reject HkSr badProof) (fun (g : Fe) (gs1 : FeL) =>
+        either (fun (z : Unit) => reject HkSr badProof)
+          (fun (z : Unit) => vdThen HkNt HkSr (hkNtGo e l u (modR1 frMod)) (fun (r : HkNt) =>
+            ih gs1 (hkNtRest r) (hkNtSum r) (feMul frMod p (feAdd frMod (modR1 frMod) (feMul frMod u (feSub frMod g (modR1 frMod)))))))
+          (feEq (hkSum2 l) t))) us
+-- hkSrRun r l is the sumcheck rounds for the challenges r on the scalars l
+-- of a proof: libraSum first, then 9 values for each round. The first
+-- target is the libra challenge times libraSum, and pow starts at 1. The
+-- result has the last target, the last pow and the scalars after the
+-- rounds. A test that fails, a round challenge from 0 to 8 and a list that
+-- ends before the last round give reject.
+def hkSrRun : HkTr -> FeL -> Verdict HkSr :=
+  fun (r : HkTr) (l : FeL) =>
+    hkUn (Verdict HkSr) l (reject HkSr badProof) (fun (s : Fe) (t : FeL) =>
+      hkSrGo hkBaryE (hkMonts (hkTrUs r)) (hkGates r) t (feMul frMod (feToMont frMod (hkTrLibra r)) s) (modR1 frMod))
+-- A HkEn has the 41 entity values of a proof after the sumcheck rounds, in
+-- the order of the verifier contract (hkESigma1 is entity 0 and hkEZPermS is
+-- entity 40; a name that ends with S is a shifted value), and the scalars
+-- after them.
+family HkEn := hkEn (hkESigma1 : Fe) (hkESigma2 : Fe) (hkESigma3 : Fe) (hkESigma4 : Fe) (hkEId1 : Fe) (hkEId2 : Fe) (hkEId3 : Fe) (hkEId4 : Fe) (hkELagFirst : Fe) (hkELagLast : Fe) (hkEQLookup : Fe) (hkETable1 : Fe) (hkETable2 : Fe) (hkETable3 : Fe) (hkETable4 : Fe) (hkEQm : Fe) (hkEQr : Fe) (hkEQo : Fe) (hkEQc : Fe) (hkEQl : Fe) (hkEQ4 : Fe) (hkEQArith : Fe) (hkEQRange : Fe) (hkEQElliptic : Fe) (hkEQMemory : Fe) (hkEQNnf : Fe) (hkEQPosExt : Fe) (hkEQPosInt : Fe) (hkEWl : Fe) (hkEWr : Fe) (hkEWo : Fe) (hkEW4 : Fe) (hkEZPerm : Fe) (hkELookInv : Fe) (hkELookCounts : Fe) (hkELookTags : Fe) (hkEWlS : Fe) (hkEWrS : Fe) (hkEWoS : Fe) (hkEW4S : Fe) (hkEZPermS : Fe) (hkEnRest : FeL)
+-- hkEnOf l is the HkEn of the scalars l that stay after the rounds
+-- (hkSrRest). The first value of l is the masking value, and hkEnOf drops
+-- it. The 41 entity values follow. A list that ends before the last entity
+-- gives reject.
+def hkEnOf : FeL -> Verdict HkEn :=
+  fun (l : FeL) =>
+    hkUn (Verdict HkEn) l (reject HkEn badProof) (fun (g : Fe) (l0 : FeL) =>
+    hkUn (Verdict HkEn) l0 (reject HkEn badProof) (fun (a0 : Fe) (l1 : FeL) =>
+    hkUn (Verdict HkEn) l1 (reject HkEn badProof) (fun (a1 : Fe) (l2 : FeL) =>
+    hkUn (Verdict HkEn) l2 (reject HkEn badProof) (fun (a2 : Fe) (l3 : FeL) =>
+    hkUn (Verdict HkEn) l3 (reject HkEn badProof) (fun (a3 : Fe) (l4 : FeL) =>
+    hkUn (Verdict HkEn) l4 (reject HkEn badProof) (fun (a4 : Fe) (l5 : FeL) =>
+    hkUn (Verdict HkEn) l5 (reject HkEn badProof) (fun (a5 : Fe) (l6 : FeL) =>
+    hkUn (Verdict HkEn) l6 (reject HkEn badProof) (fun (a6 : Fe) (l7 : FeL) =>
+    hkUn (Verdict HkEn) l7 (reject HkEn badProof) (fun (a7 : Fe) (l8 : FeL) =>
+    hkUn (Verdict HkEn) l8 (reject HkEn badProof) (fun (a8 : Fe) (l9 : FeL) =>
+    hkUn (Verdict HkEn) l9 (reject HkEn badProof) (fun (a9 : Fe) (l10 : FeL) =>
+    hkUn (Verdict HkEn) l10 (reject HkEn badProof) (fun (a10 : Fe) (l11 : FeL) =>
+    hkUn (Verdict HkEn) l11 (reject HkEn badProof) (fun (a11 : Fe) (l12 : FeL) =>
+    hkUn (Verdict HkEn) l12 (reject HkEn badProof) (fun (a12 : Fe) (l13 : FeL) =>
+    hkUn (Verdict HkEn) l13 (reject HkEn badProof) (fun (a13 : Fe) (l14 : FeL) =>
+    hkUn (Verdict HkEn) l14 (reject HkEn badProof) (fun (a14 : Fe) (l15 : FeL) =>
+    hkUn (Verdict HkEn) l15 (reject HkEn badProof) (fun (a15 : Fe) (l16 : FeL) =>
+    hkUn (Verdict HkEn) l16 (reject HkEn badProof) (fun (a16 : Fe) (l17 : FeL) =>
+    hkUn (Verdict HkEn) l17 (reject HkEn badProof) (fun (a17 : Fe) (l18 : FeL) =>
+    hkUn (Verdict HkEn) l18 (reject HkEn badProof) (fun (a18 : Fe) (l19 : FeL) =>
+    hkUn (Verdict HkEn) l19 (reject HkEn badProof) (fun (a19 : Fe) (l20 : FeL) =>
+    hkUn (Verdict HkEn) l20 (reject HkEn badProof) (fun (a20 : Fe) (l21 : FeL) =>
+    hkUn (Verdict HkEn) l21 (reject HkEn badProof) (fun (a21 : Fe) (l22 : FeL) =>
+    hkUn (Verdict HkEn) l22 (reject HkEn badProof) (fun (a22 : Fe) (l23 : FeL) =>
+    hkUn (Verdict HkEn) l23 (reject HkEn badProof) (fun (a23 : Fe) (l24 : FeL) =>
+    hkUn (Verdict HkEn) l24 (reject HkEn badProof) (fun (a24 : Fe) (l25 : FeL) =>
+    hkUn (Verdict HkEn) l25 (reject HkEn badProof) (fun (a25 : Fe) (l26 : FeL) =>
+    hkUn (Verdict HkEn) l26 (reject HkEn badProof) (fun (a26 : Fe) (l27 : FeL) =>
+    hkUn (Verdict HkEn) l27 (reject HkEn badProof) (fun (a27 : Fe) (l28 : FeL) =>
+    hkUn (Verdict HkEn) l28 (reject HkEn badProof) (fun (a28 : Fe) (l29 : FeL) =>
+    hkUn (Verdict HkEn) l29 (reject HkEn badProof) (fun (a29 : Fe) (l30 : FeL) =>
+    hkUn (Verdict HkEn) l30 (reject HkEn badProof) (fun (a30 : Fe) (l31 : FeL) =>
+    hkUn (Verdict HkEn) l31 (reject HkEn badProof) (fun (a31 : Fe) (l32 : FeL) =>
+    hkUn (Verdict HkEn) l32 (reject HkEn badProof) (fun (a32 : Fe) (l33 : FeL) =>
+    hkUn (Verdict HkEn) l33 (reject HkEn badProof) (fun (a33 : Fe) (l34 : FeL) =>
+    hkUn (Verdict HkEn) l34 (reject HkEn badProof) (fun (a34 : Fe) (l35 : FeL) =>
+    hkUn (Verdict HkEn) l35 (reject HkEn badProof) (fun (a35 : Fe) (l36 : FeL) =>
+    hkUn (Verdict HkEn) l36 (reject HkEn badProof) (fun (a36 : Fe) (l37 : FeL) =>
+    hkUn (Verdict HkEn) l37 (reject HkEn badProof) (fun (a37 : Fe) (l38 : FeL) =>
+    hkUn (Verdict HkEn) l38 (reject HkEn badProof) (fun (a38 : Fe) (l39 : FeL) =>
+    hkUn (Verdict HkEn) l39 (reject HkEn badProof) (fun (a39 : Fe) (l40 : FeL) =>
+    hkUn (Verdict HkEn) l40 (reject HkEn badProof) (fun (a40 : Fe) (l41 : FeL) =>
+    accept HkEn (hkEn a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 a28 a29 a30 a31 a32 a33 a34 a35 a36 a37 a38 a39 a40 l41)))))))))))))))))))))))))))))))))))))))))))
+-- hkLet T v k is k v: a name for a value that has 2 or more readers. hkDbl
+-- a is a + a. hkPow5 a is the 5th power of a.
+def hkLet : (T : Type 0) -> Fe -> (Fe -> T) -> T :=
+  fun (T : Type 0) (v : Fe) (k : Fe -> T) => k v
+def hkDbl : Fe -> Fe := fun (a : Fe) => feAdd frMod a a
+def hkPow5 : Fe -> Fe := fun (a : Fe) => feMul frMod (feMul frMod (feMul frMod (feMul frMod a a) a) a) a
+-- The constants of the relations, in Montgomery form: 2, 3, 9, 17, 2^14
+-- (hkCSs), 2^68 (hkCLs), the value -1/2 (hkCNegHalf) and the 4 values of
+-- the diagonal of the internal Poseidon2 matrix (hkPosD0 to hkPosD3).
+def hkC2 : Fe := feToMont frMod (fe 2w 0w 0w 0w 0w 0w 0w 0w)
+def hkC3 : Fe := feToMont frMod (fe 3w 0w 0w 0w 0w 0w 0w 0w)
+def hkC9 : Fe := feToMont frMod (fe 9w 0w 0w 0w 0w 0w 0w 0w)
+def hkC17 : Fe := feToMont frMod (fe 17w 0w 0w 0w 0w 0w 0w 0w)
+def hkCSs : Fe := feToMont frMod (fe 0x4000w 0w 0w 0w 0w 0w 0w 0w)
+def hkCLs : Fe := feToMont frMod (fe 0w 0w 0x10w 0w 0w 0w 0w 0w)
+def hkCNegHalf : Fe := feToMont frMod (fe 0xf8000000w 0xa1f0fac9w 0x3cdcb848w 0x9419f424w 0x40c0ac2ew 0xdc2822dbw 0x7098d014w 0x18322739w)
+def hkPosD0 : Fe := feToMont frMod (fe 0x19d3b6e7w 0xb56821fdw 0x29ca1d7fw 0x0d03f989w 0x4bd9490cw 0x04b1e03bw 0x006ea38bw 0x10dc6e9cw)
+def hkPosD1 : Fe := feToMont frMod (fe 0xb45a740bw 0xa86b38cfw 0xd4dd9b84w 0x99df9756w 0xa30b3bb5w 0x0149b3d0w 0x6a44df3ew 0x0c28145bw)
+def hkPosD2 : Fe := feToMont frMod (fe 0x141cac15w 0x70067d00w 0x60e35961w 0xb21f75bbw 0x50392798w 0xb2c7645aw 0x38791518w 0x00544b83w)
+def hkPosD3 : Fe := feToMont frMod (fe 0x33ee428bw 0x13bc5344w 0xb8fa8526w 0x52e105a3w 0x122789e3w 0x2e2e82ebw 0x5718386fw 0x222c0117w)
+-- Each relation def below has the form NAME e p t: e has the entities, p is
+-- the value pow of the rounds, and the def puts the values of its
+-- subrelations before the list t, in the order of their indexes. In the
+-- formulas, a name in capitals is the entity of the contract with that
+-- name, and the number before a formula is the index of the subrelation.
+-- hkRArith is the Arithmetic relation, with q = Q_ARITH:
+--   6: ((q - 3) (Q_M W_R W_L) (-1/2) + Q_L W_L + Q_R W_R + Q_O W_O + Q_4 W_4
+--      + Q_C + (q - 1) W_4_SHIFT) q p
+--   7: (W_L + W_4 - W_L_SHIFT + Q_M) (q - 2) (q - 1) q p
+def hkRArith : HkEn -> Fe -> FeL -> FeL :=
+  fun (e : HkEn) (p : Fe) (t : FeL) =>
+    flCons
+      (feMul frMod (feMul frMod
+        (feAdd frMod (feAdd frMod (feAdd frMod (feAdd frMod (feAdd frMod (feAdd frMod
+          (feMul frMod (feMul frMod (feSub frMod (hkEQArith e) hkC3) (feMul frMod (feMul frMod (hkEQm e) (hkEWr e)) (hkEWl e))) hkCNegHalf)
+          (feMul frMod (hkEQl e) (hkEWl e)))
+          (feMul frMod (hkEQr e) (hkEWr e)))
+          (feMul frMod (hkEQo e) (hkEWo e)))
+          (feMul frMod (hkEQ4 e) (hkEW4 e)))
+          (hkEQc e))
+          (feMul frMod (feSub frMod (hkEQArith e) (modR1 frMod)) (hkEW4S e)))
+        (hkEQArith e)) p)
+      (flCons
+        (feMul frMod (feMul frMod (feMul frMod (feMul frMod
+          (feAdd frMod (feSub frMod (feAdd frMod (hkEWl e) (hkEW4 e)) (hkEWlS e)) (hkEQm e))
+          (feSub frMod (hkEQArith e) hkC2))
+          (feSub frMod (hkEQArith e) (modR1 frMod)))
+          (hkEQArith e)) p)
+        t)
+-- hkRngV d q p is d (d - 1) (d - 2) (d - 3) q p. hkRRange is the DeltaRange
+-- relation: the subrelations 8, 9, 10 and 11 are hkRngV d Q_RANGE p for d =
+-- W_R - W_L, W_O - W_R, W_4 - W_O and W_L_SHIFT - W_4.
+def hkRngV : Fe -> Fe -> Fe -> Fe :=
+  fun (d : Fe) (q : Fe) (p : Fe) =>
+    feMul frMod (feMul frMod (feMul frMod (feMul frMod (feMul frMod d (feSub frMod d (modR1 frMod))) (feSub frMod d hkC2)) (feSub frMod d hkC3)) q) p
+def hkRRange : HkEn -> Fe -> FeL -> FeL :=
+  fun (e : HkEn) (p : Fe) (t : FeL) =>
+    flCons (hkRngV (feSub frMod (hkEWr e) (hkEWl e)) (hkEQRange e) p)
+      (flCons (hkRngV (feSub frMod (hkEWo e) (hkEWr e)) (hkEQRange e) p)
+        (flCons (hkRngV (feSub frMod (hkEW4 e) (hkEWo e)) (hkEQRange e) p)
+          (flCons (hkRngV (feSub frMod (hkEWlS e) (hkEW4 e)) (hkEQRange e) p) t)))
+-- hkEllGo x1 y1 x2 y2 x3 y3 s d q p t puts the 2 values of the Elliptic
+-- relation before t. (x1, y1) and (x2, y2) are the input points, (x3, y3)
+-- is the result point, s is the sign, d is 1 for a point doubling and q is
+-- Q_ELLIPTIC. With xd = x2 - x1:
+--   xAdd = (x3 + x2 + x1) xd^2 - y2^2 - y1^2 + 2 (y1 y2 s)
+--   yAdd = (y1 + y3) xd + (x3 - x1) (y2 s - y1)
+--   xDbl = (x3 + x1 + x1) (4 y1^2) - 9 ((y1^2 + 17) x1)
+--   yDbl = ((x1 + x1 + x1) x1) (x1 - x3) - (y1 + y1) (y1 + y3)
+--   12: (xAdd (1 - d) + xDbl d) q p
+--   13: (yAdd (1 - d) + yDbl d) q p
+def hkEllGo : Fe -> Fe -> Fe -> Fe -> Fe -> Fe -> Fe -> Fe -> Fe -> Fe -> FeL -> FeL :=
+  fun (x1 : Fe) (y1 : Fe) (x2 : Fe) (y2 : Fe) (x3 : Fe) (y3 : Fe) (s : Fe) (d : Fe) (q : Fe) (p : Fe) (t : FeL) =>
+    hkLet FeL (feSub frMod x2 x1) (fun (xd : Fe) =>
+    hkLet FeL (feMul frMod y1 y1) (fun (yy : Fe) =>
+    hkLet FeL (feSub frMod (modR1 frMod) d) (fun (nd : Fe) =>
+    flCons
+      (feMul frMod (feMul frMod (feAdd frMod
+        (feMul frMod (feAdd frMod (feSub frMod (feSub frMod (feMul frMod (feAdd frMod (feAdd frMod x3 x2) x1) (feMul frMod xd xd)) (feMul frMod y2 y2)) yy) (hkDbl (feMul frMod (feMul frMod y1 y2) s))) nd)
+        (feMul frMod (feSub frMod (feMul frMod (feAdd frMod (feAdd frMod x3 x1) x1) (hkDbl (hkDbl yy))) (feMul frMod hkC9 (feMul frMod (feAdd frMod yy hkC17) x1))) d)) q) p)
+      (flCons
+        (feMul frMod (feMul frMod (feAdd frMod
+          (feMul frMod (feAdd frMod (feMul frMod (feAdd frMod y1 y3) xd) (feMul frMod (feSub frMod x3 x1) (feSub frMod (feMul frMod y2 s) y1))) nd)
+          (feMul frMod (feSub frMod (feMul frMod (feMul frMod (feAdd frMod (feAdd frMod x1 x1) x1) x1) (feSub frMod x1 x3)) (feMul frMod (hkDbl y1) (feAdd frMod y1 y3))) d)) q) p)
+        t))))
+-- hkREll is the Elliptic relation: x1 = W_R, y1 = W_O, x2 = W_L_SHIFT, y2 =
+-- W_4_SHIFT, x3 = W_R_SHIFT, y3 = W_O_SHIFT, s = Q_L and d = Q_M.
+def hkREll : HkEn -> Fe -> FeL -> FeL :=
+  fun (e : HkEn) (p : Fe) (t : FeL) =>
+    hkEllGo (hkEWr e) (hkEWo e) (hkEWlS e) (hkEW4S e) (hkEWrS e) (hkEWoS e) (hkEQl e) (hkEQm e) (hkEQElliptic e) p t
+-- hkNnfLa a b c d x y is (((a 2^14 + b) 2^14 + c) 2^14 + d) 2^14 + x - y.
+def hkNnfLa : Fe -> Fe -> Fe -> Fe -> Fe -> Fe -> Fe :=
+  fun (a : Fe) (b : Fe) (c : Fe) (d : Fe) (x : Fe) (y : Fe) =>
+    feSub frMod (feAdd frMod (feMul frMod (feAdd frMod (feMul frMod (feAdd frMod (feMul frMod (feAdd frMod (feMul frMod a hkCSs) b) hkCSs) c) hkCSs) d) hkCSs) x) y
+-- hkRNnf is the relation of the non-native field arithmetic. With LS =
+-- 2^68:
+--   sb = W_L W_R_SHIFT + W_L_SHIFT W_R
+--   sc = sb LS + W_L_SHIFT W_R_SHIFT
+--   g1 = (sc - (W_O + W_4)) Q_O
+--   g2 = ((W_L W_4 + W_R W_O - W_O_SHIFT) LS - W_4_SHIFT + sb) Q_4
+--   g3 = (sc + W_4 - (W_O_SHIFT + W_4_SHIFT)) Q_M
+--   la1 = (hkNnfLa W_R_SHIFT W_L_SHIFT W_O W_R W_L W_4) Q_4
+--   la2 = (hkNnfLa W_O_SHIFT W_R_SHIFT W_L_SHIFT W_4 W_O W_4_SHIFT) Q_M
+--   22: ((g1 + g2 + g3) Q_R + (la1 + la2) Q_O) (Q_NNF p)
+def hkRNnf : HkEn -> Fe -> FeL -> FeL :=
+  fun (e : HkEn) (p : Fe) (t : FeL) =>
+    hkLet FeL (feAdd frMod (feMul frMod (hkEWl e) (hkEWrS e)) (feMul frMod (hkEWlS e) (hkEWr e))) (fun (sb : Fe) =>
+    hkLet FeL (feAdd frMod (feMul frMod sb hkCLs) (feMul frMod (hkEWlS e) (hkEWrS e))) (fun (sc : Fe) =>
+    flCons
+      (feMul frMod (feAdd frMod
+        (feMul frMod (feAdd frMod (feAdd frMod
+          (feMul frMod (feSub frMod sc (feAdd frMod (hkEWo e) (hkEW4 e))) (hkEQo e))
+          (feMul frMod (feAdd frMod (feSub frMod (feMul frMod (feSub frMod (feAdd frMod (feMul frMod (hkEWl e) (hkEW4 e)) (feMul frMod (hkEWr e) (hkEWo e))) (hkEWoS e)) hkCLs) (hkEW4S e)) sb) (hkEQ4 e)))
+          (feMul frMod (feSub frMod (feAdd frMod sc (hkEW4 e)) (feAdd frMod (hkEWoS e) (hkEW4S e))) (hkEQm e))) (hkEQr e))
+        (feMul frMod (feAdd frMod
+          (feMul frMod (hkNnfLa (hkEWrS e) (hkEWlS e) (hkEWo e) (hkEWr e) (hkEWl e) (hkEW4 e)) (hkEQ4 e))
+          (feMul frMod (hkNnfLa (hkEWoS e) (hkEWrS e) (hkEWlS e) (hkEW4 e) (hkEWo e) (hkEW4S e)) (hkEQm e))) (hkEQo e)))
+        (feMul frMod (hkEQNnf e) p))
+      t))
+-- hkPosOut e q v1 v2 v3 v4 t puts the 4 values q (v1 - W_L_SHIFT), q (v2 -
+-- W_R_SHIFT), q (v3 - W_O_SHIFT) and q (v4 - W_4_SHIFT) before t.
+def hkPosOut : HkEn -> Fe -> Fe -> Fe -> Fe -> Fe -> FeL -> FeL :=
+  fun (e : HkEn) (q : Fe) (v1 : Fe) (v2 : Fe) (v3 : Fe) (v4 : Fe) (t : FeL) =>
+    flCons (feMul frMod q (feSub frMod v1 (hkEWlS e)))
+      (flCons (feMul frMod q (feSub frMod v2 (hkEWrS e)))
+        (flCons (feMul frMod q (feSub frMod v3 (hkEWoS e)))
+          (flCons (feMul frMod q (feSub frMod v4 (hkEW4S e))) t)))
+-- hkRPosE is the relation of the external Poseidon2 round, with q =
+-- Q_POSEIDON2_EXTERNAL p:
+--   u1 = (W_L + Q_L)^5, u2 = (W_R + Q_R)^5, u3 = (W_O + Q_O)^5, u4 = (W_4 +
+--   Q_4)^5
+--   t0 = u1 + u2, t1 = u3 + u4, t2 = u2 + u2 + t1, t3 = u4 + u4 + t0
+--   v4 = 4 t1 + t3, v2 = 4 t0 + t2, v1 = t3 + v2, v3 = t2 + v4
+--   23 to 26: hkPosOut e q v1 v2 v3 v4
+def hkRPosE : HkEn -> Fe -> FeL -> FeL :=
+  fun (e : HkEn) (p : Fe) (t : FeL) =>
+    hkLet FeL (hkPow5 (feAdd frMod (hkEWl e) (hkEQl e))) (fun (u1 : Fe) =>
+    hkLet FeL (hkPow5 (feAdd frMod (hkEWr e) (hkEQr e))) (fun (u2 : Fe) =>
+    hkLet FeL (hkPow5 (feAdd frMod (hkEWo e) (hkEQo e))) (fun (u3 : Fe) =>
+    hkLet FeL (hkPow5 (feAdd frMod (hkEW4 e) (hkEQ4 e))) (fun (u4 : Fe) =>
+    hkLet FeL (feAdd frMod u1 u2) (fun (t0 : Fe) =>
+    hkLet FeL (feAdd frMod u3 u4) (fun (t1 : Fe) =>
+    hkLet FeL (feAdd frMod (hkDbl u2) t1) (fun (t2 : Fe) =>
+    hkLet FeL (feAdd frMod (hkDbl u4) t0) (fun (t3 : Fe) =>
+    hkLet FeL (feAdd frMod (hkDbl (hkDbl t1)) t3) (fun (v4 : Fe) =>
+    hkLet FeL (feAdd frMod (hkDbl (hkDbl t0)) t2) (fun (v2 : Fe) =>
+    hkPosOut e (feMul frMod (hkEQPosExt e) p) (feAdd frMod t3 v2) v2 (feAdd frMod t2 v4) v4 t))))))))))
+-- hkRPosI is the relation of the internal Poseidon2 round, with q =
+-- Q_POSEIDON2_INTERNAL p, u1 = (W_L + Q_L)^5 and sm = u1 + W_R + W_O + W_4:
+--   27: q (u1 hkPosD0 + sm - W_L_SHIFT)
+--   28: q (W_R hkPosD1 + sm - W_R_SHIFT)
+--   29: q (W_O hkPosD2 + sm - W_O_SHIFT)
+--   30: q (W_4 hkPosD3 + sm - W_4_SHIFT)
+def hkRPosI : HkEn -> Fe -> FeL -> FeL :=
+  fun (e : HkEn) (p : Fe) (t : FeL) =>
+    hkLet FeL (hkPow5 (feAdd frMod (hkEWl e) (hkEQl e))) (fun (u1 : Fe) =>
+    hkLet FeL (feAdd frMod (feAdd frMod (feAdd frMod u1 (hkEWr e)) (hkEWo e)) (hkEW4 e)) (fun (sm : Fe) =>
+    hkPosOut e (feMul frMod (hkEQPosInt e) p)
+      (feAdd frMod (feMul frMod u1 hkPosD0) sm)
+      (feAdd frMod (feMul frMod (hkEWr e) hkPosD1) sm)
+      (feAdd frMod (feMul frMod (hkEWo e) hkPosD2) sm)
+      (feAdd frMod (feMul frMod (hkEW4 e) hkPosD3) sm) t))
+-- The 4 relations that read the relation parameters. Each parameter is in
+-- Montgomery form and is before p: b is beta, g is gamma, d is the public
+-- inputs delta, h is eta and lg is the ROM logup gamma.
+-- hkPmT w s b g is one factor of the grand product: w + s b + g. hkPmP e b
+-- g s1 s2 s3 s4 is the product of the 4 factors of W_L, W_R, W_O and W_4
+-- with s1 to s4.
+def hkPmT : Fe -> Fe -> Fe -> Fe -> Fe :=
+  fun (w : Fe) (s : Fe) (b : Fe) (g : Fe) => feAdd frMod (feAdd frMod w (feMul frMod s b)) g
+def hkPmP : HkEn -> Fe -> Fe -> Fe -> Fe -> Fe -> Fe -> Fe :=
+  fun (e : HkEn) (b : Fe) (g : Fe) (s1 : Fe) (s2 : Fe) (s3 : Fe) (s4 : Fe) =>
+    feMul frMod (feMul frMod (feMul frMod (hkPmT (hkEWl e) s1 b g) (hkPmT (hkEWr e) s2 b g)) (hkPmT (hkEWo e) s3 b g)) (hkPmT (hkEW4 e) s4 b g)
+-- Permutation (the subrelations 0 to 2). num is hkPmP with ID_1 to ID_4 and
+-- den is hkPmP with SIGMA_1 to SIGMA_4.
+-- 0: ((Z_PERM + LAGRANGE_FIRST) num - (Z_PERM_SHIFT + LAGRANGE_LAST d) den)
+-- p. 1: LAGRANGE_LAST Z_PERM_SHIFT p. 2: LAGRANGE_FIRST Z_PERM p.
+def hkRPerm : HkEn -> Fe -> Fe -> Fe -> Fe -> FeL -> FeL :=
+  fun (e : HkEn) (b : Fe) (g : Fe) (d : Fe) (p : Fe) (t : FeL) =>
+    flCons
+      (feMul frMod (feSub frMod
+        (feMul frMod (feAdd frMod (hkEZPerm e) (hkELagFirst e)) (hkPmP e b g (hkEId1 e) (hkEId2 e) (hkEId3 e) (hkEId4 e)))
+        (feMul frMod (feAdd frMod (hkEZPermS e) (feMul frMod (hkELagLast e) d)) (hkPmP e b g (hkESigma1 e) (hkESigma2 e) (hkESigma3 e) (hkESigma4 e)))) p)
+      (flCons (feMul frMod (feMul frMod (hkELagLast e) (hkEZPermS e)) p)
+      (flCons (feMul frMod (feMul frMod (hkELagFirst e) (hkEZPerm e)) p) t))
+-- LogDerivativeLookup (the subrelations 3 to 5), with b2 = b b and b3 = b2
+-- b. tb = TABLE_1 + g + TABLE_2 b + TABLE_3 b2 + TABLE_4 b3. lk = (W_L + g
+-- + Q_R W_L_SHIFT) + (W_R + Q_M W_R_SHIFT) b + (W_O + Q_C W_O_SHIFT) b2 +
+-- Q_O b3.
+-- 3: (lk tb LOOKUP_INVERSES - (LOOKUP_READ_TAGS + Q_LOOKUP -
+-- LOOKUP_READ_TAGS Q_LOOKUP)) p. 4: Q_LOOKUP (LOOKUP_INVERSES tb) -
+-- LOOKUP_READ_COUNTS (LOOKUP_INVERSES lk), with no pow factor.
+-- 5: (LOOKUP_READ_TAGS LOOKUP_READ_TAGS - LOOKUP_READ_TAGS) p.
+def hkRLook : HkEn -> Fe -> Fe -> Fe -> FeL -> FeL :=
+  fun (e : HkEn) (b : Fe) (g : Fe) (p : Fe) (t : FeL) =>
+    hkLet FeL (feMul frMod b b) (fun (b2 : Fe) =>
+    hkLet FeL (feMul frMod b2 b) (fun (b3 : Fe) =>
+    hkLet FeL (feAdd frMod (feAdd frMod (feAdd frMod (feAdd frMod (hkETable1 e) g) (feMul frMod (hkETable2 e) b)) (feMul frMod (hkETable3 e) b2)) (feMul frMod (hkETable4 e) b3)) (fun (tb : Fe) =>
+    hkLet FeL (feAdd frMod (feAdd frMod (feAdd frMod
+        (feAdd frMod (feAdd frMod (hkEWl e) g) (feMul frMod (hkEQr e) (hkEWlS e)))
+        (feMul frMod (feAdd frMod (hkEWr e) (feMul frMod (hkEQm e) (hkEWrS e))) b))
+        (feMul frMod (feAdd frMod (hkEWo e) (feMul frMod (hkEQc e) (hkEWoS e))) b2))
+        (feMul frMod (hkEQo e) b3)) (fun (lk : Fe) =>
+    flCons
+      (feMul frMod (feSub frMod (feMul frMod (feMul frMod lk tb) (hkELookInv e))
+        (feSub frMod (feAdd frMod (hkELookTags e) (hkEQLookup e)) (feMul frMod (hkELookTags e) (hkEQLookup e)))) p)
+      (flCons (feSub frMod (feMul frMod (hkEQLookup e) (feMul frMod (hkELookInv e) tb)) (feMul frMod (hkELookCounts e) (feMul frMod (hkELookInv e) lk)))
+      (flCons (feMul frMod (feSub frMod (feMul frMod (hkELookTags e) (hkELookTags e)) (hkELookTags e)) p) t))))))
+-- Memory (the subrelations 14 to 19), with h2 = h h, h3 = h2 h and m =
+-- Q_MEMORY p. pa = W_O h3 + W_R h2 + W_L h + Q_C. rc = pa - W_4. ix =
+-- W_L_SHIFT - W_L. ni = 1 - ix. mo = ix (ix - 1). lr = Q_L Q_R. ac = W_4 -
+-- pa. nx = W_4_SHIFT - (W_O_SHIFT h3 + W_R_SHIFT h2 + W_L_SHIFT h).
+-- 14: (rc lr + (ni (W_R_SHIFT - W_R) - W_O) (Q_4 Q_L) + rc (Q_M Q_L) + ac
+-- (ac - 1) Q_O) m. 15: ni (W_4_SHIFT - W_4) lr m. 16: mo lr m.
+-- 17: ni (W_O_SHIFT - W_O) (1 - nx) Q_O m. 18: mo Q_O m.
+-- 19: (nx nx - nx) Q_O m.
+def hkRMem : HkEn -> Fe -> Fe -> FeL -> FeL :=
+  fun (e : HkEn) (h : Fe) (p : Fe) (t : FeL) =>
+    hkLet FeL (feMul frMod h h) (fun (h2 : Fe) =>
+    hkLet FeL (feMul frMod h2 h) (fun (h3 : Fe) =>
+    hkLet FeL (feMul frMod (hkEQMemory e) p) (fun (m : Fe) =>
+    hkLet FeL (feAdd frMod (feAdd frMod (feAdd frMod (feMul frMod (hkEWo e) h3) (feMul frMod (hkEWr e) h2)) (feMul frMod (hkEWl e) h)) (hkEQc e)) (fun (pa : Fe) =>
+    hkLet FeL (feSub frMod pa (hkEW4 e)) (fun (rc : Fe) =>
+    hkLet FeL (feSub frMod (hkEWlS e) (hkEWl e)) (fun (ix : Fe) =>
+    hkLet FeL (feSub frMod (modR1 frMod) ix) (fun (ni : Fe) =>
+    hkLet FeL (feMul frMod ix (feSub frMod ix (modR1 frMod))) (fun (mo : Fe) =>
+    hkLet FeL (feMul frMod (hkEQl e) (hkEQr e)) (fun (lr : Fe) =>
+    hkLet FeL (feSub frMod (hkEW4 e) pa) (fun (ac : Fe) =>
+    hkLet FeL (feSub frMod (hkEW4S e) (feAdd frMod (feAdd frMod (feMul frMod (hkEWoS e) h3) (feMul frMod (hkEWrS e) h2)) (feMul frMod (hkEWlS e) h))) (fun (nx : Fe) =>
+    flCons
+      (feMul frMod (feAdd frMod (feAdd frMod (feAdd frMod
+        (feMul frMod rc lr)
+        (feMul frMod (feSub frMod (feMul frMod ni (feSub frMod (hkEWrS e) (hkEWr e))) (hkEWo e)) (feMul frMod (hkEQ4 e) (hkEQl e))))
+        (feMul frMod rc (feMul frMod (hkEQm e) (hkEQl e))))
+        (feMul frMod (feMul frMod ac (feSub frMod ac (modR1 frMod))) (hkEQo e))) m)
+      (flCons (feMul frMod (feMul frMod (feMul frMod ni (feSub frMod (hkEW4S e) (hkEW4 e))) lr) m)
+      (flCons (feMul frMod (feMul frMod mo lr) m)
+      (flCons (feMul frMod (feMul frMod (feMul frMod (feMul frMod ni (feSub frMod (hkEWoS e) (hkEWo e))) (feSub frMod (modR1 frMod) nx)) (hkEQo e)) m)
+      (flCons (feMul frMod (feMul frMod mo (hkEQo e)) m)
+      (flCons (feMul frMod (feMul frMod (feSub frMod (feMul frMod nx nx) nx) (hkEQo e)) m) t))))))))))))))))
+-- RomLogup (the subrelations 20 and 21), with nl = 1 - Q_L, qt = Q_R nl and
+-- qr = Q_4 nl.
+-- 20: (qt + qr) (W_4 (lg + W_L + W_R h + Q_C h h) - 1) (Q_MEMORY p).
+-- 21: (qr - qt W_O) W_4 Q_MEMORY, with no pow factor.
+def hkRRom : HkEn -> Fe -> Fe -> Fe -> FeL -> FeL :=
+  fun (e : HkEn) (h : Fe) (lg : Fe) (p : Fe) (t : FeL) =>
+    hkLet FeL (feSub frMod (modR1 frMod) (hkEQl e)) (fun (nl : Fe) =>
+    hkLet FeL (feMul frMod (hkEQr e) nl) (fun (qt : Fe) =>
+    hkLet FeL (feMul frMod (hkEQ4 e) nl) (fun (qr : Fe) =>
+    flCons
+      (feMul frMod (feMul frMod (feAdd frMod qt qr)
+        (feSub frMod (feMul frMod (hkEW4 e) (feAdd frMod (feAdd frMod (feAdd frMod lg (hkEWl e)) (feMul frMod (hkEWr e) h)) (feMul frMod (hkEQc e) (feMul frMod h h)))) (modR1 frMod)))
+        (feMul frMod (hkEQMemory e) p))
+      (flCons (feMul frMod (feMul frMod (feSub frMod qr (feMul frMod qt (hkEWo e))) (hkEW4 e)) (hkEQMemory e)) t))))
+-- hkRelL e h lg b g d p is the list of the 31 subrelation values in index
+-- order for the entities e, the relation parameters and pow p.
+def hkRelL : HkEn -> Fe -> Fe -> Fe -> Fe -> Fe -> Fe -> FeL :=
+  fun (e : HkEn) (h : Fe) (lg : Fe) (b : Fe) (g : Fe) (d : Fe) (p : Fe) =>
+    hkRPerm e b g d p (hkRLook e b g p (hkRArith e p (hkRRange e p (hkREll e p (hkRMem e h p (hkRRom e h lg p (hkRNnf e p (hkRPosE e p (hkRPosI e p flNil)))))))))
+-- hkBatch l al is the batch of the subrelation values l with the alphas
+-- al: value 0 + the sum of value i times alpha i - 1. hkBatGo l al s adds
+-- each value of l times the alpha at the same place of al to s. hkBatch
+-- gives reject for an empty list l and for a list al that is too short.
+def hkBatGo : FeL -> FeL -> Fe -> Verdict Fe :=
+  fun (l : FeL) => elim (fun (k : FeL) => FeL -> Fe -> Verdict Fe)
+    (fun (al : FeL) (s : Fe) => accept Fe s)
+    (fun (x : Fe) (l1 : FeL) (ih : FeL -> Fe -> Verdict Fe) => fun (al : FeL) (s : Fe) =>
+      hkUn (Verdict Fe) al (reject Fe badProof) (fun (a : Fe) (al1 : FeL) =>
+        ih al1 (feAdd frMod s (feMul frMod x a)))) l
+def hkBatch : FeL -> FeL -> Verdict Fe :=
+  fun (l : FeL) (al : FeL) =>
+    hkUn (Verdict Fe) l (reject Fe badProof) (fun (x : Fe) (l1 : FeL) => hkBatGo l1 al x)
+-- hkRelSum r d s is the batched relation sum for the challenges r, the
+-- public inputs delta d (Montgomery form) and the result s of the rounds:
+-- the entities come from hkSrRest s and pow is hkSrP s.
+def hkRelSum : HkTr -> Fe -> HkSr -> Verdict Fe :=
+  fun (r : HkTr) (d : Fe) (s : HkSr) =>
+    vdThen HkEn Fe (hkEnOf (hkSrRest s)) (fun (e : HkEn) =>
+      hkBatch (hkRelL e (feToMont frMod (hkTrEta r)) (feToMont frMod (hkTrLogupGamma r)) (feToMont frMod (hkTrBeta r)) (feToMont frMod (hkTrGamma r)) d (hkSrP s)) (hkAlphas r))
+-- hkRowDis us is the product of (1 - u) for each value u of us after the
+-- first 2 values (the row-disabling value of the contract). The values of us
+-- are in Montgomery form. A list of less than 2 values gives 1.
+def hkRowDis : FeL -> Fe :=
+  fun (us : FeL) => hkUn Fe us (modR1 frMod) (fun (u0 : Fe) (t0 : FeL) => hkUn Fe t0 (modR1 frMod) (fun (u1 : Fe) (t1 : FeL) =>
+    elim (fun (k : FeL) => Fe) (modR1 frMod) (fun (u : Fe) (t : FeL) (ih : Fe) => feMul frMod (feSub frMod (modR1 frMod) u) ih) t1))
+-- hkLibraEv s is the libra evaluation of the proof: the scalar after the 42
+-- sumcheck evaluations in hkSrRest s. A list that ends before it gives
+-- reject.
+def hkLibraEv : HkSr -> Verdict Fe :=
+  fun (s : HkSr) => vdThen HkEn Fe (hkEnOf (hkSrRest s)) (fun (e : HkEn) =>
+    hkUn (Verdict Fe) (hkEnRest e) (reject Fe badProof) (fun (x : Fe) (t : FeL) => accept Fe x))
+-- hkSumEnd r d s is the last sum of the sumcheck: the relation sum times (1 -
+-- hkRowDis of the round challenges), plus the libra evaluation times the
+-- libra challenge. d is the public inputs delta.
+def hkSumEnd : HkTr -> Fe -> HkSr -> Verdict Fe :=
+  fun (r : HkTr) (d : Fe) (s : HkSr) => vdThen Fe Fe (hkRelSum r d s) (fun (g : Fe) => vdThen Fe Fe (hkLibraEv s) (fun (v : Fe) =>
+    accept Fe (feAdd frMod (feMul frMod g (feSub frMod (modR1 frMod) (hkRowDis (hkMonts (hkTrUs r))))) (feMul frMod v (feToMont frMod (hkTrLibra r))))))
+-- hkSumChk f s is the last test of the sumcheck: accept f if f is the last
+-- target of s, else reject.
+def hkSumChk : Fe -> HkSr -> Verdict Fe :=
+  fun (f : Fe) (s : HkSr) => either (fun (z : Unit) => reject Fe badProof) (fun (z : Unit) => accept Fe f) (feEq f (hkSrT s))
+-- hkSumLast r d s is hkSumEnd r d s, then hkSumChk.
+def hkSumLast : HkTr -> Fe -> HkSr -> Verdict Fe :=
+  fun (r : HkTr) (d : Fe) (s : HkSr) => vdThen Fe Fe (hkSumEnd r d s) (fun (f : Fe) => hkSumChk f s)
+-- hkCat a c is the list a, then the list c.
+def hkCat : FeL -> FeL -> FeL :=
+  fun (a : FeL) => elim (fun (k : FeL) => FeL -> FeL) (fun (c : FeL) => c)
+    (fun (x : Fe) (t : FeL) (ih : FeL -> FeL) => fun (c : FeL) => flCons x (ih c)) a
+-- hkDlGo l b na da nm dn is the public inputs delta for the inputs l and
+-- beta b. For each input x, nm becomes nm * (na + x), dn becomes dn * (da
+-- + x), na becomes na + b and da becomes da - b. At the end the result is
+-- nm / dn, and reject if dn is 0. Each value is in Montgomery form.
+def hkDlGo : FeL -> Fe -> Fe -> Fe -> Fe -> Fe -> Verdict Fe :=
+  fun (l : FeL) => elim (fun (k : FeL) => Fe -> Fe -> Fe -> Fe -> Fe -> Verdict Fe)
+    (fun (b : Fe) (na : Fe) (da : Fe) (nm : Fe) (dn : Fe) =>
+      either (fun (z : Unit) => accept Fe (feMul frMod nm (feInv frMod dn))) (fun (z : Unit) => reject Fe badProof) (feIsZero dn))
+    (fun (x : Fe) (t : FeL) (ih : Fe -> Fe -> Fe -> Fe -> Fe -> Verdict Fe) => fun (b : Fe) (na : Fe) (da : Fe) (nm : Fe) (dn : Fe) =>
+      ih b (feAdd frMod na b) (feSub frMod da b) (feMul frMod nm (feAdd frMod na x)) (feMul frMod dn (feAdd frMod da x))) l
+-- hkDelta b g l is the public inputs delta for beta b, gamma g and the
+-- inputs l (the caller inputs, then the 8 pairing limbs), each in
+-- Montgomery form. The offset is 5 and the separator is 2^28: na starts at
+-- g + b (2^28 + 5) and da starts at g - 6 b.
+def hkDelta : Fe -> Fe -> FeL -> Verdict Fe :=
+  fun (b : Fe) (g : Fe) (l : FeL) =>
+    hkDlGo l b (feAdd frMod g (feMul frMod b (feToMont frMod (fe 0x10000005w 0w 0w 0w 0w 0w 0w 0w)))) (feSub frMod g (feMul frMod b (feToMont frMod (fe 6w 0w 0w 0w 0w 0w 0w 0w)))) (modR1 frMod) (modR1 frMod)
+-- hkDeltaOf r p d is the public inputs delta for the challenges r, the
+-- caller inputs p and the pairing limbs of the decoded proof d. The values
+-- of p and of the limbs are not in Montgomery form.
+def hkDeltaOf : HkTr -> FeL -> HkDec -> Verdict Fe :=
+  fun (r : HkTr) (p : FeL) (d : HkDec) =>
+    hkDelta (feToMont frMod (hkTrBeta r)) (feToMont frMod (hkTrGamma r)) (hkMonts (hkCat p (hkLimbs d)))
+-- hkDlNd l b na da nm dn is hkDlGo with no inverse and no zero test: at
+-- the end of l it gives nm, then dn. The caller puts dn into the one
+-- hkBInv batch, so the delta does not use a feInv of its own.
+def hkDlNd : FeL -> Fe -> Fe -> Fe -> Fe -> Fe -> FeL :=
+  fun (l : FeL) => elim (fun (k : FeL) => Fe -> Fe -> Fe -> Fe -> Fe -> FeL)
+    (fun (b : Fe) (na : Fe) (da : Fe) (nm : Fe) (dn : Fe) => flCons nm (flCons dn flNil))
+    (fun (x : Fe) (t : FeL) (ih : Fe -> Fe -> Fe -> Fe -> Fe -> FeL) => fun (b : Fe) (na : Fe) (da : Fe) (nm : Fe) (dn : Fe) =>
+      ih b (feAdd frMod na b) (feSub frMod da b) (feMul frMod nm (feAdd frMod na x)) (feMul frMod dn (feAdd frMod da x))) l
+-- hkDeltaN b g l is hkDelta with hkDlNd: the numerator, then the
+-- denominator of the public inputs delta.
+def hkDeltaN : Fe -> Fe -> FeL -> FeL :=
+  fun (b : Fe) (g : Fe) (l : FeL) =>
+    hkDlNd l b (feAdd frMod g (feMul frMod b (feToMont frMod (fe 0x10000005w 0w 0w 0w 0w 0w 0w 0w)))) (feSub frMod g (feMul frMod b (feToMont frMod (fe 6w 0w 0w 0w 0w 0w 0w 0w)))) (modR1 frMod) (modR1 frMod)
+-- hkDeltaNd r p d is hkDeltaOf with hkDeltaN: the numerator, then the
+-- denominator. When the denominator is 0, hkBInv gives reject badProof.
+def hkDeltaNd : HkTr -> FeL -> HkDec -> FeL :=
+  fun (r : HkTr) (p : FeL) (d : HkDec) =>
+    hkDeltaN (feToMont frMod (hkTrBeta r)) (feToMont frMod (hkTrGamma r)) (hkMonts (hkCat p (hkLimbs d)))
 -- bkZero is the book with no rows and no spent nullifiers. gsCur s h is
 -- the Params in force for an entry at the height h: ssNext s when h is
 -- above ssAt s, else ssCur s (G2).
@@ -1971,7 +2783,7 @@ def gsBook : Nullifier -> Outcome -> Book -> Book :=
 -- ruling, S7 session 5), then the funds: a debit does not check them.
 def gsFill : GovState -> Intent -> Quote -> Certificate -> Height -> Verdict GovState :=
   fun (s : GovState) (i : Intent) (q : Quote) (c : Certificate) (h : Height) =>
-    vdThen Outcome GovState (settle (gsCur s h) (ssBook s) i q c h)
+    vdThen Outcome GovState (settle (gsCur s h) (ssBook s) i q c h (itStmt i))
       (fun (o : Outcome) => accept GovState (govState (gsCur s h) (ssNext s) (ssAt s) (gsBook (itNf i) o (ssBook s))))
 def gsAmend : GovState -> Amendment -> Certificate -> Height -> Verdict GovState :=
   fun (s : GovState) (a : Amendment) (c : Certificate) (h : Height) =>
@@ -2005,6 +2817,266 @@ def rpGo : Log -> GovState -> Verdict GovState :=
       (fun (e : Entry) (r : Log) (ih : GovState -> Verdict GovState) => fun (s : GovState) => vdThen GovState GovState (govStep s e) ih) l
 def govReplay : Params -> Log -> Verdict GovState :=
   fun (p : Params) (l : Log) => rpGo l (govState p p htZero bkZero)
+-- Shplemini part A (no inversion). r = geminiR, z = shplonkZ; the values
+-- are in Montgomery form. hkShGen and hkShGenInv are the generator g of the
+-- subgroup of 256 values and its inverse (the contract constants).
+def hkShGen : Fe := feToMont frMod (fe 0x74a57a76w 0xc8936191w 0x6750f230w 0x61794254w 0x9f36ffb0w 0xf086204aw 0xa6148404w 0x07b0c561w)
+def hkShGenInv : Fe := feToMont frMod (fe 0x0329f5d6w 0x692c553dw 0x8712848aw 0xa54cf8c6w 0x38e2b5e6w 0x64751ad9w 0x7422fad3w 0x204bd327w)
+-- hkSq a is a a. hkShSqOn l c is c, c^2, c^4, .. with one value for each
+-- value of l. hkShSq r is r^(2^i) for i < L (L = the count of hkTrUs r).
+def hkSq : Fe -> Fe := fun (a : Fe) => feMul frMod a a
+def hkShSqOn : FeL -> Fe -> FeL :=
+  fun (l : FeL) => elim (fun (k : FeL) => Fe -> FeL) (fun (c : Fe) => flNil)
+    (fun (u : Fe) (t : FeL) (ih : Fe -> FeL) => fun (c : Fe) => flCons c (ih (hkSq c))) l
+def hkShR : HkTr -> Fe := fun (r : HkTr) => feToMont frMod (hkTrGeminiR r)
+def hkShZ : HkTr -> Fe := fun (r : HkTr) => feToMont frMod (hkTrShplonkZ r)
+def hkShSq : HkTr -> FeL := fun (r : HkTr) => hkShSqOn (hkTrUs r) (hkShR r)
+-- hkNz a is accept a, or reject badProof when a = 0.
+def hkNz : Fe -> Verdict Fe :=
+  fun (a : Fe) => either (fun (u : Unit) => accept Fe a) (fun (u : Unit) => reject Fe badProof) (feIsZero a)
+-- hkShVanOf x is x^256 - 1 (8 squarings). A zero value gives reject.
+-- hkShVan r is hkShVanOf of the gemini r of the transcript.
+def hkShVanOf : Fe -> Verdict Fe :=
+  fun (x : Fe) => hkNz (feSub frMod (hkSq (hkSq (hkSq (hkSq (hkSq (hkSq (hkSq (hkSq x)))))))) (modR1 frMod))
+def hkShVan : HkTr -> Verdict Fe := fun (r : HkTr) => hkShVanOf (hkShR r)
+-- hkDropW l c is l without its first c values. hkHorn a l c is
+-- l_0 + a (l_1 + a (.. + a l_(c-1))) over the first c values of l (a, l
+-- and the result in Montgomery form, as the scalars of hkFrs).
+def hkDropW : FeL -> Word -> FeL :=
+  fun (l : FeL) => elim (fun (k : FeL) => Word -> FeL) (fun (c : Word) => flNil)
+    (fun (x : Fe) (t : FeL) (ih : Word -> FeL) => fun (c : Word) =>
+      either (fun (u : Unit) => ih (wSub c 1w)) (fun (u : Unit) => flCons x t) (wEq c 0w)) l
+def hkHorn : Fe -> FeL -> Word -> Fe :=
+  fun (a : Fe) (l : FeL) => elim (fun (k : FeL) => Word -> Fe) (fun (c : Word) => feZero)
+    (fun (x : Fe) (t : FeL) (ih : Word -> Fe) => fun (c : Word) =>
+      either (fun (u : Unit) => feAdd frMod x (feMul frMod a (ih (wSub c 1w)))) (fun (u : Unit) => feZero) (wEq c 0w)) l
+-- hkShBEv r l is the batched evaluation: the sum of rho^i l_(1+9n+i) for
+-- i = 0 .. 41 (n = the length of hkTrUs r; the masking value and the 41
+-- entities of hkFrs; the 5 shifted ones are i = 37 .. 41).
+def hkShBEv : HkTr -> FeL -> Fe :=
+  fun (r : HkTr) (l : FeL) => hkHorn (feToMont frMod (hkTrRho r)) (hkDropW l (elim (fun (k : FeL) => Word) 1w (fun (x : Fe) (t : FeL) (ih : Word) => wAdd ih 9w) (hkTrUs r))) 42w
+-- hkShPm z l t is z - c, z + c for each value c of l, then t. hkShFd cs us
+-- t is c (1 - u) + u for each pair c, u of cs and us, then t.
+def hkShPm : Fe -> FeL -> FeL -> FeL :=
+  fun (z : Fe) (l : FeL) (t : FeL) => elim (fun (k : FeL) => FeL) t
+    (fun (c : Fe) (l1 : FeL) (ih : FeL) => flCons (feSub frMod z c) (flCons (feAdd frMod z c) ih)) l
+def hkShFd : FeL -> FeL -> FeL -> FeL :=
+  fun (cs : FeL) => elim (fun (k : FeL) => FeL -> FeL -> FeL) (fun (us : FeL) (t : FeL) => t)
+    (fun (c : Fe) (c1 : FeL) (ih : FeL -> FeL -> FeL) => fun (us : FeL) (t : FeL) =>
+      hkUn FeL us t (fun (u : Fe) (u1 : FeL) => flCons (feAdd frMod (feMul frMod c (feSub frMod (modR1 frMod) u)) u) (ih u1 t))) cs
+-- hkShSgOn ss x t is x w^k - 1 for k < 2^n, then t, when ss is the n values
+-- w^(2^(n-1)), .. w^2, w. hkShRevOn l c t puts c, c^2, c^4, .. (one value
+-- for each value of l) in front of t, the last value first. hkShSteps is
+-- w^128, .. w^2, w for w = hkShGenInv.
+def hkShSgOn : FeL -> Fe -> FeL -> FeL :=
+  fun (ss : FeL) => elim (fun (k : FeL) => Fe -> FeL -> FeL)
+    (fun (x : Fe) (t : FeL) => flCons (feSub frMod x (modR1 frMod)) t)
+    (fun (s : Fe) (s1 : FeL) (ih : Fe -> FeL -> FeL) => fun (x : Fe) (t : FeL) => ih x (ih (feMul frMod x s) t)) ss
+def hkShRevOn : FeL -> Fe -> FeL -> FeL :=
+  fun (l : FeL) => elim (fun (k : FeL) => Fe -> FeL -> FeL) (fun (c : Fe) (t : FeL) => t)
+    (fun (u : Fe) (l1 : FeL) (ih : Fe -> FeL -> FeL) => fun (c : Fe) (t : FeL) => ih (hkSq c) (flCons c t)) l
+def hkShSteps : FeL :=
+  hkShRevOn (flCons feZero (flCons feZero (flCons feZero (flCons feZero (flCons feZero (flCons feZero (flCons feZero (flCons feZero flNil)))))))) hkShGenInv flNil
+-- hkShDens r is the 3L + 259 denominators of the u5 batch in this order:
+-- z - r, z + r, r, the pairs z - r^(2^l), z + r^(2^l) for l = 1 .. L-1,
+-- z - g r, z - 1, c_l (1 - u_l) + u_l for l < L (c_l = r^(2^l)), and
+-- g^(-k) r - 1 for k < 256. This def does not test for zero: the batch
+-- inversion gives reject.
+def hkShDensOf : Fe -> Fe -> FeL -> FeL -> FeL :=
+  fun (x : Fe) (z : Fe) (sq : FeL) (us : FeL) =>
+    flCons (feSub frMod z x) (flCons (feAdd frMod z x) (flCons x
+      (hkUn FeL sq flNil (fun (c0 : Fe) (sq1 : FeL) => hkShPm z sq1
+        (flCons (feSub frMod z (feMul frMod hkShGen x)) (flCons (feSub frMod z (modR1 frMod))
+          (hkShFd sq us (hkShSgOn hkShSteps x flNil))))))))
+def hkShDens : HkTr -> FeL :=
+  fun (r : HkTr) => hkShDensOf (hkShR r) (hkShZ r) (hkShSq r) (hkMonts (hkTrUs r))
+-- hkBInvOn l q is 1/q, then 1/x for each value x of l (all in Montgomery
+-- form). The forward pass makes the prefix products, ONE feInv is at the
+-- end of l, and the back pass makes the inverses. When q P = 0 (P the
+-- product of the values of l), feInv gives 0 and all the values are 0.
+-- hkBInv l is 1/x for each value x of l (ONE Montgomery batch inversion).
+-- The first value of hkBInvOn l 1 is 1, or 0 when a value of l is 0: then
+-- hkNz gives reject badProof.
+def hkBInvOn : FeL -> Fe -> FeL :=
+  fun (l : FeL) => elim (fun (k : FeL) => Fe -> FeL)
+    (fun (q : Fe) => flCons (feInv frMod q) flNil)
+    (fun (x : Fe) (t : FeL) (ih : Fe -> FeL) => fun (q : Fe) =>
+      hkUn FeL (ih (feMul frMod q x)) flNil (fun (w : Fe) (v1 : FeL) =>
+        flCons (feMul frMod w x) (flCons (feMul frMod w q) v1))) l
+def hkBInv : FeL -> Verdict FeL :=
+  fun (l : FeL) => hkUn (Verdict FeL) (hkBInvOn l (modR1 frMod)) (reject FeL badProof)
+    (fun (h : Fe) (v : FeL) => vdThen Fe FeL (hkNz h) (fun (u : Fe) => accept FeL v))
+-- hkShFoldOn cs us as ds b is the fold values f_0 .. f_(L-1), then b. Here
+-- f_L = b and f_(l-1) = (2 c f_l - a (c (1 - u) - u)) d, with c, u, a, d
+-- the values l-1 of cs, us, as and ds (cs = hkShSq, us = the u values, as =
+-- the gemini A values, ds = the inverses 1/(c (1 - u) + u), b = hkShBEv).
+def hkShFoldOn : FeL -> FeL -> FeL -> FeL -> Fe -> FeL :=
+  fun (cs : FeL) => elim (fun (k : FeL) => FeL -> FeL -> FeL -> Fe -> FeL)
+    (fun (us : FeL) (aa : FeL) (ds : FeL) (b : Fe) => flCons b flNil)
+    (fun (c : Fe) (c1 : FeL) (ih : FeL -> FeL -> FeL -> Fe -> FeL) => fun (us : FeL) (aa : FeL) (ds : FeL) (b : Fe) =>
+      hkUn FeL us flNil (fun (u : Fe) (u1 : FeL) =>
+        hkUn FeL aa flNil (fun (a : Fe) (a1 : FeL) =>
+          hkUn FeL ds flNil (fun (d : Fe) (d1 : FeL) =>
+            hkUn FeL (ih u1 a1 d1 b) flNil (fun (f : Fe) (f1 : FeL) =>
+              flCons (feMul frMod (feSub frMod (feAdd frMod (feMul frMod c f) (feMul frMod c f))
+                (feMul frMod a (feSub frMod (feMul frMod c (feSub frMod (modR1 frMod) u)) u))) d) (flCons f f1)))))) cs
+-- hkShCtaOn sq vs as fs nu b t is the fold loop of the constant term: one
+-- step for each value of sq. A step takes the next pair x, y of vs and the
+-- next values a, f of as and fs. It adds N a + P f to t (P = b x, N = b nu
+-- y) and multiplies b by nu^2. The result is t, then b, then the remaining
+-- values of vs.
+def hkShCtaOn : FeL -> FeL -> FeL -> FeL -> Fe -> Fe -> Fe -> FeL :=
+  fun (sq : FeL) => elim (fun (k : FeL) => FeL -> FeL -> FeL -> Fe -> Fe -> Fe -> FeL)
+    (fun (vs : FeL) (aa : FeL) (fs : FeL) (nu : Fe) (b : Fe) (t : Fe) => flCons t (flCons b vs))
+    (fun (c : Fe) (sq1 : FeL) (ih : FeL -> FeL -> FeL -> Fe -> Fe -> Fe -> FeL) =>
+      fun (vs : FeL) (aa : FeL) (fs : FeL) (nu : Fe) (b : Fe) (t : Fe) =>
+        hkUn FeL vs flNil (fun (x : Fe) (vs1 : FeL) =>
+          hkUn FeL vs1 flNil (fun (y : Fe) (vs2 : FeL) =>
+            hkUn FeL aa flNil (fun (a : Fe) (a1 : FeL) =>
+              hkUn FeL fs flNil (fun (f : Fe) (f1 : FeL) =>
+                ih vs2 a1 f1 nu (feMul frMod b (feMul frMod nu nu))
+                  (feAdd frMod t (feAdd frMod (feMul frMod (feMul frMod b (feMul frMod nu y)) a) (feMul frMod (feMul frMod b x) f)))))))) sq
+-- hkShLibCta d0 d1 es nu b t is t + f_0 e_0 + f_1 e_1 + f_2 e_2 + f_4 e_3,
+-- with f_k = d_k b nu^k (d_2 = d_4 = d0) and e_0 .. e_3 the values of es
+-- (the libra claims; claim 3 adds nothing).
+def hkShLibCta : Fe -> Fe -> FeL -> Fe -> Fe -> Fe -> Fe :=
+  fun (d0 : Fe) (d1 : Fe) (es : FeL) (nu : Fe) (b : Fe) (t : Fe) =>
+    hkUn Fe es t (fun (e0 : Fe) (es1 : FeL) =>
+      hkUn Fe es1 t (fun (e1 : Fe) (es2 : FeL) =>
+        hkUn Fe es2 t (fun (e2 : Fe) (es3 : FeL) =>
+          hkUn Fe es3 t (fun (e3 : Fe) (es4 : FeL) =>
+            feAdd frMod t (feAdd frMod (feMul frMod (feMul frMod d0 b) e0)
+              (feAdd frMod (feMul frMod (feMul frMod d1 (feMul frMod b nu)) e1)
+                (feAdd frMod (feMul frMod (feMul frMod d0 (feMul frMod b (hkSq nu))) e2)
+                  (feMul frMod (feMul frMod d0 (feMul frMod b (hkSq (hkSq nu)))) e3))))))))
+-- hkShCta v as es fs sq nu is the constant term (the MSM scalar of the
+-- generator). v is the u5 batch inverses in the hkShDens order, as the
+-- gemini A values, es the libra values e_0 .. e_3, fs = hkShFoldOn, sq =
+-- hkShSq and nu = shplonkNu (all in Montgomery form). The start value is
+-- f_0 / (z - r) + A_0 nu / (z + r).
+def hkShCta : FeL -> FeL -> FeL -> FeL -> FeL -> Fe -> Fe :=
+  fun (v : FeL) (aa : FeL) (es : FeL) (fs : FeL) (sq : FeL) (nu : Fe) =>
+    hkUn Fe v feZero (fun (v0 : Fe) (v1l : FeL) =>
+      hkUn Fe v1l feZero (fun (v1 : Fe) (v2l : FeL) =>
+        hkUn Fe aa feZero (fun (a0 : Fe) (a1 : FeL) =>
+          hkUn Fe fs feZero (fun (f0 : Fe) (f1 : FeL) =>
+            hkUn Fe sq feZero (fun (c0 : Fe) (sq1 : FeL) =>
+              hkUn Fe (hkShCtaOn sq1 (hkDropW v2l 1w) a1 f1 nu (hkSq nu)
+                  (feAdd frMod (feMul frMod f0 v0) (feMul frMod a0 (feMul frMod nu v1)))) feZero (fun (t : Fe) (w1 : FeL) =>
+                hkUn Fe w1 feZero (fun (b : Fe) (w2 : FeL) =>
+                  hkUn Fe w2 feZero (fun (dg : Fe) (w3 : FeL) => hkShLibCta v0 dg es nu b t))))))))
+-- hkShNg a is -a (frMod). hkShGeo l c a r p k is the c values -(a p),
+-- -(a p r), -(a p r^2), .., then the list k of the next power of r. l
+-- only sets a limit on the steps: it has at least c values.
+def hkShNg : Fe -> Fe := fun (a : Fe) => feSub frMod feZero a
+def hkShGeo : FeL -> Word -> Fe -> Fe -> Fe -> (Fe -> FeL) -> FeL :=
+  fun (l : FeL) => elim (fun (j : FeL) => Word -> Fe -> Fe -> Fe -> (Fe -> FeL) -> FeL)
+    (fun (c : Word) (a : Fe) (r : Fe) (p : Fe) (k : Fe -> FeL) => k p)
+    (fun (x : Fe) (t : FeL) (ih : Word -> Fe -> Fe -> Fe -> (Fe -> FeL) -> FeL) =>
+      fun (c : Word) (a : Fe) (r : Fe) (p : Fe) (k : Fe -> FeL) =>
+        either (fun (u : Unit) => flCons (hkShNg (feMul frMod a p)) (ih (wSub c 1w) a r (feMul frMod p r) k))
+          (fun (u : Unit) => k p) (wEq c 0w)) l
+-- hkShScFo sq vs nu b k is the fold scalars: one step for each value of
+-- sq. A step takes the next pair x, y of vs, gives -(b x + b nu y) and
+-- multiplies b by nu^2. Then the list k b t, with t the remaining values
+-- of vs.
+def hkShScFo : FeL -> FeL -> Fe -> Fe -> (Fe -> FeL -> FeL) -> FeL :=
+  fun (sq : FeL) => elim (fun (j : FeL) => FeL -> Fe -> Fe -> (Fe -> FeL -> FeL) -> FeL)
+    (fun (vs : FeL) (nu : Fe) (b : Fe) (k : Fe -> FeL -> FeL) => k b vs)
+    (fun (c : Fe) (sq1 : FeL) (ih : FeL -> Fe -> Fe -> (Fe -> FeL -> FeL) -> FeL) =>
+      fun (vs : FeL) (nu : Fe) (b : Fe) (k : Fe -> FeL -> FeL) =>
+        hkUn FeL vs flNil (fun (x : Fe) (vs1 : FeL) =>
+          hkUn FeL vs1 flNil (fun (y : Fe) (vs2 : FeL) =>
+            flCons (hkShNg (feAdd frMod (feMul frMod b x) (feMul frMod (feMul frMod b nu) y)))
+              (ih vs2 nu (feMul frMod b (hkSq nu)) k)))) sq
+-- hkShScTl v0 nu b w cta z is the last 5 scalars: -(v0 b), -(d1 b nu +
+-- v0 b nu^2 + d2 b nu^3), -(v0 b nu^4), cta and z, with d1 and d2 the
+-- first 2 values of w (1/(z - g r) and 1/(z - 1)).
+def hkShScTl : Fe -> Fe -> Fe -> FeL -> Fe -> Fe -> FeL :=
+  fun (v0 : Fe) (nu : Fe) (b : Fe) (w : FeL) (cta : Fe) (z : Fe) =>
+    hkUn FeL w flNil (fun (d1 : Fe) (w1 : FeL) =>
+      hkUn FeL w1 flNil (fun (d2 : Fe) (w2 : FeL) =>
+        flCons (hkShNg (feMul frMod v0 b))
+          (flCons (hkShNg (feAdd frMod (feMul frMod d1 (feMul frMod b nu))
+              (feAdd frMod (feMul frMod v0 (feMul frMod b (hkSq nu)))
+                (feMul frMod d2 (feMul frMod b (feMul frMod nu (hkSq nu)))))))
+            (flCons (hkShNg (feMul frMod v0 (feMul frMod b (hkSq (hkSq nu)))))
+              (flCons cta (flCons z flNil))))))
+-- hkShScal v sq nu rho cta z is the 42 + L MSM scalars of shplemini (the
+-- input of the u6 MSM), all in Montgomery form. v is the u5 batch inverses
+-- in the hkShDens order, sq = hkShSq, nu = shplonkNu, rho the batch
+-- challenge, cta = hkShCta and z = shplonkZ. With U = v0 + nu v1 and
+-- S = v2 (v0 - nu v1): s_0 = 1, s_i = -U rho^(i-1) for i = 1 .. 37, and
+-- s_i also gets -S rho^(i+7) for i = 30 .. 34 (the shifted entities).
+-- Then the L-1 fold scalars, the 3 libra scalars, cta and z.
+def hkShScal : FeL -> FeL -> Fe -> Fe -> Fe -> Fe -> FeL :=
+  fun (v : FeL) (sq : FeL) (nu : Fe) (rho : Fe) (cta : Fe) (z : Fe) =>
+    hkUn FeL v flNil (fun (v0 : Fe) (v1l : FeL) =>
+      hkUn FeL v1l flNil (fun (v1 : Fe) (v2l : FeL) =>
+        hkUn FeL v2l flNil (fun (v2 : Fe) (v3l : FeL) =>
+          hkUn FeL sq flNil (fun (c0 : Fe) (sq1 : FeL) =>
+            flCons (modR1 frMod)
+              (hkShGeo v 29w (feAdd frMod v0 (feMul frMod nu v1)) rho (modR1 frMod) (fun (p : Fe) =>
+                hkShGeo v 5w (feAdd frMod (feAdd frMod v0 (feMul frMod nu v1))
+                    (feMul frMod (feMul frMod v2 (feSub frMod v0 (feMul frMod nu v1))) (hkSq (hkSq (hkSq rho))))) rho p (fun (p2 : Fe) =>
+                  hkShGeo v 3w (feAdd frMod v0 (feMul frMod nu v1)) rho p2 (fun (p3 : Fe) =>
+                    hkShScFo sq1 v3l nu (hkSq nu) (fun (b : Fe) (w : FeL) => hkShScTl v0 nu b w cta z)))))))))
+-- hkLastOr l a is the last value of l, or a when l is empty. hkShSgOf us v
+-- is v without its first 3L + 3 values (L = the count of us): the 256
+-- subgroup inverses 1/(g^(-k) r - 1), k < 256, of the u5 batch.
+def hkLastOr : FeL -> Fe -> Fe :=
+  fun (l : FeL) => elim (fun (k : FeL) => Fe -> Fe) (fun (a : Fe) => a) (fun (x : Fe) (t : FeL) (ih : Fe -> Fe) => fun (a : Fe) => ih x) l
+def hkShSgOf : FeL -> FeL -> FeL :=
+  fun (us : FeL) => elim (fun (k : FeL) => FeL -> FeL) (fun (v : FeL) => hkDropW v 3w)
+    (fun (u : Fe) (us1 : FeL) (ih : FeL -> FeL) => fun (v : FeL) => ih (hkDropW v 3w)) us
+-- hkShPwOn l p u t is p, p u, p u^2, .. (one value for each value of l),
+-- then t. hkShLagOn us t is 1, u, u^2, .. u^8 for each value u of us, then
+-- t. The challenge polynomial c of checkEvalsConsistency is 1, then
+-- hkShLagOn us: c_k = 0 for k > 9L. hkDot a b is the sum of a_k b_k (the
+-- sum stops at the end of a or of b).
+def hkShNine : FeL :=
+  flCons feZero (flCons feZero (flCons feZero (flCons feZero (flCons feZero (flCons feZero (flCons feZero (flCons feZero (flCons feZero flNil))))))))
+def hkShPwOn : FeL -> Fe -> Fe -> FeL -> FeL :=
+  fun (l : FeL) => elim (fun (k : FeL) => Fe -> Fe -> FeL -> FeL) (fun (p : Fe) (u : Fe) (t : FeL) => t)
+    (fun (x : Fe) (l1 : FeL) (ih : Fe -> Fe -> FeL -> FeL) => fun (p : Fe) (u : Fe) (t : FeL) => flCons p (ih (feMul frMod p u) u t)) l
+def hkShLagOn : FeL -> FeL -> FeL :=
+  fun (us : FeL) (t : FeL) => elim (fun (k : FeL) => FeL) t
+    (fun (u : Fe) (us1 : FeL) (ih : FeL) => hkShPwOn hkShNine (modR1 frMod) u ih) us
+def hkDot : FeL -> FeL -> Fe :=
+  fun (a : FeL) => elim (fun (k : FeL) => FeL -> Fe) (fun (b : FeL) => feZero)
+    (fun (x : Fe) (a1 : FeL) (ih : FeL -> Fe) => fun (b : FeL) =>
+      hkUn Fe b feZero (fun (y : Fe) (b1 : FeL) => feAdd frMod (feMul frMod x y) (ih b1))) a
+-- hkShInv256 is 1/256 (a constant). hkShCpe sv us n is n times the sum of
+-- c_k sv_k (the challenge polynomial at r). hkShDiffN sv x van n us e0 e1
+-- e2 e3 b is the diff of checkEvalsConsistency (sol 2402 to 2443) for n =
+-- van / 256: lf e2 + (x - g^(-1)) (e1 - e2 - e0 cpe) + ll (e2 - b) - van
+-- e3, with lf = sv_0 n, ll = sv_255 n and cpe = hkShCpe sv us n (x = r,
+-- van = r^256 - 1, e = libraPolyEvals, b = libraEvaluation, all values in
+-- Montgomery form).
+def hkShInv256 : Fe := feToMont frMod (fe 0x5c100001w 0xb29e139ew 0x313fb720w 0xcb0bb460w 0xcaffd704w 0x8e97f570w 0x6e506e89w 0x3033ea24w)
+def hkShCpe : FeL -> FeL -> Fe -> Fe :=
+  fun (sv : FeL) (us : FeL) (n : Fe) => feMul frMod n (hkDot (flCons (modR1 frMod) (hkShLagOn us flNil)) sv)
+def hkShDiffN : FeL -> Fe -> Fe -> Fe -> FeL -> Fe -> Fe -> Fe -> Fe -> Fe -> Fe :=
+  fun (sv : FeL) (x : Fe) (van : Fe) (n : Fe) (us : FeL) (e0 : Fe) (e1 : Fe) (e2 : Fe) (e3 : Fe) (b : Fe) =>
+    feSub frMod
+      (feAdd frMod
+        (feAdd frMod (feMul frMod (feMul frMod (hkUn Fe sv feZero (fun (a : Fe) (a1 : FeL) => a)) n) e2)
+          (feMul frMod (feSub frMod x hkShGenInv) (feSub frMod (feSub frMod e1 e2) (feMul frMod e0 (hkShCpe sv us n)))))
+        (feMul frMod (feMul frMod (hkLastOr sv feZero) n) (feSub frMod e2 b)))
+      (feMul frMod van e3)
+-- hkShDz d is accept d when d = 0, else reject badProof. hkShConsOf sv x us
+-- es b is checkEvalsConsistency: reject when x^256 = 1 or when the diff is
+-- not 0 (es = e_0 .. e_3; fewer than 4 values give reject).
+def hkShDz : Fe -> Verdict Fe :=
+  fun (d : Fe) => either (fun (u : Unit) => reject Fe badProof) (fun (u : Unit) => accept Fe d) (feIsZero d)
+def hkShConsOf : FeL -> Fe -> FeL -> FeL -> Fe -> Verdict Fe :=
+  fun (sv : FeL) (x : Fe) (us : FeL) (es : FeL) (b : Fe) =>
+    vdThen Fe Fe (hkShVanOf x) (fun (van : Fe) =>
+      hkUn (Verdict Fe) es (reject Fe badProof) (fun (e0 : Fe) (t0 : FeL) =>
+        hkUn (Verdict Fe) t0 (reject Fe badProof) (fun (e1 : Fe) (t1 : FeL) =>
+          hkUn (Verdict Fe) t1 (reject Fe badProof) (fun (e2 : Fe) (t2 : FeL) =>
+            hkUn (Verdict Fe) t2 (reject Fe badProof) (fun (e3 : Fe) (t3 : FeL) =>
+              hkShDz (hkShDiffN sv x van (feMul frMod van hkShInv256) us e0 e1 e2 e3 b))))))
 -- G1 (Q-S7-6 (a)): lgAmends l is the amendment entries of l. afStep s e
 -- is gsAmend on an amendment entry and accept s on the other entries.
 -- amendFold p l is the next Params of the fold of afStep over l.
@@ -2059,9 +3131,9 @@ law def g1Fix : (p : Params) -> (l : Log) -> Path (Verdict Params) (vdThen GovSt
 law def g2Cur : (s : GovState) -> Path Params (gsCur s (ssAt s)) (ssCur s) :=
   fun (s : GovState) =>
     cong (fun (f : Sum Unit Unit) => elim (fun (g : Sum Unit Unit) => Params) (fun (u : Unit) => ssNext s) (fun (u : Unit) => ssCur s) f) (htLeRefl (ssAt s))
-law def g2Same : (s : GovState) -> (i : Intent) -> (q : Quote) -> (c : Certificate) -> Path (Verdict GovState) (govStep s (enFill i q c (ssAt s))) (vdThen Outcome GovState (settle (ssCur s) (ssBook s) i q c (ssAt s)) (fun (o : Outcome) => accept GovState (govState (ssCur s) (ssNext s) (ssAt s) (gsBook (itNf i) o (ssBook s))))) :=
+law def g2Same : (s : GovState) -> (i : Intent) -> (q : Quote) -> (c : Certificate) -> Path (Verdict GovState) (govStep s (enFill i q c (ssAt s))) (vdThen Outcome GovState (settle (ssCur s) (ssBook s) i q c (ssAt s) (itStmt i)) (fun (o : Outcome) => accept GovState (govState (ssCur s) (ssNext s) (ssAt s) (gsBook (itNf i) o (ssBook s))))) :=
   fun (s : GovState) (i : Intent) (q : Quote) (c : Certificate) =>
-    cong (fun (p : Params) => vdThen Outcome GovState (settle p (ssBook s) i q c (ssAt s)) (fun (o : Outcome) => accept GovState (govState p (ssNext s) (ssAt s) (gsBook (itNf i) o (ssBook s))))) (g2Cur s)
+    cong (fun (p : Params) => vdThen Outcome GovState (settle p (ssBook s) i q c (ssAt s) (itStmt i)) (fun (o : Outcome) => accept GovState (govState p (ssNext s) (ssAt s) (gsBook (itNf i) o (ssBook s))))) (g2Cur s)
 -- G3 (Q-S7-6 (a)): each Params has t >= t_min (prFloor, by the type).
 law def g3Floor : (p : Params) -> Path (Sum Unit Unit) (htLe tMin (prT p)) (inr unit) :=
   fun (p : Params) => prFloor p
@@ -2070,4 +3142,4 @@ law def g3Floor : (p : Params) -> Path (Sum Unit Unit) (htLe tMin (prT p)) (inr 
 -- reused (one cong on n1Reused).
 law def n1Replay : (s : GovState) -> (i : Intent) -> (q : Quote) -> (c : Certificate) -> (h : Height) -> Path (Sum Unit Unit) (bkHas (itNf i) (ssBook s)) (inr unit) -> Path (Verdict GovState) (govStep s (enFill i q c h)) (reject GovState reused) :=
   fun (s : GovState) (i : Intent) (q : Quote) (c : Certificate) (h : Height) (z : Path (Sum Unit Unit) (bkHas (itNf i) (ssBook s)) (inr unit)) =>
-    cong (fun (v : Verdict Outcome) => vdThen Outcome GovState v (fun (o : Outcome) => accept GovState (govState (gsCur s h) (ssNext s) (ssAt s) (gsBook (itNf i) o (ssBook s))))) (n1Reused (gsCur s h) (ssBook s) i q c h z)
+    cong (fun (v : Verdict Outcome) => vdThen Outcome GovState v (fun (o : Outcome) => accept GovState (govState (gsCur s h) (ssNext s) (ssAt s) (gsBook (itNf i) o (ssBook s))))) (n1Reused (gsCur s h) (ssBook s) i q c h (itStmt i) z)

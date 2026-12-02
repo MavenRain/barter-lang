@@ -185,11 +185,14 @@ how to replace the sample domain.
 | `fmt idempotent: 38 checked` | for `domain/domain.lang` and each example, the `fmt` text is canonical: `fmt` of that text gives the same text, and `fmt --check` exits 0 with no output |
 | `fmt not canonical: 1 checked` | `fmt --check` refuses `test/fmt/check.lang` at line 3 |
 | `fmt usage: 1 checked` | an unknown `fmt` argument is a usage error (exit 2) |
-| `evals: 181 checked` | `langc eval` gives each result in `test/eval/expect.txt` |
-| `crypto oracle: 600 rows, 0 mismatches` | `build/cryptotool` (`test/cryptotool.c`) prints one row for each oracle value: a kit file, a def, its arguments and the result. `langc --kit eval` gives the result of each row |
-| `pairing fuel: prPccFuel exit 1, EVAL_FUEL` | on the arguments of the first `prPcc0` row, `langc --kit eval test/crypto/pairing.lang prPccFuel` (14 pairs) exits 1 with `EVAL_FUEL`: the check of the file uses 2169939 of the 40000000 steps, thus one call of `pairingCheckC` can then do 12 pairs at most |
+| `evals: 183 checked` | `langc eval` gives each result in `test/eval/expect.txt` |
+| `crypto oracle: 951 rows, 0 mismatches` | `build/cryptotool` (`test/cryptotool.c`) prints one row for each oracle value: a kit file, a def, its arguments and the result. `langc --kit eval` gives the result of each row |
+| `pairing fuel: prPccFuel exit 1, EVAL_FUEL` | on the arguments of the first `prPcc0` row, `langc --kit eval test/crypto/pairing.lang prPccFuel` (57 pairs) exits 1 with `EVAL_FUEL`: the check of the file uses 2169939 of the 160000000 steps, thus one call of `pairingCheckC` can then do 55 pairs at most |
+| `pairing fuel: prF3And exit 1, EVAL_FUEL` | on the same arguments, `langc --kit eval test/crypto/pairing.lang prF3And` exits 1 with `EVAL_FUEL`: `prF3And` is `sAnd (inl unit) X` (X is the 57 pair call of `prPccFuel`) and an `sAnd` argument is a value at the call, thus the eval does X |
+| `pairing fuel: prF3All exit 0, value 0` | on the same arguments, `langc --kit eval test/crypto/pairing.lang prF3All` exits 0 and prints 0: `prF3All` is `feAll (inl unit) (fun (u : Unit) => X)` and the `feAll` tail is a function, thus the eval does not do X |
 | `poseidon constants: 76 lines, same as domain/domain.lang` | the print of `build/poseidongen` is the lines of `domain/domain.lang` from `def psM00` to the last line of `psAll` |
 | `poseidon2C table: 228 lines, same as src/front/poseidon_c.h` | the print of `build/poseidongen c` is `src/front/poseidon_c.h` |
+| `FA circuit constants: 74 lines, same as test/crypto/honk/fa/src/main.nr` | the print of `build/poseidongen nr` is the lines of `test/crypto/honk/fa/src/main.nr` from `// @PSCONST@ begin` to `// @PSCONST@ end` |
 | `pairing constants: 9 lines, same as domain/domain.lang` | the print of `build/pairinggen` is the lines of `domain/domain.lang` from `def frobG1` to `def bnXBits` |
 | `pairingCheckC table: 28 lines, same as src/front/pairing_c.h` | the print of `build/pairinggen c` is `src/front/pairing_c.h` |
 | `fixtures: 40 lines, same as domain/domain.lang` | the print of `build/cryptotool fixtures` is the lines of `domain/domain.lang` from `-- @FIX@ begin` to `-- @FIX@ end` |
@@ -228,11 +231,11 @@ module's IR; node and `langc eval` must agree on every result.
   declared type.
 - A definition with a `List`, `Prod` or other non-scalar result is not an
   entry. `ir` and `abi` skip it.
-- `langc eval` stops after 40000000 steps (`EVAL_FUEL`). The Wasm module
+- `langc eval` stops after 160000000 steps (`EVAL_FUEL`). The Wasm module
   has no step limit, so a large loop count can run on Wasm and stop in
   `eval`. The grid of `test/grid.awk` uses large values only for
   entries with no loop.
-- The arena of `langc` stops at 2 GiB. The Wasm memory has a fixed size:
+- The arena of `langc` stops at 5 GiB. The Wasm memory has a fixed size:
   minimum = maximum = the pages of the largest heap bound of an entry, at
   least 1 page. An entry with no static heap bound refuses
   (`REFUSE_LOWER`, `test/ir/spine.lang`).

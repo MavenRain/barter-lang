@@ -565,15 +565,43 @@ static void kc_hash_rows(const Fe a[5]) {
   printf(" => 1\n");
 }
 
+/* A kcSp row (S8c2): the message is N Words in stream order, Word i = X +
+   i * 0x9e3779b9 mod 2^32, 4 bytes for each Word, the top byte first. The
+   row gives N, X and keccak256 of the 4 N bytes as 8 Words, the top Word
+   first. N is 160 or less. */
+static void kc_sp_row(uint32_t n, uint32_t x) {
+  unsigned char msg[640];
+  unsigned char d[32];
+  uint32_t i;
+  for (i = 0u; i < n; i++) {
+    uint32_t w = x + i * 0x9e3779b9u;
+    msg[4u * i] = (unsigned char)(w >> 24);
+    msg[4u * i + 1u] = (unsigned char)((w >> 16) & 0xffu);
+    msg[4u * i + 2u] = (unsigned char)((w >> 8) & 0xffu);
+    msg[4u * i + 3u] = (unsigned char)(w & 0xffu);
+  }
+  keccak256(msg, 4u * (size_t)n, d);
+  printf("test/crypto/keccak kcSp");
+  put_word(n);
+  put_word(x);
+  for (i = 0u; i < 8u; i++)
+    put_word(((uint32_t)d[4u * i] << 24) | ((uint32_t)d[4u * i + 1u] << 16) | ((uint32_t)d[4u * i + 2u] << 8) | (uint32_t)d[4u * i + 3u]);
+  printf(" => 1\n");
+}
+
 /* The keccak rows (S8b2, Q-S8b2-11 (a)): 4 kcBlock rows ("", "abc", 55 and
    135 bytes, byte i = i mod 256), then 3 kcHash and 3 kcChal rows: G, G and
    0x1234; 4 words on Fp and 1 on Fr from the generator; p - 1 four times and
    r - 1. BAD counts the wrong known answers of keccak256("") and
-   keccak256("abc"). */
+   keccak256("abc"). Then 13 kcSp rows (S8c2) with the Word counts 0, 1, 2,
+   7, 8, 33, 34, 35, 67, 68, 69, 136 and 137: a block is 34 Words. */
 static void kc_rows(Rng *rng, unsigned *bad) {
   static const char *const KNOWN[2][2] = {
       {"", "c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"},
       {"abc", "4e03657aea45a94fc7d47ba826c8d667c0d1e6e33a64a036ec44f58fa12d6c45"}};
+  static const uint32_t SP[13][2] = {{0u, 0x243f6a88u},  {1u, 0x85a308d3u},   {2u, 0x13198a2eu},  {7u, 0x03707344u},  {8u, 0xa4093822u},
+                                     {33u, 0x299f31d0u}, {34u, 0x082efa98u},  {35u, 0xec4e6c89u}, {67u, 0x452821e6u}, {68u, 0x38d01377u},
+                                     {69u, 0xbe5466cfu}, {136u, 0x34e90c6cu}, {137u, 0xc0ac29b7u}};
   unsigned char msg[135];
   unsigned char d[32];
   Fe h;
@@ -608,6 +636,8 @@ static void kc_rows(Rng *rng, unsigned *bad) {
     fe_hex(&a[i], FP_LESS_ONE);
   fe_hex(&a[4], FR_LESS_ONE);
   kc_hash_rows(a);
+  for (i = 0u; i < sizeof SP / sizeof SP[0]; i++)
+    kc_sp_row(SP[i][0], SP[i][1]);
 }
 
 /* A psPermC row (S8b2, Q-S8b2-18 (a)): the state S, then poseidon_perm of
@@ -2393,6 +2423,527 @@ static void pf_rows(void) {
   pc_rows();
 }
 
+/* The honk codec rows (S8c2): the lists of the FA proof and of the FA key
+   in test/crypto/honk.lang, then values at the limits of each kind. A value
+   is 8 Words, the most significant Word first. HK_R and HK_Q are the 7 high
+   Words of r and of q. */
+#define HK_Z3 " 0x00000000w 0x00000000w 0x00000000w"
+#define HK_Z4 HK_Z3 " 0x00000000w"
+#define HK_Z7 HK_Z4 HK_Z3
+#define HK_F3 " 0xffffffffw 0xffffffffw 0xffffffffw"
+#define HK_HI " 0x30644e72w 0xe131a029w 0xb85045b6w 0x8181585dw"
+#define HK_R HK_HI " 0x2833e848w 0x79b97091w 0x43e1f593w"
+#define HK_Q HK_HI " 0x97816a91w 0x6871ca8dw 0x3c208c16w"
+#define HK_ONE HK_Z7 " 0x00000001w"
+#define HK_TWO HK_Z7 " 0x00000002w"
+
+static void hk_row(const char *row) {
+  printf("test/crypto/honk %s\n", row);
+}
+
+static void hk_rows(void) {
+  hk_row("hkFaDec 0x0000000bw => 1");
+  hk_row("hkFaDec 0x0000000aw => 0");
+  hk_row("hkFaDec 0x0000000cw => 0");
+  hk_row("hkFaVkDec => 1");
+  hk_row("hkFaVkBad => 0");
+  /* One scalar: r - 1, r, then a layout of 2 scalars and of 0 scalars. */
+  hk_row("hkFr1 0x00000001w" HK_R " 0xf0000000w => 1");
+  hk_row("hkFr1 0x00000001w" HK_R " 0xf0000001w => 0");
+  hk_row("hkFr1 0x00000002w" HK_ONE " => 0");
+  hk_row("hkFr1 0x00000000w" HK_ONE " => 0");
+  hk_row("hkShort7 => 0");
+  /* Two limbs: 2^136 - 1 and 2^120 - 1, then 2^136, then 2^120. */
+  hk_row("hkLimb2" HK_Z3 " 0x000000ffw 0xffffffffw" HK_F3 HK_Z4 " 0x00ffffffw" HK_F3 " => 1");
+  hk_row("hkLimb2" HK_Z3 " 0x00000100w" HK_Z4 HK_Z7 " 0x00000000w => 0");
+  hk_row("hkLimb2" HK_Z7 " 0x00000000w" HK_Z4 " 0x01000000w" HK_Z3 " => 0");
+  /* One point: (1, 2), (1, q - 2), (0, 0), (1, 3), (1, q + 2), (q + 1, 2). */
+  hk_row("hkPt1" HK_ONE HK_TWO " => 1");
+  hk_row("hkPt1" HK_ONE HK_Q " 0xd87cfd45w => 1");
+  hk_row("hkPt1" HK_Z7 " 0x00000000w" HK_Z7 " 0x00000000w => 1");
+  hk_row("hkPt1" HK_ONE HK_Z7 " 0x00000003w => 0");
+  hk_row("hkPt1" HK_ONE HK_Q " 0xd87cfd49w => 0");
+  hk_row("hkPt1" HK_Q " 0xd87cfd48w" HK_TWO " => 0");
+  /* The hash of the key: the value is the vk_hash file of bb 6.0.0 for the
+     FA circuit. It is the keccak256 of the 1888 bytes of the key, mod r.
+     Then the same value with a different last Word. */
+  hk_row("hkVkHash 0x17d61a58w 0xb25b5335w 0x8014b71bw 0x5e27b686w"
+         " 0x78534f08w 0x5c866981w 0x8fc004d5w 0xccba720aw => 1");
+  hk_row("hkVkHash 0x17d61a58w 0xb25b5335w 0x8014b71bw 0x5e27b686w"
+         " 0x78534f08w 0x5c866981w 0x8fc004d5w 0xccba720bw => 0");
+  /* The transcript: the first 7 challenges of the FA proof. The values come
+     from a run of the transcript code of the verifier contract of bb 6.0.0
+     on the same proof. Each value, then the same value with a different
+     last Word. */
+  hk_row("hkFaEta 0x2dff0bd7w 0x5755dbb7w 0x97443bd8w 0xa19bb288w"
+         " 0x93a2b03dw 0x5407fe59w 0x84134471w 0xb7ec48f7w => 1");
+  hk_row("hkFaEta 0x2dff0bd7w 0x5755dbb7w 0x97443bd8w 0xa19bb288w"
+         " 0x93a2b03dw 0x5407fe59w 0x84134471w 0xb7ec48f8w => 0");
+  hk_row("hkFaLogupGamma 0x1e4f7e56w 0x19bb7954w 0x2f77b502w 0xbc8ee631w"
+         " 0xc34cd5a8w 0xa954ab8dw 0x2c9bf23bw 0x00c0a279w => 1");
+  hk_row("hkFaLogupGamma 0x1e4f7e56w 0x19bb7954w 0x2f77b502w 0xbc8ee631w"
+         " 0xc34cd5a8w 0xa954ab8dw 0x2c9bf23bw 0x00c0a27aw => 0");
+  hk_row("hkFaBeta 0x0324cd66w 0x573bf0a7w 0xb34915c4w 0x5b93a154w"
+         " 0x8dc0bf00w 0x3cc2f3ecw 0x03ad78a4w 0x6c8229e4w => 1");
+  hk_row("hkFaBeta 0x0324cd66w 0x573bf0a7w 0xb34915c4w 0x5b93a154w"
+         " 0x8dc0bf00w 0x3cc2f3ecw 0x03ad78a4w 0x6c8229e5w => 0");
+  hk_row("hkFaGamma 0x2dd62497w 0x2b35283ew 0xeee537a9w 0x19dacf12w"
+         " 0x808b966dw 0xa0dddcf1w 0xd3ad8386w 0x6a0d3858w => 1");
+  hk_row("hkFaGamma 0x2dd62497w 0x2b35283ew 0xeee537a9w 0x19dacf12w"
+         " 0x808b966dw 0xa0dddcf1w 0xd3ad8386w 0x6a0d3859w => 0");
+  hk_row("hkFaAlpha 0x237becdcw 0x8e33d4faw 0xdd4a5727w 0x90897a93w"
+         " 0x6717a5cbw 0xf3429e1bw 0x642cc09dw 0xbc571bcbw => 1");
+  hk_row("hkFaAlpha 0x237becdcw 0x8e33d4faw 0xdd4a5727w 0x90897a93w"
+         " 0x6717a5cbw 0xf3429e1bw 0x642cc09dw 0xbc571bccw => 0");
+  hk_row("hkFaGate0 0x15f989c1w 0x9b5a5af6w 0x228f0c76w 0x084ab7f8w"
+         " 0x03f48daaw 0x4566f7baw 0xaf269df9w 0xcfacb1bfw => 1");
+  hk_row("hkFaGate0 0x15f989c1w 0x9b5a5af6w 0x228f0c76w 0x084ab7f8w"
+         " 0x03f48daaw 0x4566f7baw 0xaf269df9w 0xcfacb1c0w => 0");
+  hk_row("hkFaLibra 0x12720f32w 0x067f562cw 0x0310aaf4w 0x66de942aw"
+         " 0x2e8e769bw 0xfec6671ew 0xfae72862w 0x03eafea7w => 1");
+  hk_row("hkFaLibra 0x12720f32w 0x067f562cw 0x0310aaf4w 0x66de942aw"
+         " 0x2e8e769bw 0xfec6671ew 0xfae72862w 0x03eafea8w => 0");
+  hk_row("hkFaU 0w 0x2ffbbd4cw 0x57d38c85w 0x7ef76ddaw 0xb003f391w"
+         " 0x1a894b07w 0xc6428255w 0x8e06f1eaw 0xf574791aw => 1");
+  hk_row("hkFaU 0w 0x2ffbbd4cw 0x57d38c85w 0x7ef76ddaw 0xb003f391w"
+         " 0x1a894b07w 0xc6428255w 0x8e06f1eaw 0xf574791bw => 0");
+  hk_row("hkFaU 1w 0x26ccce39w 0x415f9a27w 0xeee75df7w 0x30bacafcw"
+         " 0x782c4bfaw 0x24685b3dw 0xffbcb714w 0xe02d8ca1w => 1");
+  hk_row("hkFaU 1w 0x26ccce39w 0x415f9a27w 0xeee75df7w 0x30bacafcw"
+         " 0x782c4bfaw 0x24685b3dw 0xffbcb714w 0xe02d8ca2w => 0");
+  hk_row("hkFaU 2w 0x2ed11479w 0x91bed74dw 0x5d87cb43w 0xb74825a1w"
+         " 0xec8bfc80w 0x0c9cb03fw 0x4e42b1e8w 0xd8b2d155w => 1");
+  hk_row("hkFaU 2w 0x2ed11479w 0x91bed74dw 0x5d87cb43w 0xb74825a1w"
+         " 0xec8bfc80w 0x0c9cb03fw 0x4e42b1e8w 0xd8b2d156w => 0");
+  hk_row("hkFaU 3w 0x26140b8cw 0xcc896c8dw 0x803d687fw 0x15272cd4w"
+         " 0x57a5c4a3w 0x469ec57bw 0xb06abdd5w 0xb06adeecw => 1");
+  hk_row("hkFaU 3w 0x26140b8cw 0xcc896c8dw 0x803d687fw 0x15272cd4w"
+         " 0x57a5c4a3w 0x469ec57bw 0xb06abdd5w 0xb06adeedw => 0");
+  hk_row("hkFaU 4w 0x1d4a0964w 0xc6c3a863w 0xd41111d0w 0xaf04a192w"
+         " 0xaf349ce1w 0x5d5c66e7w 0xf4c07f6cw 0x12346498w => 1");
+  hk_row("hkFaU 4w 0x1d4a0964w 0xc6c3a863w 0xd41111d0w 0xaf04a192w"
+         " 0xaf349ce1w 0x5d5c66e7w 0xf4c07f6cw 0x12346499w => 0");
+  hk_row("hkFaU 5w 0x0254440ew 0x76310900w 0x02bac253w 0xc2c59c8fw"
+         " 0x522e6192w 0xd49935bew 0xcb6456faw 0xf2d44fccw => 1");
+  hk_row("hkFaU 5w 0x0254440ew 0x76310900w 0x02bac253w 0xc2c59c8fw"
+         " 0x522e6192w 0xd49935bew 0xcb6456faw 0xf2d44fcdw => 0");
+  hk_row("hkFaU 6w 0x1474b05aw 0xcfb4e610w 0xbd23f7c4w 0x32d1fa7ew"
+         " 0xb6a9d841w 0xd2324b0dw 0xfb9526d6w 0x284ffc5aw => 1");
+  hk_row("hkFaU 6w 0x1474b05aw 0xcfb4e610w 0xbd23f7c4w 0x32d1fa7ew"
+         " 0xb6a9d841w 0xd2324b0dw 0xfb9526d6w 0x284ffc5bw => 0");
+  hk_row("hkFaU 7w 0x2bbb178bw 0xf96235acw 0xf944c5bcw 0xc21a91c3w"
+         " 0x6d582b76w 0x9ef7c490w 0x3eb76b16w 0x24721746w => 1");
+  hk_row("hkFaU 7w 0x2bbb178bw 0xf96235acw 0xf944c5bcw 0xc21a91c3w"
+         " 0x6d582b76w 0x9ef7c490w 0x3eb76b16w 0x24721747w => 0");
+  hk_row("hkFaU 8w 0x10e07ff5w 0xc7640a8aw 0x49c233cdw 0x6ddd7393w"
+         " 0x061be512w 0x20e7f93cw 0x90e09df5w 0xb3c4f42fw => 1");
+  hk_row("hkFaU 8w 0x10e07ff5w 0xc7640a8aw 0x49c233cdw 0x6ddd7393w"
+         " 0x061be512w 0x20e7f93cw 0x90e09df5w 0xb3c4f430w => 0");
+  hk_row("hkFaU 9w 0x263f83ccw 0x148eb12bw 0x96ffeaa6w 0xde79cf8fw"
+         " 0x9f3c6131w 0x3b7177e2w 0xd1abbd6bw 0x8b2eea37w => 1");
+  hk_row("hkFaU 9w 0x263f83ccw 0x148eb12bw 0x96ffeaa6w 0xde79cf8fw"
+         " 0x9f3c6131w 0x3b7177e2w 0xd1abbd6bw 0x8b2eea38w => 0");
+  hk_row("hkFaU 10w 0x0085a6c8w 0x81c7a7ecw 0x05a83320w 0x378e6730w"
+         " 0x924a0ecfw 0xb8354136w 0x47fd3f15w 0x919dbc8fw => 1");
+  hk_row("hkFaU 10w 0x0085a6c8w 0x81c7a7ecw 0x05a83320w 0x378e6730w"
+         " 0x924a0ecfw 0xb8354136w 0x47fd3f15w 0x919dbc90w => 0");
+  hk_row("hkFaU 11w 0x0085a6c8w 0x81c7a7ecw 0x05a83320w 0x378e6730w"
+         " 0x924a0ecfw 0xb8354136w 0x47fd3f15w 0x919dbc8fw => 0");
+  hk_row("hkFaRho 0x16ffa9a6w 0x73534eedw 0x1ce96292w 0xc2357b72w"
+         " 0x40d742bbw 0x3e7fb73ew 0x26220201w 0x049b8495w => 1");
+  hk_row("hkFaRho 0x16ffa9a6w 0x73534eedw 0x1ce96292w 0xc2357b72w"
+         " 0x40d742bbw 0x3e7fb73ew 0x26220201w 0x049b8496w => 0");
+  hk_row("hkFaGeminiR 0x2f22fb64w 0xe90845c2w 0xa8da12d1w 0x39de77f6w"
+         " 0xf877c1afw 0x994a039fw 0x32dbeac5w 0x36a56c59w => 1");
+  hk_row("hkFaGeminiR 0x2f22fb64w 0xe90845c2w 0xa8da12d1w 0x39de77f6w"
+         " 0xf877c1afw 0x994a039fw 0x32dbeac5w 0x36a56c5aw => 0");
+  hk_row("hkFaShplonkNu 0x2b5e8971w 0x0a42126cw 0x1918cd82w 0xf0389464w"
+         " 0x06618b24w 0xcf59d793w 0xfee19386w 0x8570ae72w => 1");
+  hk_row("hkFaShplonkNu 0x2b5e8971w 0x0a42126cw 0x1918cd82w 0xf0389464w"
+         " 0x06618b24w 0xcf59d793w 0xfee19386w 0x8570ae73w => 0");
+  hk_row("hkFaShplonkZ 0x0ea8ea17w 0x924505acw 0xda358fe6w 0xce119282w"
+         " 0x43b1bd4fw 0x83e3182cw 0x795633edw 0xba9c7ccbw => 1");
+  hk_row("hkFaShplonkZ 0x0ea8ea17w 0x924505acw 0xda358fe6w 0xce119282w"
+         " 0x43b1bd4fw 0x83e3182cw 0x795633edw 0xba9c7cccw => 0");
+  hk_row("hkFaTrF 0w 0x2dff0bd7w 0x5755dbb7w 0x97443bd8w 0xa19bb288w"
+         " 0x93a2b03dw 0x5407fe59w 0x84134471w 0xb7ec48f7w => 1");
+  hk_row("hkFaTrF 0w 0x2dff0bd7w 0x5755dbb7w 0x97443bd8w 0xa19bb288w"
+         " 0x93a2b03dw 0x5407fe59w 0x84134471w 0xb7ec48f8w => 0");
+  hk_row("hkFaTrF 1w 0x1e4f7e56w 0x19bb7954w 0x2f77b502w 0xbc8ee631w"
+         " 0xc34cd5a8w 0xa954ab8dw 0x2c9bf23bw 0x00c0a279w => 1");
+  hk_row("hkFaTrF 1w 0x1e4f7e56w 0x19bb7954w 0x2f77b502w 0xbc8ee631w"
+         " 0xc34cd5a8w 0xa954ab8dw 0x2c9bf23bw 0x00c0a27aw => 0");
+  hk_row("hkFaTrF 2w 0x0324cd66w 0x573bf0a7w 0xb34915c4w 0x5b93a154w"
+         " 0x8dc0bf00w 0x3cc2f3ecw 0x03ad78a4w 0x6c8229e4w => 1");
+  hk_row("hkFaTrF 2w 0x0324cd66w 0x573bf0a7w 0xb34915c4w 0x5b93a154w"
+         " 0x8dc0bf00w 0x3cc2f3ecw 0x03ad78a4w 0x6c8229e5w => 0");
+  hk_row("hkFaTrF 3w 0x2dd62497w 0x2b35283ew 0xeee537a9w 0x19dacf12w"
+         " 0x808b966dw 0xa0dddcf1w 0xd3ad8386w 0x6a0d3858w => 1");
+  hk_row("hkFaTrF 3w 0x2dd62497w 0x2b35283ew 0xeee537a9w 0x19dacf12w"
+         " 0x808b966dw 0xa0dddcf1w 0xd3ad8386w 0x6a0d3859w => 0");
+  hk_row("hkFaTrF 4w 0x237becdcw 0x8e33d4faw 0xdd4a5727w 0x90897a93w"
+         " 0x6717a5cbw 0xf3429e1bw 0x642cc09dw 0xbc571bcbw => 1");
+  hk_row("hkFaTrF 4w 0x237becdcw 0x8e33d4faw 0xdd4a5727w 0x90897a93w"
+         " 0x6717a5cbw 0xf3429e1bw 0x642cc09dw 0xbc571bccw => 0");
+  hk_row("hkFaTrF 5w 0x15f989c1w 0x9b5a5af6w 0x228f0c76w 0x084ab7f8w"
+         " 0x03f48daaw 0x4566f7baw 0xaf269df9w 0xcfacb1bfw => 1");
+  hk_row("hkFaTrF 5w 0x15f989c1w 0x9b5a5af6w 0x228f0c76w 0x084ab7f8w"
+         " 0x03f48daaw 0x4566f7baw 0xaf269df9w 0xcfacb1c0w => 0");
+  hk_row("hkFaTrF 6w 0x12720f32w 0x067f562cw 0x0310aaf4w 0x66de942aw"
+         " 0x2e8e769bw 0xfec6671ew 0xfae72862w 0x03eafea7w => 1");
+  hk_row("hkFaTrF 6w 0x12720f32w 0x067f562cw 0x0310aaf4w 0x66de942aw"
+         " 0x2e8e769bw 0xfec6671ew 0xfae72862w 0x03eafea8w => 0");
+  hk_row("hkFaTrF 7w 0x16ffa9a6w 0x73534eedw 0x1ce96292w 0xc2357b72w"
+         " 0x40d742bbw 0x3e7fb73ew 0x26220201w 0x049b8495w => 1");
+  hk_row("hkFaTrF 7w 0x16ffa9a6w 0x73534eedw 0x1ce96292w 0xc2357b72w"
+         " 0x40d742bbw 0x3e7fb73ew 0x26220201w 0x049b8496w => 0");
+  hk_row("hkFaTrF 8w 0x2f22fb64w 0xe90845c2w 0xa8da12d1w 0x39de77f6w"
+         " 0xf877c1afw 0x994a039fw 0x32dbeac5w 0x36a56c59w => 1");
+  hk_row("hkFaTrF 8w 0x2f22fb64w 0xe90845c2w 0xa8da12d1w 0x39de77f6w"
+         " 0xf877c1afw 0x994a039fw 0x32dbeac5w 0x36a56c5aw => 0");
+  hk_row("hkFaTrF 9w 0x2b5e8971w 0x0a42126cw 0x1918cd82w 0xf0389464w"
+         " 0x06618b24w 0xcf59d793w 0xfee19386w 0x8570ae72w => 1");
+  hk_row("hkFaTrF 9w 0x2b5e8971w 0x0a42126cw 0x1918cd82w 0xf0389464w"
+         " 0x06618b24w 0xcf59d793w 0xfee19386w 0x8570ae73w => 0");
+  hk_row("hkFaTrF 10w 0x0ea8ea17w 0x924505acw 0xda358fe6w 0xce119282w"
+         " 0x43b1bd4fw 0x83e3182cw 0x795633edw 0xba9c7ccbw => 1");
+  hk_row("hkFaTrF 10w 0x0ea8ea17w 0x924505acw 0xda358fe6w 0xce119282w"
+         " 0x43b1bd4fw 0x83e3182cw 0x795633edw 0xba9c7cccw => 0");
+  hk_row("hkFaTrF 11w 0x0ea8ea17w 0x924505acw 0xda358fe6w 0xce119282w"
+         " 0x43b1bd4fw 0x83e3182cw 0x795633edw 0xba9c7ccbw => 0");
+  hk_row("hkFaTrU 0w 0x2ffbbd4cw 0x57d38c85w 0x7ef76ddaw 0xb003f391w"
+         " 0x1a894b07w 0xc6428255w 0x8e06f1eaw 0xf574791aw => 1");
+  hk_row("hkFaTrU 0w 0x2ffbbd4cw 0x57d38c85w 0x7ef76ddaw 0xb003f391w"
+         " 0x1a894b07w 0xc6428255w 0x8e06f1eaw 0xf574791bw => 0");
+  hk_row("hkFaTrU 10w 0x0085a6c8w 0x81c7a7ecw 0x05a83320w 0x378e6730w"
+         " 0x924a0ecfw 0xb8354136w 0x47fd3f15w 0x919dbc8fw => 1");
+  hk_row("hkFaTrU 10w 0x0085a6c8w 0x81c7a7ecw 0x05a83320w 0x378e6730w"
+         " 0x924a0ecfw 0xb8354136w 0x47fd3f15w 0x919dbc90w => 0");
+  hk_row("hkFaTrU 11w 0x0085a6c8w 0x81c7a7ecw 0x05a83320w 0x378e6730w"
+         " 0x924a0ecfw 0xb8354136w 0x47fd3f15w 0x919dbc8fw => 0");
+  hk_row("hkFaRej 214w 11w => 0");
+  hk_row("hkFaRej 213w 11w => 1");
+  hk_row("hkFaRej 100w 11w => 1");
+  hk_row("hkFaRej 214w 0w => 1");
+  hk_row("hkFaRej 214w 10w => 1");
+  hk_row("hkFaRej 214w 12w => 1");
+  hk_row("hkFaRejMore 11w => 1");
+  hk_row("hkFaAlphas 29w 0x0ddd1f8fw 0x80d3145bw 0xd3ffd088w 0xb7283e9dw"
+         " 0xc91af9c7w 0xc60254dfw 0x93d94367w 0x00d9eacdw => 1");
+  hk_row("hkFaAlphas 29w 0x0ddd1f8fw 0x80d3145bw 0xd3ffd088w 0xb7283e9dw"
+         " 0xc91af9c7w 0xc60254dfw 0x93d94367w 0x00d9eacew => 0");
+  hk_row("hkFaGates 10w 0x1f249243w 0x75492de0w 0x405347b3w 0xc125b1d3w"
+         " 0x7e458ee6w 0x0cc7904aw 0x407b6cd6w 0x5d3bed07w => 1");
+  hk_row("hkFaGates 10w 0x1f249243w 0x75492de0w 0x405347b3w 0xc125b1d3w"
+         " 0x7e458ee6w 0x0cc7904aw 0x407b6cd6w 0x5d3bed08w => 0");
+  hk_row("hkFaAlphas 30w 0x0ddd1f8fw 0x80d3145bw 0xd3ffd088w 0xb7283e9dw"
+         " 0xc91af9c7w 0xc60254dfw 0x93d94367w 0x00d9eacdw => 0");
+  hk_row("hkFaGates 11w 0x1f249243w 0x75492de0w 0x405347b3w 0xc125b1d3w"
+         " 0x7e458ee6w 0x0cc7904aw 0x407b6cd6w 0x5d3bed07w => 0");
+  hk_row("hkFaAlphasN 30w => 1");
+  hk_row("hkFaAlphasN 31w => 0");
+  hk_row("hkFaGatesN 11w => 1");
+  hk_row("hkFaGatesN 12w => 0");
+  hk_row("hkNtOne 9w => 1");
+  hk_row("hkNtOne 0x12345678w => 1");
+  hk_row("hkNtOne 0w => 0");
+  hk_row("hkNtOne 8w => 0");
+  hk_row("hkFaSrOk => 1");
+  hk_row("hkFaSrBump 0w => 0");
+  hk_row("hkFaSrBump 1w => 0");
+  hk_row("hkFaSrBump 3w => 0");
+  hk_row("hkFaSrBump 92w => 0");
+  hk_row("hkFaSrBump 93w => 1");
+  hk_row("hkFaSrBump 100w => 1");
+  hk_row("hkEn41 => 0");
+  hk_row("hkEn42 => 1");
+  hk_row("hkC1Zero => 1");
+  hk_row("hkC1Two 0w 0w 16w 0w => 1");
+  hk_row("hkC1Two 0w 0w 17w 0w => 0");
+  hk_row("hkC1Ar 6w 0w 0w => 1");
+  hk_row("hkC1Ar 6w 1w 0w => 1");
+  hk_row("hkC1Ar 5w 0w 7w => 1");
+  hk_row("hkC1Ar 5w 0w 0w => 0");
+  hk_row("hkC1Rg 9w 2w 0w => 1");
+  hk_row("hkC1Rg 9w 3w 0w => 1");
+  hk_row("hkC1Rg 9w 4w 0w => 1");
+  hk_row("hkC1Rg 9w 5w 0w => 1");
+  hk_row("hkC1Rg 10w 4w 0w => 1");
+  hk_row("hkC1Rg 10w 5w 168w => 1");
+  hk_row("hkC1Two 24w 30w 6w 7w => 1");
+  hk_row("hkC1Two 24w 30w 7w 0w => 1");
+  hk_row("hkC1Two 27w 29w 9w 35w => 1");
+  hk_row("hkC1Two 27w 29w 10w 28w => 1");
+  hk_row("hkC1Two 27w 29w 11w 7w => 1");
+  hk_row("hkC1Two 27w 29w 12w 7w => 1");
+  hk_row("hkC1Two 27w 32w 9w 21w => 1");
+  hk_row("hkC1Two 27w 32w 10w 7w => 1");
+  hk_row("hkC1Two 27w 32w 11w 49w => 1");
+  hk_row("hkC1Two 27w 32w 12w 42w => 1");
+  hk_row("hkC1Two 28w 30w 13w 7w => 1");
+  hk_row("hkC1Two 28w 30w 15w 7w => 1");
+  hk_row("hkC1Two 28w 30w 16w 7w => 1");
+  hk_row("hkC2Zero => 1");
+  hk_row("hkC2Cnt 30w => 1");
+  hk_row("hkC2Cnt 31w => 0");
+  hk_row("hkC2R 0w 0w 9w 1w 33w 1w 0w 204974w 0w => 1");
+  hk_row("hkC2R 0w 0w 9w 1w 33w 1w 0w 204975w 0w => 0");
+  hk_row("hkC2R 0w 0w 9w 1w 33w 1w 1w 0w 0w => 1");
+  hk_row("hkC2R 0w 0w 9w 1w 33w 1w 2w 7w 0w => 1");
+  hk_row("hkC2R 0w 0w 10w 1w 41w 1w 0w 0w 1434818w => 1");
+  hk_row("hkC2R 0w 0w 10w 1w 41w 1w 1w 7w 0w => 1");
+  hk_row("hkC2R 0w 0w 7w 3w 33w 1w 0w 242242w 0w => 1");
+  hk_row("hkC2R 33w 41w 29w 1w 5w 1w 0w 46585w 0w => 1");
+  hk_row("hkC2R 33w 41w 30w 1w 6w 1w 0w 46585w 0w => 1");
+  hk_row("hkC2R 33w 41w 31w 1w 7w 1w 0w 46585w 0w => 1");
+  hk_row("hkC2R 33w 41w 32w 1w 8w 1w 0w 46585w 0w => 1");
+  hk_row("hkC2R 33w 41w 29w 1w 1w 1w 0w 0w 46585w => 1");
+  hk_row("hkC2R 33w 41w 30w 1w 2w 1w 0w 0w 46585w => 1");
+  hk_row("hkC2R 33w 41w 31w 1w 3w 1w 0w 0w 46585w => 1");
+  hk_row("hkC2R 33w 41w 32w 1w 4w 1w 0w 0w 46585w => 1");
+  hk_row("hkC2R 0w 0w 36w 1w 11w 1w 3w 0w 7w => 1");
+  hk_row("hkC2R 0w 0w 36w 2w 11w 3w 3w 7w 0w => 1");
+  hk_row("hkC2R 0w 0w 36w 2w 0w 0w 5w 14w 0w => 1");
+  hk_row("hkC2R 34w 0w 11w 1w 0w 0w 3w 840w 0w => 1");
+  hk_row("hkC2R 34w 11w 12w 1w 0w 0w 4w 12w 0w => 1");
+  hk_row("hkC2R 34w 35w 29w 1w 0w 0w 4w 0w 12w => 1");
+  hk_row("hkC2R 34w 0w 12w 1w 0w 0w 3w 924w 0w => 1");
+  hk_row("hkC2R 34w 0w 13w 1w 0w 0w 3w 1232w 0w => 1");
+  hk_row("hkC2R 34w 0w 14w 1w 0w 0w 3w 2772w 0w => 1");
+  hk_row("hkC2R 34w 0w 15w 1w 0w 0w 3w 10472w 0w => 1");
+  hk_row("hkC2R 34w 0w 29w 1w 0w 0w 3w 924w 0w => 1");
+  hk_row("hkC2R 34w 0w 30w 1w 0w 0w 3w 1232w 0w => 1");
+  hk_row("hkC2R 34w 0w 31w 1w 0w 0w 3w 2772w 0w => 1");
+  hk_row("hkC2R 34w 0w 18w 1w 0w 0w 3w 10472w 0w => 1");
+  hk_row("hkC2R 34w 0w 17w 1w 37w 1w 3w 924w 0w => 1");
+  hk_row("hkC2R 34w 0w 16w 1w 38w 1w 3w 1232w 0w => 1");
+  hk_row("hkC2R 34w 0w 19w 1w 39w 1w 3w 2772w 0w => 1");
+  hk_row("hkC2R 25w 18w 32w 2w 0w 0w 14w 14w 0w => 1");
+  hk_row("hkC2R 25w 18w 40w 2w 0w 0w 19w 14w 0w => 1");
+  hk_row("hkC2R 25w 18w 37w 3w 0w 0w 18w 42w 0w => 1");
+  hk_row("hkC2R 25w 18w 37w 3w 0w 0w 19w 294w 0w => 1");
+  hk_row("hkC2R 25w 18w 39w 1w 0w 0w 17w 63w 0w => 1");
+  hk_row("hkC2R 25w 18w 39w 1w 0w 0w 19w 504w 0w => 1");
+  hk_row("hkC2R 25w 18w 38w 1w 0w 0w 19w 140w 0w => 1");
+  hk_row("hkC2R 25w 18w 39w 1w 37w 3w 17w 0w 210w => 1");
+  hk_row("hkC2R 25w 20w 17w 1w 40w 1w 15w 7w 0w => 1");
+  hk_row("hkC2R 25w 20w 17w 1w 37w 3w 16w 42w 0w => 1");
+  hk_row("hkC2R 25w 20w 17w 1w 31w 1w 14w 56w 0w => 1");
+  hk_row("hkC2R 25w 20w 17w 1w 30w 1w 14w 28w 0w => 1");
+  hk_row("hkC2R 25w 20w 17w 1w 19w 1w 14w 7w 0w => 1");
+  hk_row("hkC2R 25w 20w 17w 1w 29w 1w 14w 14w 0w => 1");
+  hk_row("hkC2R 25w 20w 17w 1w 32w 1w 14w 0w 7w => 1");
+  hk_row("hkC2R 25w 20w 17w 1w 32w 1w 15w 0w 7w => 1");
+  hk_row("hkC2R 25w 20w 21w 1w 38w 1w 14w 7w 0w => 1");
+  hk_row("hkC2R 25w 20w 21w 1w 31w 1w 14w 0w 7w => 1");
+  hk_row("hkC2R 25w 20w 16w 1w 19w 1w 14w 7w 0w => 1");
+  hk_row("hkC2R 25w 32w 17w 1w 0w 0w 20w 14w 0w => 1");
+  hk_row("hkC2R 25w 32w 21w 1w 0w 0w 20w 14w 0w => 1");
+  hk_row("hkC2R 25w 32w 21w 1w 0w 0w 21w 1w 0w => 1");
+  hk_row("hkC2R 25w 32w 17w 1w 31w 1w 21w 0w 1w => 1");
+  hk_row("hkC2R 25w 32w 17w 1w 30w 1w 20w 28w 0w => 1");
+  hk_row("hkC2R 25w 32w 17w 1w 19w 1w 20w 42w 0w => 1");
+  hk_row("hkC2R 25w 32w 17w 1w 29w 1w 20w 21w 0w => 1");
+  hk_row("hkC2R 25w 32w 17w 1w 20w 3w 20w 0w 28w => 1");
+  hk_row("hkC2R 25w 32w 21w 1w 20w 3w 21w 0w 2w => 1");
+  hk_row("hkBat 1w 2w 3w 5w 7w 32w => 1");
+  hk_row("hkBat 1w 2w 3w 5w 7w 33w => 0");
+  hk_row("hkBatShort => 1");
+  hk_row("hkBatNil => 1");
+  hk_row("hkFaRel 0w => 1");
+  hk_row("hkC2R 18w 0w 32w 2w 0w 0w 14w 0w 0w => 1");
+  hk_row("hkC2R 32w 17w 0w 0w 0w 0w 20w 0w 0w => 1");
+  hk_row("hkC2R 32w 21w 0w 0w 0w 0w 21w 0w 0w => 1");
+  hk_row("hkC2R 25w 17w 32w 2w 0w 0w 20w 35w 0w => 1");
+  hk_row("hkC2R 25w 21w 32w 2w 0w 0w 21w 2w 0w => 1");
+  hk_row("hkC2R 25w 20w 21w 1w 30w 1w 14w 0w 7w => 1");
+  hk_row("hkFaEnP 0w => 1");
+  hk_row("hkFaRelLP 0w => 0");
+  hk_row("hkFaRel1 0w => 1");
+  hk_row("hkFaDlOk 0w => 1");
+  hk_row("hkFaRelD 0w => 1");
+  hk_row("hkDlR 1w 0w 0w 0w 0x10000005w 0x10000006w 42w 0w => 1");
+  hk_row("hkDlR 0w 3w 2w 5w 5w 8w 40w 0w => 1");
+  hk_row("hkDlR 1w 10w 1w 2w 0x10000010w 0x10000012w 25w 0w => 1");
+  hk_row("hkDlR 1w 0w 0w 1w 0x10000005w 0x10000007w 36w 0w => 1");
+  hk_row("hkDlR 1w 0w 1w 0w 0x10000006w 0x10000006w 35w 0w => 1");
+  hk_row("hkDlR 1w 0w 0w 8w 0x10000005w 0x1000000ew 0w 6w => 1");
+  hk_row("hkDlR 2w 1w 0w 0w 0x2000000bw 0x2000000dw 143w 0w => 1");
+  hk_row("hkDlR 1w 0w 0w 0w 0x10000005w 0x10000006w 43w 0w => 0");
+  hk_row("hkDlR 1w 0w 0w 1w 0x10000006w 0x10000006w 35w 0w => 0");
+  hk_row("hkDlZ 1w 6w 0w 0w => 1");
+  hk_row("hkDlZ 1w 0w 0w 7w => 1");
+  hk_row("hkDlZ 1w 0w 0w 0w => 0");
+  hk_row("hkDlNil 0w => 1");
+  hk_row("hkDlOf 1w 0w 0w 1w 0x10000005w 0x10000007w 36w 0w => 1");
+  hk_row("hkDlOf 1w 0w 1w 0w 0x10000006w 0x10000006w 35w 0w => 1");
+  hk_row("hkDlOf 1w 10w 1w 2w 0x10000010w 0x10000012w 25w 0w => 1");
+  hk_row("hkFaSubs 0w => 1");
+  hk_row("hkFaSubs 1w => 0");
+  hk_row("hkFaEnd 0w => 1");
+  hk_row("hkFaEnd 1w => 0");
+  hk_row("hkFaLastOk => 1");
+  hk_row("hkFaLast 100w => 1");
+  hk_row("hkFaLast 101w => 0");
+  hk_row("hkFaLast 122w => 0");
+  hk_row("hkFaLast 141w => 0");
+  hk_row("hkFaLast 142w => 0");
+  hk_row("hkFaDlV 0x0fba6588w 0x72e0320cw 0x212b950aw 0x23c84a74w"
+         " 0x372f845ew 0xf8b2a311w 0xced40a4dw 0x8ed56fb2w => 1");
+  hk_row("hkFaDlV 0x0fba6588w 0x72e0320cw 0x212b950aw 0x23c84a74w"
+         " 0x372f845ew 0xf8b2a311w 0xced40a4dw 0x8ed56fb3w => 0");
+  hk_row("hkFaRsV 0x04fa46f7w 0x8d87fa35w 0x9a0503caw 0xca019ae6w"
+         " 0x8346924cw 0x3cc09965w 0x0fafe84fw 0x246d2081w => 1");
+  hk_row("hkFaRsV 0x04fa46f7w 0x8d87fa35w 0x9a0503caw 0xca019ae6w"
+         " 0x8346924cw 0x3cc09965w 0x0fafe84fw 0x246d2082w => 0");
+  hk_row("hkFaLtV 0x1d2b5f43w 0xcf3c905cw 0x29e71896w 0xbe0f6f8bw"
+         " 0xd54f430dw 0x3a260c1bw 0xa55077e8w 0x7f9e2248w => 1");
+  hk_row("hkFaLtV 0x1d2b5f43w 0xcf3c905cw 0x29e71896w 0xbe0f6f8bw"
+         " 0xd54f430dw 0x3a260c1bw 0xa55077e8w 0x7f9e2249w => 0");
+  hk_row("hkFaRdV 0x27854c7ew 0x2be9dc1bw 0xb1d16daaw 0x58940b52w"
+         " 0x75961d4dw 0x70fabd3aw 0xf355714fw 0x5708ee26w => 1");
+  hk_row("hkFaRdV 0x27854c7ew 0x2be9dc1bw 0xb1d16daaw 0x58940b52w"
+         " 0x75961d4dw 0x70fabd3aw 0xf355714fw 0x5708ee27w => 0");
+  hk_row("hkFaLeV 0x0e79b774w 0x4243f9a3w 0x841857d2w 0xd874a455w"
+         " 0xd93452eaw 0xa18bda81w 0xb042b629w 0x39178e7aw => 1");
+  hk_row("hkFaLeV 0x0e79b774w 0x4243f9a3w 0x841857d2w 0xd874a455w"
+         " 0xd93452eaw 0xa18bda81w 0xb042b629w 0x39178e7bw => 0");
+  hk_row("hkFaEndV 0x1d2b5f43w 0xcf3c905cw 0x29e71896w 0xbe0f6f8bw"
+         " 0xd54f430dw 0x3a260c1bw 0xa55077e8w 0x7f9e2248w => 1");
+  hk_row("hkFaEndV 0x1d2b5f43w 0xcf3c905cw 0x29e71896w 0xbe0f6f8bw"
+         " 0xd54f430dw 0x3a260c1bw 0xa55077e8w 0x7f9e2249w => 0");
+  hk_row("hkShGg => 1");
+  hk_row("hkShDenN 292w => 1");
+  hk_row("hkShDenN 291w => 0");
+  hk_row("hkShDenL => 1");
+  hk_row("hkShDenKN 292w => 1");
+  hk_row("hkShDenKN 291w => 0");
+  hk_row("hkShDenKL => 1");
+  hk_row("hkBInvOk => 1");
+  hk_row("hkBInvOkM => 0");
+  hk_row("hkBInvZ 0w => 1");
+  hk_row("hkBInvZ 145w => 1");
+  hk_row("hkBInvZ 291w => 1");
+  hk_row("hkBInvZ 292w => 0");
+  hk_row("hkShVanV 0x08521fbew 0x67e2cb5dw 0x7f2d0b98w 0x679f09few"
+         " 0x96e82960w 0x44f91b75w 0x5491fa5bw 0x628cb7a4w => 1");
+  hk_row("hkShVanV 0x08521fbew 0x67e2cb5dw 0x7f2d0b98w 0x679f09few"
+         " 0x96e82960w 0x44f91b75w 0x5491fa5bw 0x628cb7a5w => 0");
+  hk_row("hkShBEvV 0x262d1166w 0x191751f7w 0xfc23b426w 0x006e49a2w"
+         " 0x86a5848ew 0xa7585bb6w 0xe3835f23w 0x104b8170w => 1");
+  hk_row("hkShBEvV 0x262d1166w 0x191751f7w 0xfc23b426w 0x006e49a2w"
+         " 0x86a5848ew 0xa7585bb6w 0xe3835f23w 0x104b8171w => 0");
+  hk_row("hkShBEvM 0x262d1166w 0x191751f7w 0xfc23b426w 0x006e49a2w"
+         " 0x86a5848ew 0xa7585bb6w 0xe3835f23w 0x104b8170w => 0");
+  hk_row("hkShIzrV 0x2f1361ecw 0x6ea547ffw 0x6d9e0dccw 0xe6d4eb69w"
+         " 0x04bbd014w 0xd1a97c2ew 0xc4aa4da9w 0x728b006dw => 1");
+  hk_row("hkShIzrV 0x2f1361ecw 0x6ea547ffw 0x6d9e0dccw 0xe6d4eb69w"
+         " 0x04bbd014w 0xd1a97c2ew 0xc4aa4da9w 0x728b006ew => 0");
+  hk_row("hkShFoldV 0x19adcba3w 0x972d9d2cw 0xe6d9f081w 0x2b4f0037w"
+         " 0x5561d72aw 0xdc5081e0w 0xf3569630w 0xa5d595acw => 1");
+  hk_row("hkShFoldV 0x19adcba3w 0x972d9d2cw 0xe6d9f081w 0x2b4f0037w"
+         " 0x5561d72aw 0xdc5081e0w 0xf3569630w 0xa5d595adw => 0");
+  hk_row("hkShCtaV 0x3030fcb8w 0x8e826940w 0x96227139w 0x88dbbfcdw"
+         " 0x7af06175w 0x5d762501w 0x43e61de0w 0x4baa20a4w => 1");
+  hk_row("hkShCtaV 0x3030fcb8w 0x8e826940w 0x96227139w 0x88dbbfcdw"
+         " 0x7af06175w 0x5d762501w 0x43e61de0w 0x4baa20a5w => 0");
+  hk_row("hkShCtaM 0x3030fcb8w 0x8e826940w 0x96227139w 0x88dbbfcdw"
+         " 0x7af06175w 0x5d762501w 0x43e61de0w 0x4baa20a4w => 0");
+  hk_row("hkShScV 1w 0x0892aa04w 0xb92525bfw 0x6d737bd7w 0xc6072b2cw"
+         " 0x5a02f98dw 0x0e3118a9w 0xa6ed5090w 0xdec1d11aw => 1");
+  hk_row("hkShScV 1w 0x0892aa04w 0xb92525bfw 0x6d737bd7w 0xc6072b2cw"
+         " 0x5a02f98dw 0x0e3118a9w 0xa6ed5090w 0xdec1d11bw => 0");
+  hk_row("hkShScV 30w 0x2549764cw 0x6e1808d0w 0x231ef739w 0x2783cf28w"
+         " 0x9878d931w 0xcd3b0cebw 0x88136824w 0x6cd594fdw => 1");
+  hk_row("hkShScV 30w 0x2549764cw 0x6e1808d0w 0x231ef739w 0x2783cf28w"
+         " 0x9878d931w 0xcd3b0cebw 0x88136824w 0x6cd594few => 0");
+  hk_row("hkShScV 38w 0x130839c9w 0x65c4175fw 0x1af4bdb8w 0xa4b1b46dw"
+         " 0x981e36ebw 0xf692896dw 0x7a20f8c6w 0x7e75f692w => 1");
+  hk_row("hkShScV 38w 0x130839c9w 0x65c4175fw 0x1af4bdb8w 0xa4b1b46dw"
+         " 0x981e36ebw 0xf692896dw 0x7a20f8c6w 0x7e75f693w => 0");
+  hk_row("hkShScV 48w 0x0f538fd2w 0xbc281998w 0x3ea4e604w 0xfa4423a1w"
+         " 0xd74bf7ccw 0x813708c0w 0x38177beew 0x236913fcw => 1");
+  hk_row("hkShScV 48w 0x0f538fd2w 0xbc281998w 0x3ea4e604w 0xfa4423a1w"
+         " 0xd74bf7ccw 0x813708c0w 0x38177beew 0x236913fdw => 0");
+  hk_row("hkShScV 49w 0x2437b2d2w 0x86f4cc52w 0xcce4c08bw 0x032ec2c0w"
+         " 0x1d9f8547w 0xfb09078aw 0x43bcfc15w 0x5e03e7ecw => 1");
+  hk_row("hkShScV 49w 0x2437b2d2w 0x86f4cc52w 0xcce4c08bw 0x032ec2c0w"
+         " 0x1d9f8547w 0xfb09078aw 0x43bcfc15w 0x5e03e7edw => 0");
+  hk_row("hkShScV 50w 0x1f56147cw 0x25440176w 0xabda2687w 0xc05f20aaw"
+         " 0x62b9c4c4w 0xb17401f4w 0x2cfb03fcw 0x39ac3b83w => 1");
+  hk_row("hkShScV 50w 0x1f56147cw 0x25440176w 0xabda2687w 0xc05f20aaw"
+         " 0x62b9c4c4w 0xb17401f4w 0x2cfb03fcw 0x39ac3b84w => 0");
+  hk_row("hkShCpeV 0w 0x222f7524w 0x418d865cw 0x5c854d76w 0xa604baaaw"
+         " 0x371a1f02w 0x0cc7e85ew 0x3068ad8dw 0x7b15cb3bw => 1");
+  hk_row("hkShCpeV 0w 0x222f7524w 0x418d865cw 0x5c854d76w 0xa604baaaw"
+         " 0x371a1f02w 0x0cc7e85ew 0x3068ad8dw 0x7b15cb3cw => 0");
+  hk_row("hkShConsV 0w 0x00000000w 0x00000000w 0x00000000w 0x00000000w"
+         " 0x00000000w 0x00000000w 0x00000000w 0x00000000w => 1");
+  hk_row("hkShConsV 0w 0x00000000w 0x00000000w 0x00000000w 0x00000000w"
+         " 0x00000000w 0x00000000w 0x00000000w 0x00000001w => 0");
+  hk_row("hkShConsM 142w 0w 0x00000000w 0x00000000w 0x00000000w 0x00000000w"
+         " 0x00000000w 0x00000000w 0x00000000w 0x00000000w => 0");
+  hk_row("hkShConsM 154w 0w 0x00000000w 0x00000000w 0x00000000w 0x00000000w"
+         " 0x00000000w 0x00000000w 0x00000000w 0x00000000w => 0");
+  hk_row("hkShConsM 155w 0w 0x00000000w 0x00000000w 0x00000000w 0x00000000w"
+         " 0x00000000w 0x00000000w 0x00000000w 0x00000000w => 0");
+  hk_row("hkShConsM 156w 0w 0x00000000w 0x00000000w 0x00000000w 0x00000000w"
+         " 0x00000000w 0x00000000w 0x00000000w 0x00000000w => 0");
+  hk_row("hkShConsM 157w 0w 0x00000000w 0x00000000w 0x00000000w 0x00000000w"
+         " 0x00000000w 0x00000000w 0x00000000w 0x00000000w => 0");
+  hk_row("hkG2FixV 0w 0w"
+         " => 1");
+  hk_row("hkG2FixV 1w 0w"
+         " => 0");
+  hk_row("hkG2VkV 0w 0w"
+         " => 1");
+  hk_row("hkG2VkV 1w 0w"
+         " => 0");
+  hk_row("hkLimbZV 0w"
+         " => 1");
+  hk_row("hkLimbZB 0w 0w"
+         " => 0");
+  hk_row("hkLimbZB 7w 0w"
+         " => 0");
+  hk_row("hkLimbZB 8w 0w"
+         " => 1");
+  hk_row("hkP0XV 0w 0x15a763d0w 0xbb7df5b1w 0x71bfe955w 0x67e61da7w"
+         " 0xa8bb48d2w 0x72b5091bw 0xf1dab591w 0x8a50db92w => 1");
+  hk_row("hkP0XV 0w 0x15a763d0w 0xbb7df5b1w 0x71bfe955w 0x67e61da7w"
+         " 0xa8bb48d2w 0x72b5091bw 0xf1dab591w 0x8a50db93w => 0");
+  hk_row("hkP0YV 0w 0x0aa92c67w 0x2b1b6941w 0x9c09e390w 0x6ea195bew"
+         " 0x18920a1bw 0x6ca49432w 0x560fb2b2w 0xaca88482w => 1");
+  hk_row("hkP0YV 0w 0x0aa92c67w 0x2b1b6941w 0x9c09e390w 0x6ea195bew"
+         " 0x18920a1bw 0x6ca49432w 0x560fb2b2w 0xaca88483w => 0");
+  hk_row("hkP0XM 143w 0w 0x15a763d0w 0xbb7df5b1w 0x71bfe955w 0x67e61da7w"
+         " 0xa8bb48d2w 0x72b5091bw 0xf1dab591w 0x8a50db92w => 0");
+  hk_row("hkPairV 0w"
+         " => 1");
+  hk_row("hkPairM 143w 0w"
+         " => 0");
+  hk_row("zkKV 0w"
+         " => 1");
+  hk_row("zkScV 0w"
+         " => 1");
+  hk_row("zkHdrV 0w"
+         " => 1");
+  hk_row("zkFaV 0w"
+         " => 1");
+  hk_row("zkFaM 195w 0w"
+         " => 0");
+  hk_row("zkFaP 0w 0w"
+         " => 0");
+  hk_row("zkFbV 0w"
+         " => 1");
+  hk_row("zkShareRow"
+         " => reject Fe badShare");
+  hk_row("zkCheckRow"
+         " => accept Fe (fe 0x022d4560w 0xfe4db26ew 0xe42ec006w 0x5d01d869w"
+         " 0x407ec949w 0xf4e88b6ew 0xf2601038w 0x22133ba5w)");
+  hk_row("zkCheckBadRow"
+         " => reject Fe badProof");
+}
+
 int main(int argc, char **argv) {
   Rng rng = {0x5338676176656c31ULL};
   const Field fr = {"fr", &BN254_FR};
@@ -2421,6 +2972,7 @@ int main(int argc, char **argv) {
   pr_checks(&bad);
   sc_rows();
   pf_rows();
+  hk_rows();
   if (bad != 0u) {
     fprintf(stderr, "cryptotool: %u rows of the C oracle are wrong\n", bad);
     return 1;

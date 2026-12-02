@@ -23,7 +23,8 @@ and section 1.1 has the rulings.
 Status: S8c DONE (2026-11-14): the fields `Fp2`, `Fp6` and `Fp12`,
 BN254 G2, the pairing product check with the native `pairingCheckC` and
 its guest specification, the C oracle with the EIP-197 vectors,
-`ENTRY_PARAMS_MAX` 512, the arena of 2 GiB, the fuel of 40000000 steps,
+`ENTRY_PARAMS_MAX` 512, the arena of 2 GiB, the fuel of 40000000 steps
+(S8c2 u4: 4 GiB and 80000000 steps; S8c2 u6: 5 GiB and 160000000 steps),
 the checker change of Q-S8c-14 and the run time of the pairing (OI-15)
 (sections 4, 10 and 13). Q-S4-1..4, Q-S5-1..10, Q-S6-1..6, Q-S7-1..7,
 Q-S8-1..4, Q-S8b-1..8, Q-S8b2-1..7 and Q-S8c-1..8 are ruled (a), but
@@ -198,6 +199,42 @@ part 2, second commit).
 | 2026-11-12 | Q-S8c-17 (a) (Recommended): the S8c measure of OI-15 times the pairing rows only: `prPcc0`, `prPcc1`, `prPcc2`, `prPcc3`, `prPcc10` and `prPccFuel`. The time of the Noir verifier waits for S8c2, because S8c has no verifier code. Not chosen: (b) also time a stand-in Groth16 shape (4 Miller loops, 1 final exponentiation, 4 `ptMulC`) made from the `prPcc` rows. | USER, S8c |
 | 2026-11-12 | Q-S8c-18 (a): text only, no change in behavior. A row of n pairs uses n x 2769416 + 3262176 steps and the guest steps, thus one call of `pairingCheckC` with all of `EVAL_FUEL_STEPS` (40000000) does 13 pairs at most. `langc eval` sets the fuel once, before the check, thus the check part uses the same fuel. For `test/crypto/pairing.lang` under `--kit` the check part is 2169939 steps, and one call does 12 pairs at most. No row has 13 pairs. | USER, S8c |
 | 2026-11-13 | Q-S8c-19 (a): the sentence of `docs/host/CAPABILITY.md` that `langc eval test/ir/spine.lang foldOnes 4294967296` stops with `OOM` is removed. It was stale: the check refuses that file with `REFUSE_FORMER`, thus the evaluation does not start. The arena sentence before it stays. Not chosen: (b) a new sentence with a command that stops with `OOM` at the 2 GiB arena. | USER, S8c |
+| 2026-11-14 | S8c2 survey, Q-S8c2-1 "Keccak ZK" (Recommended): the guest verifier checks UltraHonk proofs with the keccak transcript and zero knowledge (the bb target `evm`). | USER, S8c2 |
+| 2026-11-14 | S8c2 survey, Q-S8c2-2 "One batch inversion" (Recommended): the field work is a guest verifier with one batch inversion, not a mirror of the Solidity contract. | USER, S8c2 |
+| 2026-11-14 | S8c2 survey, Q-S8c2-3 "Own eval call" (Recommended): one proof check for each eval call. `settle` takes the checked statement. The build designs the hand-over (Q-S8c2-5). | USER, S8c2 |
+| 2026-11-14 | S8c2 survey, Q-S8c2-4 "No native, fuel stops" (Recommended): no new builtin and no constant cap on L. A circuit that is too large gives `EVAL_FUEL`. | USER, S8c2 |
+| 2026-11-14 | S8c2 survey, Q-S8c2-5 "H1 Statement word" (Recommended): the check call gives `accept Fe d` (d is the public input, one `Fe`). `settle` and its tails get one more parameter `z : Fe`. The flag of check 4 is `sAnd` of the Schnorr owner check and `feEq z (itStmt i)`, with the reason `badProof`. The S1 laws keep their shape. The host carries the word between the two eval calls. | USER, S8c2 |
+| 2026-11-14 | S8c2 survey, Q-S8c2-6 "Guest defs" (Recommended): the proof, the VK and the public input are literal Word lists in `test/crypto/honk.lang`. The rows are closed defs. A changed row takes one Word argument that the def xors into one fixed Word. No change of `ENTRY_PARAMS_MAX`. | USER, S8c2 |
+| 2026-11-14 | S8c2 survey, Q-S8c2-7 "Hand copy" (Recommended): FA uses the Noir hand copy of Poseidon t = 3 with the 204 constants of Q-S8b-5. A gate row compares the constant text with the guest constants. | USER, S8c2 |
+| 2026-11-14 | S8c2 survey, Q-S8c2-8 "Real proof, L = 22" (way (i)): the FB proof is a real bb proof at L = 22. The USER allows one bb run above the 4 GB memory limit of a run. The FB Noir source is the source of that run, and the FB Word lists come from its output (proof, VK, public inputs). | USER, S8c2 |
+| 2026-11-14 | S8c2 survey, Q-S8c2-9 "Measured + split note" (Recommended): `docs/VALIDATION.md` and this plan give the largest L that the build measures in the fuel (the plan estimate is L = 20) and say that no constant caps L (Q-S8c2-4). A relation above the limit must be split into several proofs, one eval call each. The TFHE share relation gets an open item for S12 (OI-24). | USER, S8c2 |
+| 2026-11-14 | S8c2 survey, Q-S8c2-10 "No skip-zero" (Recommended): the batch inverts all 12L + 260 denominators, as the contract does. The verifier has no skip-zero part. | USER, S8c2 |
+| 2026-11-14 | S8c2 survey, Q-S8c2-11 "test/crypto/honk/" (Recommended): `test/crypto/honk/fa` and `test/crypto/honk/fb` hold `main.nr`, `Nargo.toml` and `Prover.toml`, with one make script that prints the Word lists. The gate does not run it. | USER, S8c2 |
+| 2026-11-23 | S8c2 u4, ruling A (RAISE): the arena limit of `langc` is 4 GiB (`ARENA_LIMIT_BYTES`, 2 GiB before). USER word "Raise to 80M": the evaluation fuel is 80000000 steps (`EVAL_FUEL_STEPS`, 40000000 before). Reason: the FA delta row `hkFaDlOk` of `test/crypto/honk.lang` (one `feInv`) stopped at the 2 GiB arena, and the FA relation sum row `hkFaRelD` stopped at 40000000 steps. With the new limits each row gives 1: `hkFaDlOk` in 2.60 s with a peak footprint of 3.24 GB, `hkFaRelD` in 2.59 s with 3.46 GB. The gate row `pairing fuel` now has 28 pairs: after the check of `test/crypto/pairing.lang`, one call of `pairingCheckC` does 26 pairs at most. Not chosen: (B) a delta with no `feInv`; (C) a `langc` change; (D) rows on parts of the verify. | USER, S8c2 |
+| 2026-11-26 | S8c2 u6, Q-S8c2-u6-1 (a): the FA accept row uses the z form (a closed term of the verifier chain under a binder `z`) on the closed defs of u5 only. A fine bisect comes first. No src change and no u4 def change. | USER, S8c2 |
+| 2026-11-26 | S8c2 u6, Q-S8c2-u6-2 (a): the guest gives `badProof` when a limb of the pairing point object is not 0. The FA and FB limbs are all 0. Reason: this is narrower than the contract and sound, because the relation circuit has no recursion. | USER, S8c2 |
+| 2026-11-29 | S8c2 u6, Q-S8c2-u6-4 (a) (Recommended): the evaluation fuel is 160000000 steps (`EVAL_FUEL_STEPS`, 80000000 before). Reason: with the pair defs of part C, the check of `test/crypto/honk.lang` uses more than 37966000 steps, and the P_0 rows (`hkP0XV`, `hkP0YV`, `hkP0XM`) stopped at 80000000 steps. `prPccFuel` has 57 pairs (28 before), thus the gate row `pairing fuel` gives `EVAL_FUEL` again. The arena limit stays 4 GiB. | USER, S8c2 |
+| 2026-11-29 | S8c2 u6, Q-S8c2-u6-7 (a): the arena limit of `langc` is 5 GiB (`ARENA_LIMIT_BYTES`, 4 GiB before). Reason: the FA accept row `zkFaV` did not fit in the 4 GiB arena (`OOM`). The verifier also gets the inverse of the public inputs delta from the one batch inverse (`hkBInv`) of the Shplemini step (`hkDlNd`, `hkDeltaN` and `hkDeltaNd` in `domain/domain.lang`), thus it does one field inverse less. With the two changes, `zkFaV` gives 1 at a peak footprint of about 6.7 GB. | USER, S8c2 |
+| 2026-11-29 | S8c2 u6, Q-S8c2-u6-3 (a): measure first. No src change. | USER, S8c2 |
+| 2026-11-29 | S8c2 u6, Q-S8c2-u6-5 (a): the FA accept row did not fit in the 4 GiB arena. A stage probe in a work copy comes first: rows that run `zkVrfF` up to each stage (decode, header and public inputs, transcript, sumcheck, batch inverses, constraints, MSM, pairing) give the peak of each stage. Then a closed term of the chain goes under `z`, or a value that is computed two times is shared. No src change. Not chosen: (b) a larger arena in `src/main.c` (Q-S8c2-u6-7 later); (c) other. | USER, S8c2 |
+| 2026-11-29 | S8c2 u6, Q-S8c2-u6-6 (a) "Probe, then both": a probe of the batch inverse cost against the list length (1, 2, 4, 8, 16, all) and of the `feInv` count of the sumcheck end and the delta, then a linear batch inverse and the inverse of the public inputs delta in the one `hkBInv` batch. The `domain/domain.lang` defs can change. No src change. Not chosen: (b) a shared `feInv` only; (c) a linear batch inverse only; (d) a larger arena. | USER, S8c2 |
+| 2026-11-29 | S8c2 u6, Q-S8c2-u6-8 (a): a stage probe on the FB lists finds the `zkVrfF` step that rejects. Steps 1 to 11 pass and the pair check stops, because `hkCommits` and the KZG index 23w are for n = 11. Not chosen: (b) accept 0 as the FB result with no probe; (c) other. | USER, S8c2 |
+| 2026-11-29 | S8c2 u7, Q-S8c2-u7-1 (a) "One def with n" (Recommended): `hkCommits` and `hkMsm` get a first argument `n : Word`, and one new def `hkPtSeg`. `zkVrfF` gives n; the FA row defs `hkP0G` and `hkPairG` give `wSub 11w z`. Not chosen: (b) a second def (`zkCommits`, `zkMsm`) for `zkVrfF` only. | USER, S8c2 |
+| 2026-11-29 | S8c2 u7, Q-S8c2-u7-2 (a) (Recommended): the two F-3 rows are defs next to `prPccFuel` in `test/crypto/pairing.lang`, and their check is the 57 pair check (the `prPccFuel` flag). Not chosen: (b) `test/crypto/honk.lang` with `zkVrf` on the FB lists as the check. | USER, S8c2 |
+| 2026-11-29 | S8c2 u7, Q-S8c2-u7-3 "Accept row only" (Recommended): the FB row is the value row `zkFbV 0w => 1` (a second accepted proof, n = 22). No honk-level fuel row. The `EVAL_FUEL` evidence in the gate is `prPccFuel` and the F-3 row `prF3And`. A docs text that says that the FB row gives `EVAL_FUEL` becomes "accept". Not chosen: (b) the accept row and two FB mutant rows; (c) the accept row and a def that does the FB verify k times to the end of the fuel. | USER, S8c2 |
+| 2026-11-30 | S8c2 u8, Q-S8c2-u8-1 (a): a new def `itStmt` = `itMsg i`. | USER, S8c2 |
+| 2026-11-30 | S8c2 u8, Q-S8c2-u8-2 (a): `z` is the last parameter of `settle`. The `n1Reused` path binder `z` becomes `z1`. | USER, S8c2 |
+| 2026-11-30 | S8c2 u8, Q-S8c2-u8-3 (a): `gsFill` and `g2Same` give `(itStmt i)`. No `Entry` change. | USER, S8c2 |
+| 2026-11-30 | S8c2 u8, Q-S8c2-u8-4 (a): the two statement rows are in `examples/spend.lang` and `test/eval/expect.txt` (`stmtA` is the literal d, and `stmtRow` takes one Word argument). | USER, S8c2 |
+| 2026-11-30 | S8c2 u8, Q-S8c2-u8-5 (b): the share check call with the reason `badShare` comes now, in `test/crypto/honk.lang`, with one reject row. Its consumer stays an open item (OI-23). | USER, S8c2 |
+| 2026-11-30 | S8c2 u8, Q-S8c2-u8-6 (a): `stmtRow` stays (one Word argument). Two row defs follow it: `stmtSameRow` (`stmtRow 0x00000000w`) and `stmtFlipRow` (`stmtRow 0x00000001w`). `spend stmtSameRow` gives the accept value of the base row, and `spend stmtFlipRow` gives `reject Outcome badProof`. Not chosen: (b) a `check.c` change; (c) a Word result. | USER, S8c2 |
+| 2026-11-30 | S8c2 u8, Q-S8c2-u8-7 (a): the new def is `zkShare` (the `zkCheck` type and body with the reason `badShare`), and the row def is `zkShareRow`. The one reject row is the FA key and the FA proof with the FB public inputs in place of the FA public inputs (a valid proof that does not prove this statement); the result is `reject Fe badShare`. | USER, S8c2 |
+| 2026-12-01 | S8c2 u9, Q-S8c2-u9-1 (a): each S8c2 question that the USER ruled gets a row in this table. A question with no ruling gets no row. | USER, S8c2 |
+| 2026-12-01 | S8c2 u9, Q-S8c2-u9-2 (a): the VALIDATION trace paragraph gives the date of the forge run and the forge command line. It says that the trace contract is not in this repository. | USER, S8c2 |
+| 2026-12-01 | S8c2 u9, Q-S8c2-u9-3 (a): a new OI-24 after OI-23 for the S12 TFHE share relation. The relation is larger than L = 22, and S12 measures it. Above the limit, the relation is several proofs with one eval call each. | USER, S8c2 |
+| 2026-12-01 | S8c2 u10, Q-S8c2-u10-1 (a): two new honk rows. `zkCheckRow` is `zkCheck` on the FA key, the FA proof and the FA public inputs (a full verify); the result is `accept Fe` with the `hkKNu` value. `zkCheckBadRow` is `zkCheck` on the FA key and the FA proof with the FB public inputs; the result is `reject Fe badProof`. The crypto oracle rows go from 949 to 951. | USER, S8c2 |
+| 2026-12-01 | S8c2 u10, Q-S8c2-u10-2 (a): `test/gate.sh` pins the crypto row count. After the `crypto oracle` line, the gate adds one FAIL when the count is not 951. | USER, S8c2 |
+| 2026-12-01 | S8c2 u10, Q-S8c2-u10-4 (a): `hkShBEv` in `domain/domain.lang` gets the start index 1 + 9n of the batched evaluation from the length n of `hkTrUs r`. It does not use the fixed index 100 (correct for n = 11 only). | USER, S8c2 |
 
 The seed is `bin/new-lang.sh barter-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -1022,7 +1059,7 @@ S6 (2026-11-07) builds the swap of design sec 4 at the end of
   `Outcome` of the kit is now `DaoOutcome` (Q-S4-2 (a)).
 - `Reason` has nine reasons. S6 uses `reused`, `expired`, `badPair`,
   `badProof` and `belowFloor`. `badCert`, `belowTMin` and `badPrice`
-  come with S7, and `badShare` comes with S8c2 (Q-S8c-1 (a)).
+  come with S7, and `badShare` comes with S8c2 (Q-S8c-1 (a), OI-23).
 - `Spent` is a list of nullifiers, a stand-in for the ledger of S7
   (Q-S6-6 (a)).
 
@@ -1094,16 +1131,24 @@ the arena limit). `amLe` stays for its laws.
 `vdWith` gives the two proof fields from the paths of the passed
 checks.
 
-`settle p b i q c h` is a chain of six checks, with the first check
+`settle p b i q c h z` is a chain of six checks, with the first check
 outermost: `reused` (`bkHas` on the `Book`), `expired`, `badPair`
 (`paOk`: the token pair of the intent is in `prPairs p`), `badProof`
-(`sgVrf`), `badCert` (`ctCheck` at `prT p` on `smFill (itNf i) h`) and
-`belowFloor` (the open of `cross`). The tails are `settleRest`,
-`settlePair`, `settleProof`, `settleCert` and `settleFloor`. When all
-checks pass, `settleFunds b i q` gives `settleOut i q` when each leg is
-in the balance of its payer (`fdFlag`, two `bkCan`), else `unfilled`
-(Q-S7-5 (a)). The guest-call bound check of the checker names the new
-tails `settleCert` and `settleFunds` (`bound_domain`).
+(one flag: `sAnd` of `sgVrf` and `feEq z (itStmt i)`), `badCert`
+(`ctCheck` at `prT p` on `smFill (itNf i) h`) and `belowFloor` (the
+open of `cross`). The tails are `settleRest`, `settlePair`,
+`settleProof`, `settleCert` and `settleFloor`. When all checks pass,
+`settleFunds b i q` gives `settleOut i q` when each leg is in the
+balance of its payer (`fdFlag`, two `bkCan`), else `unfilled` (Q-S7-5
+(a)). The guest-call bound check of the checker names the new tails
+`settleCert` and `settleFunds` (`bound_domain`).
+
+`z : Fe` is the last parameter of `settle` and of its tails (Q-S8c2-5,
+Q-S8c2-u8-2 (a)), and `itStmt i` is `itMsg i` (Q-S8c2-u8-1 (a)). Host
+obligation (H1): the proof check is its own eval call (Q-S8c2-3). The
+check call `zkCheck vk d prf` gives `accept Fe d`, with d the public
+input of the proof. The host carries d to the settle call as `z`. When
+`z` is not `itStmt i`, check 4 gives `badProof`.
 
 The S7 staged review also guards `gsFill`, including its use as a
 function value. An `Entry` constructor checks its base fields and the
@@ -1207,9 +1252,9 @@ product of Q by a multiple of x (Q-S8c-6 (b)). The guards `milBitsOf`,
 text at an elim (Q-S8c-10 (a), Q-S8c-13 (a)). The pair count has no
 limit: a list above the fuel gives `EVAL_FUEL` (Q-S8c-8 (a)).
 `ENTRY_PARAMS_MAX` is 512 (Q-S8c-9 (a), Q-S8c-11 (a), Q-S8c-15 (a)),
-the arena limit of `langc` is 2 GiB, and the fuel is 40000000 steps
-(Q-S8c-12 (a)). The checker does not evaluate an argument that the type
-after it does not use (Q-S8c-14 (a)).
+the arena limit of `langc` is 5 GiB, and the fuel is 160000000 steps
+(Q-S8c-12 (a), then S8c2 u4 and S8c2 u6). The checker does not evaluate
+an argument that the type after it does not use (Q-S8c-14 (a)).
 
 S5 (2026-11-06) builds the base types of design sec 3 at the end of
 `domain/domain.lang` (Q-S5-4 (a)). `Amount` and `Height` are unary
@@ -1382,7 +1427,7 @@ q)` to the outcome of the funds flag.
 
 | Law | Defs | Statement | Proof |
 |---|---|---|---|
-| S1 | `s1Accept` | The six flags and the funds flag at yes give `settle p b i q c h` = `accept Outcome (settleOut i q)`. | A `trans` chain of six `vdOk`, then a `cong` on the funds flag. |
+| S1 | `s1Accept` | The six flags and the funds flag at yes give `settle p b i q c h z` = `accept Outcome (settleOut i q)`. | A `trans` chain of six `vdOk`, then a `cong` on the funds flag. |
 | S1 | `s1Unfilled` | The six flags at yes and the funds flag at no give `accept Outcome unfilled` (Q-S7-5 (a)). | The same chain, then a `cong` on the funds flag. |
 | S1 | `s1Expired`, `s1BadPair`, `s1BadProof`, `s1BadCert`, `s1BelowFloor` | The flags before a check at yes and the flag of the check at no give `reject Outcome` with the reason of the check. | A `vdOk` prefix, then `vdBad`. |
 | N1 | `n1Reused` | `bkHas (itNf i) b` at yes gives `reject Outcome reused` (N1a). | One `cong`. |
@@ -1505,7 +1550,8 @@ the kit row "a trap is equal to a trap". The host crypto ABI and
 - T2: a ZK relation export in Noir (Q-S0-6 (a), Q-S0-14 (a)): intent
   well-formedness and ownership, the crossing check, ballot eligibility,
   and the TFHE share relation (Q-S1-1 (a)). The Noir verifier in the
-  module checks each proof (Z1).
+  module checks each proof (Z1). The check call gives the public input
+  of the proof, and the host carries it to `settle` (H1).
 - T3: an FHE circuit with a static depth bound (Q-S0-15 (a)). The module
   checks each decryption share by its Noir proof (Q-S1-1 (a)).
 - T4: Bristol Fashion circuits for intent matching and the amendment
@@ -1643,7 +1689,8 @@ gate; logs that are kept come from a serial run.
   for the C oracle `src/crypto/pairing.c` (Q-S8c-2 (a)). One `prPcc1`
   row has a G2 point that is not on the twist, made by hand in
   `test/cryptotool.c` (Q-S8c-16 (a)). The gate row `pairing fuel` gives
-  `EVAL_FUEL` for `prPccFuel` (14 pairs). The gate rows `pairing
+  `EVAL_FUEL` for `prPccFuel` (57 pairs) and for `prF3And`, and the
+  value 0 for `prF3All`. The gate rows `pairing
   constants` (9 lines), `pairingCheckC table` (28 lines) and `pairing
   fixtures` (35 lines) compare a generator print with its text in the
   repository. The gate row `ir refusals` (10 files) adds
@@ -1706,7 +1753,7 @@ gate; logs that are kept come from a serial run.
 | S8b | The crypto prelude part 1 (Q-S0-17 (b)): `Word` and `REFUSE_WORD` (Q-S8b-1 (a)), the family rename to `SwapWord` (Q-S8b-2 (a)), the BN254 field `Fr` and `Fp` (Q-S8b-3 (a)), the C oracle rows (Q-S1-5 (a), Q-S8b-7 (a)) | DONE (2026-11-08) |
 | S8b2 | The crypto prelude part 1, second commit (Q-S8b-8 (a)): the native field product `feMulC` (Q-S8b-4 (a)), BN254 G1, Poseidon (Q-S0-13 (a), Q-S8b-5 (a)), keccak-256, the Schnorr check (OI-17, Q-S8b-6 (a)) in `csHas` | DONE (2026-11-11) |
 | S8c | The crypto prelude part 2 (Q-S1-1 (a)), first commit (Q-S8c-1 (a)): the fields Fp2, Fp6 and Fp12, BN254 G2, the pairing product check `pairingCheckC` with its guest specification (Q-S8c-3 (a)), the C oracle with the EIP-197 vectors (Q-S8c-2 (a)); the run time of the pairing (OI-15) | DONE (2026-11-14) |
-| S8c2 | The crypto prelude part 2, second commit (Q-S8c-1 (a)): the survey and the ruling of the proof system (Q-S8c-4 (a)), the Noir verifier (the T2 relations, the TFHE share proof), the fixture proofs, the settle proof check, `badShare`; the run time of the verifier (OI-15) | |
+| S8c2 | The crypto prelude part 2, second commit (Q-S8c-1 (a)): the survey and the ruling of the proof system (Q-S8c-4 (a)), the Noir verifier (the T2 relations, the TFHE share proof), the fixture proofs, the settle proof check, `badShare`; the run time of the verifier (OI-15) | DONE (2026-12-01) |
 | S8d | The crypto prelude part 3: ChaCha20 and the seed input (Q-S1-4 (a)), the MPC output check | |
 | S9 | T1 lowering to one Wasm module with the prelude | |
 | S10 | `barterd` replay mode: the C99 interpreter (Q-S0-19 (a)), the ledger replay, the price answer to `langc serve` (Q-S1-7 (a)); no crypto code (Q-S0-17 (b)) | |
@@ -1769,6 +1816,15 @@ and S14b. S9 needs S8b to S8d.
   0.38 s for 0 pairs, 0.92 s for 10 pairs and 1.07 s for 14 pairs
   (42034539 steps), at a host load of 12 to 16. The max RSS is about
   294 MB on each row, also with 0 pairs, thus the pairing does not set it.
+  S8c2 measured the verifier (Q-S8c2-9): the FA accept row `zkFaV 0w`
+  (L = 11) gives 1 in 3.91 s to 6.65 s (two part runs) at a peak
+  footprint of about 6.7 GB, with `EVAL_FUEL_STEPS` = 160000000
+  (Q-S8c2-u6-4 (a)) and the 5 GiB arena (Q-S8c2-u6-7 (a)). The FB accept
+  row `zkFbV 0w` (L = 22) also gives 1 (Q-S8c2-u7-3). Thus the largest L
+  that the build measures in the fuel is 22 (the plan estimate is
+  L = 20). No constant caps L (Q-S8c2-4). A relation above the limit is
+  split into several proofs, one eval call each. Closed at S8c2
+  (`docs/VALIDATION.md`).
 - OI-16 The reason for a lost link, a late message or a bad message in
   member mode is fixed at S14c.
 - OI-17 The signature scheme of `Sig` and of the certificates is not
@@ -1789,3 +1845,11 @@ and S14b. S9 needs S8b to S8d.
 - OI-22 The decay window bounds and the deadlines stay in the intent,
   not in `Params` (Q-S7-1 (a)). A `Params` limit on them, set by an
   amendment, is a question for a later slice.
+- OI-23 The share check call `zkShare` (`test/crypto/honk.lang`, the row
+  `zkShareRow`, the result `reject Fe badShare`) has no consumer yet in
+  `settle`, in the amendment or in the replay (Q-S8c2-u8-5 (b),
+  Q-S8c2-u8-7 (a)). A later slice connects it.
+- OI-24 The TFHE share relation of S12 can be larger than the largest
+  relation that the build measures (L = 22, the FB proof). S12 measures
+  it. A relation above the limit is split into several proofs, one eval
+  call each (Q-S8c2-9, Q-S8c2-u9-3 (a)).

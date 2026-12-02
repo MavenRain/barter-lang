@@ -25,8 +25,8 @@ def copiedAmount : Transfer -> Amount :=
 -- External records and sealed payloads retain their widths through these calls.
 def inputCross : Intent -> Quote -> Height -> Sealed (Sum Unit Unit) :=
   fun (i : Intent) (q : Quote) (h : Height) => cross i q h
-def inputSettle : Params -> Book -> Intent -> Quote -> Certificate -> Height -> Verdict Outcome :=
-  fun (p : Params) (b : Book) (i : Intent) (q : Quote) (c : Certificate) (h : Height) => settle p b i q c h
+def inputSettle : Params -> Book -> Intent -> Quote -> Certificate -> Height -> Fe -> Verdict Outcome :=
+  fun (p : Params) (b : Book) (i : Intent) (q : Quote) (c : Certificate) (h : Height) (z : Fe) => settle p b i q c h z
 -- Replay accepts inputs and entries whose payloads retain their widths.
 def inputFill : GovState -> Intent -> Quote -> Certificate -> Height -> Verdict GovState :=
   fun (s : GovState) (i : Intent) (q : Quote) (c : Certificate) (h : Height) => gsFill s i q c h

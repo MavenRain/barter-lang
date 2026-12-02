@@ -3246,7 +3246,7 @@ static int pc_count(Machine *m, Op op, const Value *const *a, uint32_t n, uint64
 /* pairInputsOk (domain.lang): the elim does the tail before the head, thus
    the last pair is checked first, then each earlier pair. A fail does not
    stop the walk. *ok is 0 if a pair fails. The charge sets the depth limit
-   (13 pairs with all the fuel, 12 after the check of pairing.lang). */
+   (56 pairs with all the fuel, 55 after the check of pairing.lang). */
 static int pc_inputs_ok(const PcField *f, Machine *m, Op op, const Value *v, const Value *const *a, uint32_t n, int *ok,
                         const Value **out) {
   const Value *next;
@@ -3290,10 +3290,10 @@ static int pc_miller_prod(const PcField *f, Machine *m, Op op, const Value *v, c
    + 48137 x 8 = 2769416 steps. The final part: 42808 products, 51943 feAdd,
    13262 feSub and 103 feNeg, that is 42808 x 64 + 65308 x 8 = 3262176 steps.
    For n pairs the charge is n x 2769416 + 3262176 steps. All of it is spent
-   once, before the work. With all of EVAL_FUEL_STEPS one call can do 13
+   once, before the work. With all of EVAL_FUEL_STEPS one call can do 56
    pairs at most. `langc eval` sets the fuel once, before the check, thus the
    check of the program uses the same fuel first: after the 2169939 check
-   steps of test/crypto/pairing.lang under --kit, one call can do 12 pairs at
+   steps of test/crypto/pairing.lang under --kit, one call can do 55 pairs at
    most. The charge also sets the depth limit of the pairInputsOk walk. A
    stuck node or a stuck field of l gives a stuck call. */
 #define PC_C_PAIR 2769416u

@@ -1,0 +1,1329 @@
+-- The honk codec rows (S8c2). hkFaProof, hkFaVk and hkFaPub are the proof,
+-- the verification key and the public inputs of the FA circuit as lists of
+-- 32-bit Words. A value of 32 bytes is 8 Words, the most significant Word
+-- first. Each chunk holds 64 Words. hkFaDec n decodes the proof with the
+-- layout of the size log n: the FA circuit has n = 11. hkFaVkDec decodes the
+-- key. hkFaVkBad gives the proof to the layout of the key. hkFr1 n gives one
+-- value to a layout of n scalars. hkShort7 gives 7 Words to a layout of one
+-- scalar. hkLimb2 gives two values to a layout of two limbs. hkPt1 gives two
+-- values to a layout of one point. Each result is 1 for accept and 0 for
+-- reject. hkVkHash compares the hash of the key with a value of 8 Words: the
+-- hash is the keccak256 of the bytes of hkFaVk, mod r, and the result is 1
+-- for equal. hkOkD has the elim, and each row calls it: the check of a def
+-- calculates the target of each elim in its body, but it does not calculate
+-- an argument of a def call. hkEqD does the same for the compare of two
+-- values. hkFaEta, hkFaLogupGamma, hkFaBeta, hkFaGamma, hkFaAlpha, hkFaGate0
+-- and hkFaLibra compare the first 7 challenges of the transcript of the FA
+-- proof, in this order, with a value of 8 Words. The want values come from
+-- a run of the transcript code of the verifier contract of bb 6.0.0 on the
+-- same proof. hkFaU i compares the challenge of sumcheck round i (0 to 10)
+-- in the same way, and an index after the last round gives 0. hkFaRho,
+-- hkFaGeminiR, hkFaShplonkNu and hkFaShplonkZ compare the 4 challenges
+-- after the sumcheck rounds. hkFaTr is the result of hkTrans, the whole
+-- transcript, for the FA proof with 11 rounds. hkFaTrF i compares value i
+-- of the result (0 to 6: the first 7 challenges; 7 to 10: rho, geminiR,
+-- shplonkNu and shplonkZ), and hkFaTrU i compares the challenge of round i
+-- in the result. hkFaRej c n gives 1 if hkTrans gives reject for the first
+-- c values of the stream and n rounds. The stream has 214 values: only 214w
+-- with 11w gives 0. hkFaRejMore n gives 1 if hkTrans gives reject for the
+-- stream with one more value before it. hkFes gives the empty list for a
+-- reject: then the round gives reject and the row gives 0.
+-- hkFaAlphas i compares value i of hkAlphas of hkFaTr (0 to 29: the value
+-- alpha^(i + 1)) with a value of 8 Words. hkFaGates i does the same for
+-- value i of hkGates (0 to 10: the value gate0^(2^i)). hkPlain changes each
+-- value of a list from Montgomery form to the plain value. An index after
+-- the last value gives 0. hkFlLen l is the count of the values of l. hkLenT
+-- v g n gives 1 if v is accept r and g r has n values, else 0. hkFaAlphasN n
+-- and hkFaGatesN n use it for hkAlphas and hkGates of hkFaTr.
+-- hkNtOne u gives 1 if the next target of 9 values 1 is 1 for the challenge
+-- u: the 9 terms of the Lagrange basis have the sum 1. u from 0 to 8 gives
+-- reject, thus 0. hkFaSr g is the sumcheck rounds (hkSrRun) of the FA proof
+-- on the list g of its scalars. hkFaS is hkFaSr with the identity (a def
+-- with no parameter, thus langc makes its value one time for each call).
+-- hkFaSrOk gives 1 for accept. hkFaSrBump i
+-- gives 1 for accept when scalar i has 1 added (hkBump); the challenges
+-- stay those of the FA proof. An index after the last scalar adds nothing.
+-- This is a kit file outside the Wasm set.
+-- test/gate.sh evaluates each row with `langc --kit eval`.
+-- test/crypto/honk/fa has the source of the FA circuit. Its make.sh prints
+-- the 3 lists from the files of a prover run (docs/VALIDATION.md).
+-- hkSm w is the small value w in Montgomery form. hkPut l i v is l with
+-- value i changed to v. hkZ42 is a list of 42 values 0: the masking value
+-- and the 41 entities. hkEn42 gives 1 if hkEnOf accepts hkZ42, and hkEn41
+-- does the same for 41 values (reject, thus 0). hkC1L e p is the list of
+-- the 17 values of the 6 relations that do not read the challenges, in the
+-- order of the subrelation indexes 6 to 13 and 22 to 30. hkC1Is l p i b
+-- gives 1 if value i of hkC1L is b for the scalars l and pow p. hkC1Zero
+-- gives 1 if all the 17 values are 0 for hkZ42 and pow 1. hkC1Two a b i w
+-- compares value i with w when the values a and b of hkZ42 are 1 and pow
+-- is 7. hkC1Ar c i w does that for an Arithmetic gate (Q_ARITH = Q_M = 1,
+-- W_L = 2, W_R = 3, Q_C = -c), and hkC1Rg s i w for a range gate (Q_RANGE =
+-- 1, the wires 0, 1, 3, 6 and W_L_SHIFT = s).
+-- hkC2Is l i b gives 1 if value i of hkRelL is b for the scalars l with
+-- eta 2, the ROM logup gamma 3, beta 5, gamma 11, the delta 13 and pow 7.
+-- hkC2Zero gives 1 if all the 31 values are 0 for hkZ42. hkC2Cnt i gives 1
+-- if value i is 0 for hkZ42 (the list has 31 values). hkC2R a c x va y vb
+-- i w n compares value i with w - n when the values a and c of hkZ42 are
+-- 1, value x is va and value y is vb. hkOkF v b gives 1 for an accept of
+-- b. hkRejF v gives 1 for a reject. hkBat x0 x1 x2 a1 a2 w compares
+-- hkBatch of 3 values and 2 alphas with w. hkBatShort has one alpha less
+-- and hkBatNil has no value: the two give reject. hkFaRel w gives 1 if
+-- hkRelSum gives accept for the FA proof with the delta w.
+-- hkFaEnP w gives 1 if hkEnOf gives accept for the FA proof (the defs of
+-- hkFaRel up to the entities). hkFaRelLP w gives value 31 of hkRelL for the
+-- FA proof with the delta 0 (the list has 31 values, thus 0; 2, 3 or 4 for
+-- a reject). hkFaOne k gives 1 if k gives accept for the FA proof with one
+-- transcript; hkFaRel1 w is hkFaRel with one transcript. hkFaDlOk w gives 1
+-- if the delta of the FA proof gives accept. hkPl w is the value w (not in
+-- Montgomery form). hkDlL x0 x1 is the list x0 x1 from hkCat. hkDlR b g x0
+-- x1 n0 n1 dp dn gives 1 if the delta for beta b, gamma g and the inputs x0
+-- x1, times dp - dn, is n0 n1. hkDlZ b g x0 x1 gives 1 for a reject (a
+-- denominator 0). hkDlNil w gives 1 if the delta of no input is 1. hkDlOf is
+-- hkDlR through hkDeltaOf (x0 is the caller input, x1 the pairing limb).
+-- In hkFaEnP, hkFaRelLP, hkFaDlOk and hkDlNil, the Word w is not used: the
+-- check evaluates the body of a def with no parameter. hkFaSubT is the list
+-- of the 31 subrelation values of the trace aid (sub0 to sub30, not in
+-- Montgomery form). hkFaSubs w compares the list of hkRelL for the FA proof
+-- with hkFaSubT, with w added to value 0. The result is 1 when all the values
+-- agree, 0 when a value or the length is different, and 2 to 6 when a step
+-- gives reject. hkFaDlV and hkFaRsV compare the public inputs delta
+-- (hkDeltaOf) and the relation sum (hkRelSum) of the FA proof with a value of
+-- 8 Words. hkOneN has the elims of these defs on parameters, thus the check
+-- does not calculate the transcript.
+-- hkFaW8 k compares the value of the binder k with a trace value of 8 Words.
+-- hkFaEndF is the public inputs delta, then hkSumEnd. hkFaLtV, hkFaRdV,
+-- hkFaLeV and hkFaEndV compare the last target of the rounds, the
+-- row-disabling value (hkRowDis), the libra evaluation (hkLibraEv) and the
+-- last sum with a trace value. hkFaEnd w does the last test of the sumcheck
+-- (hkSumChk) on the last sum plus w: 1 is accept, 0 is reject.
+-- hkFaLastG g does the rounds on g of the proof scalars, the public inputs
+-- delta, then hkSumLast: 1 is accept, 0 is reject. It calculates the
+-- transcript and the decode one time. hkFaLastOk is hkFaLastG with no
+-- change. hkFaLast i adds 1 to the proof scalar i (stream order, from 0):
+-- 100 is the masking value (not in the relation sum), 101 to 141 are the
+-- 41 entity values, 142 is the libra evaluation.
+def hkFaProof : WLL :=
+  wllCons (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x2f478a0cw (wlCons 0xd3094994w (wlCons 0xe77da8bfw (wlCons 0x7e44de96w (wlCons 0xa41348aaw (wlCons 0x45e22953w (wlCons 0x4c756811w (wlCons 0x3daafe19w (
+    wlCons 0x0f02355dw (wlCons 0x82ce374fw (wlCons 0x3e68ec8bw (wlCons 0xce0323d0w (wlCons 0x45df374dw (wlCons 0xba8227d8w (wlCons 0x05171fc8w (wlCons 0x754adf54w (
+    wlCons 0x1212a94fw (wlCons 0x997a6c22w (wlCons 0x5fb83af8w (wlCons 0xf43da8ccw (wlCons 0x36ff7648w (wlCons 0x45a3ba11w (wlCons 0xe7508081w (wlCons 0xd9b32bc9w (
+    wlCons 0x21170991w (wlCons 0xb8411f84w (wlCons 0x6f03f565w (wlCons 0x169aae1fw (wlCons 0x8e4e0e33w (wlCons 0x02f425afw (wlCons 0xe3b12c81w (wlCons 0xab9bceabw (
+    wlCons 0x0f35c9b5w (wlCons 0x666e623fw (wlCons 0x1680d3c3w (wlCons 0x97d97be7w (wlCons 0x10eebc70w (wlCons 0x074f99baw (wlCons 0x1fcfa7adw (wlCons 0xd8b55504w (
+    wlCons 0x166ca3eew (wlCons 0xa0c52574w (wlCons 0x38791bb2w (wlCons 0x0c335a27w (wlCons 0xb9bca35dw (wlCons 0x4408cf3ew (wlCons 0xcafa7c88w (wlCons 0x1da529c1w (
+    wlCons 0x07bf7115w (wlCons 0x1cfb4a6cw (wlCons 0x20673590w (wlCons 0xbecd07bdw (wlCons 0xe9a8f265w (wlCons 0xf0c0e68fw (wlCons 0x41cc5b95w (wlCons 0x4097d713w (
+    wlCons 0x079eae3cw (wlCons 0x1a98400bw (wlCons 0x7699fe85w (wlCons 0x70a66b8cw (wlCons 0x28cad6e6w (wlCons 0xc76700bew (wlCons 0xc8a100dew (wlCons 0xe75659bbw wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x29e8bcd8w (wlCons 0x3a3adde7w (wlCons 0x25b9eb0dw (wlCons 0x0a840cdfw (wlCons 0xf7f435b8w (wlCons 0x9e8643c6w (wlCons 0x01761fccw (wlCons 0xea95c1ebw (
+    wlCons 0x24e980c4w (wlCons 0xd92123f4w (wlCons 0x7f190a11w (wlCons 0x1b604a51w (wlCons 0x88742b42w (wlCons 0xa46f182fw (wlCons 0x417e371dw (wlCons 0x8b131c82w (
+    wlCons 0x15c92f32w (wlCons 0xea10d01aw (wlCons 0xfc402728w (wlCons 0xe97b2639w (wlCons 0x6b64bec6w (wlCons 0x58322c1aw (wlCons 0x2688f8e2w (wlCons 0xd31d1c92w (
+    wlCons 0x0fc0a3d6w (wlCons 0x558e047fw (wlCons 0xab2a4c59w (wlCons 0xe786c6d0w (wlCons 0xd2867f33w (wlCons 0x73521290w (wlCons 0x6183c3daw (wlCons 0x98a93b93w (
+    wlCons 0x02017421w (wlCons 0xd92435bbw (wlCons 0x573a4c06w (wlCons 0x1b268726w (wlCons 0x68576478w (wlCons 0x8c05f884w (wlCons 0xdc3f3890w (wlCons 0x52158072w (
+    wlCons 0x1fc39a46w (wlCons 0xe29cfe6fw (wlCons 0x097f1d44w (wlCons 0xe4332f3ew (wlCons 0x96972fc7w (wlCons 0xb3f3729bw (wlCons 0x8920a5b7w (wlCons 0x682442fdw (
+    wlCons 0x0d335ad6w (wlCons 0x03fdbe47w (wlCons 0x095b1c9ew (wlCons 0xa0bad696w (wlCons 0xbeeadd8dw (wlCons 0xb8a08038w (wlCons 0x6eb428a5w (wlCons 0x686ae37aw (
+    wlCons 0x254c39fdw (wlCons 0x1c2bc0a9w (wlCons 0xb70d8b32w (wlCons 0x5b00880cw (wlCons 0x762c5737w (wlCons 0x1d884f79w (wlCons 0x83041760w (wlCons 0xe96c011ew wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x25bc6e6bw (wlCons 0x3d8d1064w (wlCons 0x5e0283e7w (wlCons 0xfeb7ba70w (wlCons 0x3c6709a8w (wlCons 0xbd7c7261w (wlCons 0x9143c48aw (wlCons 0xb1b17180w (
+    wlCons 0x21721f68w (wlCons 0x4da13f41w (wlCons 0x2453dd06w (wlCons 0xf6398de2w (wlCons 0x2e9258bew (wlCons 0xe904602dw (wlCons 0x44938f57w (wlCons 0x2ffea7aaw (
+    wlCons 0x12a43efdw (wlCons 0xd185ffb5w (wlCons 0x36e4e0dbw (wlCons 0xc82624d5w (wlCons 0xf964131cw (wlCons 0x885f1f65w (wlCons 0x424f7e5aw (wlCons 0x82abc04bw (
+    wlCons 0x2f5b97c6w (wlCons 0x4e90203bw (wlCons 0xe04ab97bw (wlCons 0x8cc6c51fw (wlCons 0x51764ab9w (wlCons 0xe2edfee6w (wlCons 0x84762c15w (wlCons 0xda2ff847w (
+    wlCons 0x009546aew (wlCons 0xd6cc8c8fw (wlCons 0xc347a329w (wlCons 0xc05c54e6w (wlCons 0x68073b93w (wlCons 0x6308a1afw (wlCons 0x2c5e6d6bw (wlCons 0xf69182aew (
+    wlCons 0x174d5dcbw (wlCons 0xcb2ead50w (wlCons 0xecef67a6w (wlCons 0xf71370c7w (wlCons 0xdfb587c2w (wlCons 0xb6c763b0w (wlCons 0x8619ed36w (wlCons 0xcbb522b5w (
+    wlCons 0x00e021bbw (wlCons 0x72237394w (wlCons 0xf86f04e0w (wlCons 0xc8c4fdd7w (wlCons 0x6890ecd1w (wlCons 0x162b2fbew (wlCons 0xb728d171w (wlCons 0x6fe74f5bw (
+    wlCons 0x14fbc0efw (wlCons 0x81642f37w (wlCons 0x57ba2739w (wlCons 0x94f46a53w (wlCons 0xb87e76ccw (wlCons 0xeac80aa2w (wlCons 0x2f79840cw (wlCons 0xdc8ea4eaw wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x0828da70w (wlCons 0x4111e9d6w (wlCons 0xae3a954ew (wlCons 0x0a355402w (wlCons 0xcae59bc3w (wlCons 0xd25aab6aw (wlCons 0x8bad96c9w (wlCons 0xc92ca1e7w (
+    wlCons 0x1ff73976w (wlCons 0x2fead9f2w (wlCons 0x3cbc1c34w (wlCons 0x69bbcc06w (wlCons 0xac79cbf1w (wlCons 0x7d0f2a05w (wlCons 0xe483214fw (wlCons 0xafdb6562w (
+    wlCons 0x2db688ddw (wlCons 0x0044ce39w (wlCons 0x50f66b02w (wlCons 0xae3a833cw (wlCons 0x73445723w (wlCons 0xc9d6b157w (wlCons 0x250adae6w (wlCons 0xe1a1c171w (
+    wlCons 0x298e09a1w (wlCons 0xbe588ce3w (wlCons 0x84299a56w (wlCons 0x4926312fw (wlCons 0x7239bff8w (wlCons 0x8bf52666w (wlCons 0x30e5b013w (wlCons 0xbc2ce031w (
+    wlCons 0x16e82f8dw (wlCons 0x3526c646w (wlCons 0x65b1f33aw (wlCons 0x00492e80w (wlCons 0x5fa1f6e1w (wlCons 0xfc1f805aw (wlCons 0x92df7ef4w (wlCons 0xa48ece7aw (
+    wlCons 0x13f22d9fw (wlCons 0x4b373e8bw (wlCons 0x6afcfb5fw (wlCons 0x3a1b6ff8w (wlCons 0x559ce6a1w (wlCons 0x69ecef62w (wlCons 0x743bbde6w (wlCons 0x83569583w (
+    wlCons 0x1f910d16w (wlCons 0x5ab9686aw (wlCons 0x49d7681dw (wlCons 0xafc70f17w (wlCons 0xff791cf6w (wlCons 0x3d472b28w (wlCons 0xba8545eew (wlCons 0x251bf420w (
+    wlCons 0x0e5ba5b2w (wlCons 0xd4083d55w (wlCons 0x07f4591cw (wlCons 0xc58cb160w (wlCons 0x01a9ac6ew (wlCons 0xf34a5d74w (wlCons 0xffa40dd4w (wlCons 0x1f2b59aaw wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x24386ebfw (wlCons 0x67670dfew (wlCons 0xb6cd9ac0w (wlCons 0x4de8d7cfw (wlCons 0x9da9e8d9w (wlCons 0x420f101fw (wlCons 0x888da609w (wlCons 0xcc3a65acw (
+    wlCons 0x11ebf400w (wlCons 0xe4b4b42dw (wlCons 0xf359cfefw (wlCons 0xa8486b41w (wlCons 0xda3ac188w (wlCons 0xf9b7dc5dw (wlCons 0x857bce82w (wlCons 0x6a0eea4bw (
+    wlCons 0x00f97239w (wlCons 0xd1d8652dw (wlCons 0x5d282516w (wlCons 0xdb98d174w (wlCons 0x35bc26e7w (wlCons 0x56d52ef3w (wlCons 0x7ba26ccew (wlCons 0x1a11bd78w (
+    wlCons 0x0ad973c4w (wlCons 0x685187d3w (wlCons 0x276b2101w (wlCons 0xb62dcfeaw (wlCons 0x7b6421d0w (wlCons 0xe3879915w (wlCons 0xd7ad773fw (wlCons 0x7c240662w (
+    wlCons 0x0d0b415cw (wlCons 0x32a72209w (wlCons 0x64547f72w (wlCons 0x7e8c8edbw (wlCons 0x2c9a7c94w (wlCons 0x02a52d56w (wlCons 0x5c719f0ew (wlCons 0x430f9a28w (
+    wlCons 0x06055609w (wlCons 0x1a7cf43fw (wlCons 0x2b5260e2w (wlCons 0xc097dc41w (wlCons 0x6d48cdfdw (wlCons 0x8031c451w (wlCons 0xbc0d5c43w (wlCons 0x6b5ae745w (
+    wlCons 0x1b47f826w (wlCons 0x4785f663w (wlCons 0x154ca205w (wlCons 0x82b26055w (wlCons 0x3846539bw (wlCons 0x59c3ad72w (wlCons 0xd99fe84fw (wlCons 0xc71ad0ddw (
+    wlCons 0x2c35cd01w (wlCons 0x20fdc7d2w (wlCons 0xc531b7a5w (wlCons 0xf35d8b50w (wlCons 0xad347d21w (wlCons 0x74f99be4w (wlCons 0x4991f5d0w (wlCons 0x005dac8cw wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x2b47daa8w (wlCons 0x389489bcw (wlCons 0x9964e11ew (wlCons 0x32c422aew (wlCons 0x3493fb6cw (wlCons 0xaa384e2ew (wlCons 0x7c9b64afw (wlCons 0x850bdfb8w (
+    wlCons 0x243ae824w (wlCons 0xf1b8ef63w (wlCons 0x700a8b8fw (wlCons 0x7b0877bcw (wlCons 0xa545a3a8w (wlCons 0xfcd06968w (wlCons 0x12219693w (wlCons 0xf3ff4b3ew (
+    wlCons 0x1a681baaw (wlCons 0x38c7cc57w (wlCons 0xaf1e70a5w (wlCons 0x4cf49746w (wlCons 0x43e00866w (wlCons 0x84dea955w (wlCons 0xaa846c64w (wlCons 0x2656f02aw (
+    wlCons 0x29e72104w (wlCons 0xab7fc91ew (wlCons 0xdd8c0893w (wlCons 0xbba410fbw (wlCons 0x713b8a4fw (wlCons 0x1dd07fc9w (wlCons 0x2d4fb4afw (wlCons 0x9a385563w (
+    wlCons 0x033f5aaaw (wlCons 0x6a409e61w (wlCons 0x49b89625w (wlCons 0x2ecfcf86w (wlCons 0xc2537b4ew (wlCons 0x76658fe1w (wlCons 0xd08f5687w (wlCons 0x48d121f9w (
+    wlCons 0x289604d1w (wlCons 0x656b438bw (wlCons 0xf3d4d43dw (wlCons 0xb3486610w (wlCons 0xa7f683b4w (wlCons 0x74b6a729w (wlCons 0xbe93d3daw (wlCons 0x9735e96ew (
+    wlCons 0x2ae095f0w (wlCons 0xc9d36319w (wlCons 0xbd456faew (wlCons 0x6b48ff1aw (wlCons 0x47850d62w (wlCons 0x5b50656aw (wlCons 0xedffb184w (wlCons 0x267e119dw (
+    wlCons 0x20af8ec0w (wlCons 0x344a82e2w (wlCons 0x05e2a066w (wlCons 0x1b89186fw (wlCons 0x53d37277w (wlCons 0x0473a217w (wlCons 0xe0f5ef1ew (wlCons 0x1c4fc01dw wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x0f6d04b5w (wlCons 0x353584cdw (wlCons 0xa0c3c91bw (wlCons 0xe4ed0f7cw (wlCons 0x6b70a130w (wlCons 0x3f653edfw (wlCons 0xf567f41dw (wlCons 0xcf28a6f5w (
+    wlCons 0x1d01c722w (wlCons 0x250c81c6w (wlCons 0xeb10456fw (wlCons 0xcf2a71f9w (wlCons 0x18aede02w (wlCons 0x47a632cew (wlCons 0x9b8cc4c1w (wlCons 0x07472742w (
+    wlCons 0x28f88334w (wlCons 0x22294bdcw (wlCons 0x9aa2a03ew (wlCons 0x6cdaecfaw (wlCons 0x8f2bd071w (wlCons 0x726896bew (wlCons 0x0d54a0ddw (wlCons 0x55e12f13w (
+    wlCons 0x21d517b6w (wlCons 0xe2ccaa61w (wlCons 0x1d4fce00w (wlCons 0xb499bdd2w (wlCons 0xa63a4304w (wlCons 0x5e727988w (wlCons 0x169a27f0w (wlCons 0xbf2670a0w (
+    wlCons 0x017a9e5aw (wlCons 0x2078347bw (wlCons 0x7a75457bw (wlCons 0x6a0de99fw (wlCons 0xd095ed58w (wlCons 0x815799c4w (wlCons 0x16b06634w (wlCons 0x0ccd3983w (
+    wlCons 0x2921833ew (wlCons 0x6b612a42w (wlCons 0xbce0fc3cw (wlCons 0xe5df4953w (wlCons 0x7900b389w (wlCons 0x3ac5e5ecw (wlCons 0x155f851bw (wlCons 0xdf702345w (
+    wlCons 0x17807b8bw (wlCons 0xe1d7c06cw (wlCons 0x9b27830fw (wlCons 0xdf7c3b00w (wlCons 0xbd0ff05dw (wlCons 0x93e9cc23w (wlCons 0xbc5445caw (wlCons 0x0daf27b2w (
+    wlCons 0x031dba32w (wlCons 0x11721468w (wlCons 0x7ebb0a9fw (wlCons 0xe28aa462w (wlCons 0x5e9c4fe1w (wlCons 0x6ba8b329w (wlCons 0x30941ff1w (wlCons 0xd4ef7facw wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x0a9c4abdw (wlCons 0xfeeef007w (wlCons 0xcfd96443w (wlCons 0x9fbd7600w (wlCons 0x809d03e6w (wlCons 0x607707bbw (wlCons 0x6d45e123w (wlCons 0x81b16e24w (
+    wlCons 0x1e9bf629w (wlCons 0xe8a6a72aw (wlCons 0x2ad07098w (wlCons 0x038ef908w (wlCons 0x11145bd4w (wlCons 0xe70f9318w (wlCons 0xc6276085w (wlCons 0xbf76d748w (
+    wlCons 0x10c938dfw (wlCons 0xce7b441cw (wlCons 0x4e7cc7f8w (wlCons 0x1a5c2eaaw (wlCons 0xafc75f70w (wlCons 0x8988bf66w (wlCons 0x5fed256cw (wlCons 0xba5ef88aw (
+    wlCons 0x2acfd3cfw (wlCons 0x08a6e441w (wlCons 0x3f566edcw (wlCons 0x6014f069w (wlCons 0xb4210430w (wlCons 0x4b4ebf0aw (wlCons 0x9c9f9ebcw (wlCons 0xb8707fd7w (
+    wlCons 0x03ab094aw (wlCons 0x010ee733w (wlCons 0x8b57cc5aw (wlCons 0xe97fc6aew (wlCons 0x1a368a26w (wlCons 0x1ae865dcw (wlCons 0x87728e68w (wlCons 0x25a0101fw (
+    wlCons 0x2ff49e4dw (wlCons 0xe78ee94bw (wlCons 0x5a5781d8w (wlCons 0x9eae5228w (wlCons 0xefa61779w (wlCons 0x9ef29ebew (wlCons 0x9ded62d9w (wlCons 0x0ce2ed34w (
+    wlCons 0x1b884b0dw (wlCons 0xa713762ew (wlCons 0x67c72799w (wlCons 0xf1a61647w (wlCons 0xbab1b70fw (wlCons 0x50f8037dw (wlCons 0x303cacd7w (wlCons 0x02c2b86ew (
+    wlCons 0x1e1f00d0w (wlCons 0x855d4613w (wlCons 0xa50856efw (wlCons 0xadcdf245w (wlCons 0x1c6942bdw (wlCons 0x6d3f34e4w (wlCons 0x38c3c74ew (wlCons 0xd7def7d1w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x1596758dw (wlCons 0x0f300887w (wlCons 0xe94fac7fw (wlCons 0xfd1b58f0w (wlCons 0x88cc84acw (wlCons 0x3de0ddb5w (wlCons 0xf31ca61cw (wlCons 0xea710097w (
+    wlCons 0x062d94dfw (wlCons 0xd8fb5783w (wlCons 0x2392d19cw (wlCons 0x470e56a1w (wlCons 0x7616b53aw (wlCons 0xe1c44693w (wlCons 0x5256c78bw (wlCons 0x4b69b84ew (
+    wlCons 0x246fd105w (wlCons 0x3f9eb459w (wlCons 0x5a2d2066w (wlCons 0x116aee7aw (wlCons 0xc101e3a2w (wlCons 0x4704c0fbw (wlCons 0xa5fca7faw (wlCons 0xd1889e21w (
+    wlCons 0x09bb29c3w (wlCons 0x397fbc92w (wlCons 0x72e76083w (wlCons 0x41950e6cw (wlCons 0x73212aa6w (wlCons 0x20ad781cw (wlCons 0x6be3e0cbw (wlCons 0x269c7fd5w (
+    wlCons 0x1f74aa47w (wlCons 0x43556167w (wlCons 0xb75f98cfw (wlCons 0x3a2e00eew (wlCons 0xdfabbd66w (wlCons 0xf338850fw (wlCons 0xc8a1cb8fw (wlCons 0x4c419f5dw (
+    wlCons 0x01783adcw (wlCons 0xdb5f51b2w (wlCons 0xb4793a97w (wlCons 0x66bf7742w (wlCons 0xdc0758a8w (wlCons 0xd8b65e1aw (wlCons 0xd3d364daw (wlCons 0x9035d1e0w (
+    wlCons 0x1376cd9aw (wlCons 0x85c1457bw (wlCons 0x719306e3w (wlCons 0x2e551f75w (wlCons 0x1d957cd2w (wlCons 0x3c4682b1w (wlCons 0xd01ffc6aw (wlCons 0x187d550aw (
+    wlCons 0x12d6ad26w (wlCons 0x0c3696e7w (wlCons 0x72097749w (wlCons 0xa863bf17w (wlCons 0xdf360ee6w (wlCons 0x9db72ab4w (wlCons 0x72629bedw (wlCons 0x325ef079w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x1663e1adw (wlCons 0xacd47c55w (wlCons 0xa95c8745w (wlCons 0xeef40027w (wlCons 0xf67cfcf3w (wlCons 0xbe7e5c6fw (wlCons 0x31a36921w (wlCons 0x9ef4da05w (
+    wlCons 0x2d5ae290w (wlCons 0xc2d120e7w (wlCons 0xb24f2f34w (wlCons 0xe983d54ew (wlCons 0xc22d369dw (wlCons 0x27e8547bw (wlCons 0xc33d3017w (wlCons 0x82b4b081w (
+    wlCons 0x2dc43357w (wlCons 0x887b4f8aw (wlCons 0x925afee5w (wlCons 0xa3219304w (wlCons 0x3042ae41w (wlCons 0xdf28aee5w (wlCons 0xd1cd1c4bw (wlCons 0x534420aew (
+    wlCons 0x25d333bdw (wlCons 0xe1776875w (wlCons 0x3efc1432w (wlCons 0x47801fabw (wlCons 0x8b9d07ecw (wlCons 0x83ec56c9w (wlCons 0x23ad318dw (wlCons 0x2448499cw (
+    wlCons 0x266ce914w (wlCons 0x33dd2b71w (wlCons 0xebae2434w (wlCons 0xa518d05ew (wlCons 0xf2e78976w (wlCons 0xab0b6a88w (wlCons 0xe92b8689w (wlCons 0x5d1c959aw (
+    wlCons 0x1af56378w (wlCons 0xae9484dcw (wlCons 0xcbe83635w (wlCons 0xabf89e8dw (wlCons 0x136660c4w (wlCons 0xa93273d0w (wlCons 0x260bde5aw (wlCons 0xea840850w (
+    wlCons 0x1cec55baw (wlCons 0x79f5123ew (wlCons 0xb2fde423w (wlCons 0xdbffca2fw (wlCons 0x9de1c9b4w (wlCons 0xe91ed019w (wlCons 0x677cf264w (wlCons 0xd2b54930w (
+    wlCons 0x2515998cw (wlCons 0x3e63e379w (wlCons 0x73598589w (wlCons 0x75c38759w (wlCons 0x9d7ba7b1w (wlCons 0x7ae492d4w (wlCons 0x27c8ed00w (wlCons 0xa164f90aw wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x0dd9088aw (wlCons 0x330021bdw (wlCons 0x85d32d49w (wlCons 0xe6d10819w (wlCons 0x5bf62dd0w (wlCons 0xadecae99w (wlCons 0x3f01239aw (wlCons 0x7faaa598w (
+    wlCons 0x0a1df8a1w (wlCons 0xa95be5fdw (wlCons 0x6513580bw (wlCons 0xd5bb33b1w (wlCons 0xe0e3e756w (wlCons 0xee6c284aw (wlCons 0xb176d55fw (wlCons 0x87ea6b78w (
+    wlCons 0x029d2dfew (wlCons 0x7df72de5w (wlCons 0x6e035a55w (wlCons 0x7538e0fbw (wlCons 0xe9dca9f1w (wlCons 0x2bc97068w (wlCons 0x3759172aw (wlCons 0x15b5b6a1w (
+    wlCons 0x1539daecw (wlCons 0x17ed492ew (wlCons 0x423df989w (wlCons 0x30b9086fw (wlCons 0x0e4a041aw (wlCons 0xdfd82f4ew (wlCons 0xa7d2522bw (wlCons 0x0d89c2e1w (
+    wlCons 0x0dc25869w (wlCons 0x460cb0d8w (wlCons 0x44163937w (wlCons 0xb1f5b2f0w (wlCons 0x790a178bw (wlCons 0x4738c6efw (wlCons 0x4d4b2f09w (wlCons 0x72c4348aw (
+    wlCons 0x2fe9fbbdw (wlCons 0xaffef528w (wlCons 0x72ed30cdw (wlCons 0xc98efedbw (wlCons 0x3d3d1a81w (wlCons 0xe6a280aew (wlCons 0xcf4cfa28w (wlCons 0x2f16e416w (
+    wlCons 0x22bb6d4cw (wlCons 0xb2fe3c4fw (wlCons 0x89b353c2w (wlCons 0x27a39e5fw (wlCons 0x32d63967w (wlCons 0x6da40efaw (wlCons 0xf5972bf4w (wlCons 0x5395a2dcw (
+    wlCons 0x28a7c330w (wlCons 0xc6b8811bw (wlCons 0x1c22a797w (wlCons 0x957aa7d2w (wlCons 0xb8ec584ew (wlCons 0x00c78e4fw (wlCons 0x6880005dw (wlCons 0x481c3529w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x0b5ce65aw (wlCons 0x128b6e1aw (wlCons 0x03389b61w (wlCons 0x1731a876w (wlCons 0x8b9c38d8w (wlCons 0x619c34e0w (wlCons 0x448f08f2w (wlCons 0x5c5d1c48w (
+    wlCons 0x18718fdfw (wlCons 0xf2dd172aw (wlCons 0xbc68eab3w (wlCons 0x68472c37w (wlCons 0xc218e184w (wlCons 0x07db1b44w (wlCons 0x32854955w (wlCons 0xd7fa487bw (
+    wlCons 0x014b9197w (wlCons 0xab5c9803w (wlCons 0x66f8d411w (wlCons 0x0622ce52w (wlCons 0x2feda17ew (wlCons 0x8229580dw (wlCons 0x8065cd62w (wlCons 0xf17d1542w (
+    wlCons 0x2a4b29fdw (wlCons 0x7ccca524w (wlCons 0xb3abb0c2w (wlCons 0xbdbe60afw (wlCons 0xcd16c328w (wlCons 0x9fa4300cw (wlCons 0x9de974afw (wlCons 0x3b8f20a2w (
+    wlCons 0x14dd6e4ew (wlCons 0xe09c96a4w (wlCons 0xd9dabfe6w (wlCons 0x7d5af03aw (wlCons 0x2e3a2bf8w (wlCons 0xaacd043fw (wlCons 0xe98e46c8w (wlCons 0x9c424a02w (
+    wlCons 0x03574cd6w (wlCons 0x75f55c00w (wlCons 0xdbc2449bw (wlCons 0x52190656w (wlCons 0xe378bcefw (wlCons 0x32eb4686w (wlCons 0x6828e92aw (wlCons 0x5518e32fw (
+    wlCons 0x0b4d1e6dw (wlCons 0xc1798668w (wlCons 0x17e7c0eew (wlCons 0x520e8973w (wlCons 0x804e7539w (wlCons 0x90a50f3fw (wlCons 0x671afcb7w (wlCons 0xeca37dc3w (
+    wlCons 0x1ef36e56w (wlCons 0x06a82a31w (wlCons 0x692cd80bw (wlCons 0x1bcb0ab6w (wlCons 0x78bf37e3w (wlCons 0x36d60ce6w (wlCons 0x87932749w (wlCons 0x4ece293cw wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x2b132821w (wlCons 0x78a0a7cfw (wlCons 0xa789d147w (wlCons 0xdc43b1adw (wlCons 0x71b8acb6w (wlCons 0xfb522810w (wlCons 0xfbd9a93dw (wlCons 0x9ef75c81w (
+    wlCons 0x0efbe5a0w (wlCons 0xa7636edfw (wlCons 0x9e35c382w (wlCons 0xa03111b1w (wlCons 0x3598220bw (wlCons 0x22b48c0dw (wlCons 0x9148b0d4w (wlCons 0xe7138165w (
+    wlCons 0x19bacddfw (wlCons 0xecd3ec99w (wlCons 0x8d935022w (wlCons 0xf0ef4f74w (wlCons 0x110d464cw (wlCons 0x2f6b1722w (wlCons 0x97c300c7w (wlCons 0x4b6c0b5ew (
+    wlCons 0x10443f0cw (wlCons 0xc0ed5a9aw (wlCons 0x1ecd83d2w (wlCons 0x985797c7w (wlCons 0x43254c35w (wlCons 0xb0d19d4dw (wlCons 0x30da4c2cw (wlCons 0x0f88443fw (
+    wlCons 0x2b421a5bw (wlCons 0xefe92c5bw (wlCons 0x2c70fc79w (wlCons 0xb256bfe1w (wlCons 0xf1541430w (wlCons 0x55123f05w (wlCons 0x1bdc6524w (wlCons 0x2bf4a8a8w (
+    wlCons 0x2c99059dw (wlCons 0xca500a92w (wlCons 0xe3fa9784w (wlCons 0x17af4f6bw (wlCons 0xcab496d2w (wlCons 0xcf6e1ce6w (wlCons 0x4ea3d16aw (wlCons 0xf40273e5w (
+    wlCons 0x2628a5c7w (wlCons 0xe0c42a48w (wlCons 0xd350ccbcw (wlCons 0xa3751790w (wlCons 0x62dd4e2aw (wlCons 0xb79cb6cew (wlCons 0x07b3fb8bw (wlCons 0xa2e3991bw (
+    wlCons 0x0bf3ca94w (wlCons 0x062d63f2w (wlCons 0x4a16a891w (wlCons 0xc776fefbw (wlCons 0x261a38a8w (wlCons 0xd497ae23w (wlCons 0xc6c9d0bfw (wlCons 0x99ca5c28w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x1905703bw (wlCons 0x91ce60f6w (wlCons 0xf12ec035w (wlCons 0x0dd22eecw (wlCons 0x52c54522w (wlCons 0x313b6b91w (wlCons 0xe11de29fw (wlCons 0x85c99ae7w (
+    wlCons 0x1de5ea78w (wlCons 0xba0b1a1aw (wlCons 0xda6b761ew (wlCons 0xda75e170w (wlCons 0xb02a423bw (wlCons 0x4436590bw (wlCons 0xfc592a1aw (wlCons 0x9e9af4e0w (
+    wlCons 0x1cfad51bw (wlCons 0x6c82c21fw (wlCons 0xa72d7166w (wlCons 0x8c7af913w (wlCons 0xd4a25f9bw (wlCons 0xf199c22cw (wlCons 0xb7950005w (wlCons 0xbfb25426w (
+    wlCons 0x24834b61w (wlCons 0x9606c1f8w (wlCons 0x12c25babw (wlCons 0xc073306fw (wlCons 0x95835f99w (wlCons 0x8d89db18w (wlCons 0x4f8e3fbbw (wlCons 0x68b67525w (
+    wlCons 0x265baf40w (wlCons 0x8b9b5157w (wlCons 0xbcb556b5w (wlCons 0x82f4ad36w (wlCons 0x0a08ce5dw (wlCons 0x122fd0d9w (wlCons 0x3c93c31cw (wlCons 0xef8ddd31w (
+    wlCons 0x1936fb79w (wlCons 0x05cbfdbdw (wlCons 0x478ded4aw (wlCons 0xfce9812ew (wlCons 0x29761d11w (wlCons 0xccc69df6w (wlCons 0x9e9a07d7w (wlCons 0xe807828dw (
+    wlCons 0x1f2f9bafw (wlCons 0x2fbe9b36w (wlCons 0xd716b592w (wlCons 0x929c4c3ew (wlCons 0xcbbcaaf7w (wlCons 0xe0cfcf3fw (wlCons 0x44acee78w (wlCons 0xc25d4f18w (
+    wlCons 0x2d2695e4w (wlCons 0xe97443ebw (wlCons 0x41a56df6w (wlCons 0x0771e364w (wlCons 0x91812771w (wlCons 0x42c1980cw (wlCons 0x40c024d4w (wlCons 0x657868afw wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x06f1452fw (wlCons 0x4e830c66w (wlCons 0xfa8555f6w (wlCons 0x204ea7f0w (wlCons 0x459a27c2w (wlCons 0x6f4ce5b0w (wlCons 0xab72931dw (wlCons 0xa69ab823w (
+    wlCons 0x1b197ce2w (wlCons 0x3daf0ad5w (wlCons 0x07e29995w (wlCons 0x2b4f9d91w (wlCons 0xf005566bw (wlCons 0x2d4722d2w (wlCons 0xcedcf380w (wlCons 0xf4f5c40ew (
+    wlCons 0x037586daw (wlCons 0x42cec9a5w (wlCons 0x8e735ccew (wlCons 0x639f66a8w (wlCons 0xfdcacbf4w (wlCons 0x897b0e24w (wlCons 0x86ab8decw (wlCons 0xf6c6c07cw (
+    wlCons 0x07df830ew (wlCons 0x201cfba7w (wlCons 0x04581e9dw (wlCons 0x851ff3e4w (wlCons 0x07338d03w (wlCons 0x2a366874w (wlCons 0x982386b1w (wlCons 0x16d95717w (
+    wlCons 0x0b8d189ew (wlCons 0x21a1de6ew (wlCons 0xef43be5fw (wlCons 0x06c596a4w (wlCons 0xd3c41f71w (wlCons 0x500d29a4w (wlCons 0xb0643fafw (wlCons 0x532196a2w (
+    wlCons 0x06f88abdw (wlCons 0x778c29f5w (wlCons 0xf4b5bba4w (wlCons 0x641ea27bw (wlCons 0xc3a5f6c8w (wlCons 0x21dac625w (wlCons 0xf55ec68fw (wlCons 0xeafd47bcw (
+    wlCons 0x21f9e59bw (wlCons 0xb77ecde3w (wlCons 0x9d547060w (wlCons 0xc26b1ab7w (wlCons 0xf9b06876w (wlCons 0xa0d6cec5w (wlCons 0x0619970fw (wlCons 0x3c30901ew (
+    wlCons 0x00d6b220w (wlCons 0x943d0ab9w (wlCons 0x06e97786w (wlCons 0x66f3fd97w (wlCons 0x0e9edb5fw (wlCons 0x87072348w (wlCons 0x48936c97w (wlCons 0xedeb36ecw wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x2e8d4628w (wlCons 0x7b408fb1w (wlCons 0xce00a6e1w (wlCons 0xadd6b38fw (wlCons 0x833ad4adw (wlCons 0x1f204627w (wlCons 0x74a5f12ew (wlCons 0xad0eaca3w (
+    wlCons 0x03d9caddw (wlCons 0xcc6f31b4w (wlCons 0x195f8978w (wlCons 0xb896bfe9w (wlCons 0xfdcea8e7w (wlCons 0xb0d13060w (wlCons 0xa3b60aeew (wlCons 0x0aaad03fw (
+    wlCons 0x22a7a911w (wlCons 0x7951c721w (wlCons 0x0f99f55fw (wlCons 0x4221292ew (wlCons 0x3f4142fbw (wlCons 0x643f814cw (wlCons 0x2d43c2eaw (wlCons 0xc655670bw (
+    wlCons 0x205f3c2ew (wlCons 0xd8749118w (wlCons 0x406e3c45w (wlCons 0x10a5367cw (wlCons 0x92be9d1cw (wlCons 0x3af83ec5w (wlCons 0x0e5b4968w (wlCons 0x7066b6e4w (
+    wlCons 0x160aaa25w (wlCons 0xf849fd2aw (wlCons 0xebd7e23dw (wlCons 0xa688e31aw (wlCons 0x1f3eb6a5w (wlCons 0x7a35d5ebw (wlCons 0xcecd5bfcw (wlCons 0x837afb9aw (
+    wlCons 0x033ce9c3w (wlCons 0xbefb3688w (wlCons 0x5f2a950ew (wlCons 0x26f7bb6fw (wlCons 0xc72e2c2bw (wlCons 0x74eb544fw (wlCons 0x369e0f89w (wlCons 0x740e86c0w (
+    wlCons 0x2d672208w (wlCons 0xe69c30bbw (wlCons 0x673cca7dw (wlCons 0x8085daa9w (wlCons 0x3b5b53d3w (wlCons 0x7ee7e6eaw (wlCons 0xa9b97936w (wlCons 0xe871d2e2w (
+    wlCons 0x0a96f413w (wlCons 0xfea847b2w (wlCons 0x1818ec42w (wlCons 0x13e447b7w (wlCons 0x41f9de0ew (wlCons 0xebf396abw (wlCons 0xafc47563w (wlCons 0xbb85de14w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x2cba1e44w (wlCons 0x4cfa02bcw (wlCons 0xd54155adw (wlCons 0x57b2d20dw (wlCons 0xadada3daw (wlCons 0xc73cd9d2w (wlCons 0xc9dcd9a4w (wlCons 0x98b78903w (
+    wlCons 0x288b85a7w (wlCons 0xe29c2b08w (wlCons 0x3e41922cw (wlCons 0x3c56a299w (wlCons 0xdfda9bd2w (wlCons 0xa9315184w (wlCons 0x764fae7cw (wlCons 0x077181cfw (
+    wlCons 0x28d58ee7w (wlCons 0x79dfdf72w (wlCons 0x955cc293w (wlCons 0x1b8ad042w (wlCons 0x71e7f357w (wlCons 0x0f05378cw (wlCons 0x8d596d2aw (wlCons 0x14881032w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x0b5c1d63w (wlCons 0x9bd75769w (wlCons 0xfcd17c07w (wlCons 0xa8b42955w (wlCons 0x4050edd2w (wlCons 0x0af28c83w (wlCons 0x8aba272aw (wlCons 0x52e48282w (
+    wlCons 0x29d9767dw (wlCons 0xa4575da6w (wlCons 0xef0da8a6w (wlCons 0xb4a98d61w (wlCons 0x1ab3c285w (wlCons 0x48911d79w (wlCons 0xd4cf4496w (wlCons 0x61e1fa12w (
+    wlCons 0x0c1129e0w (wlCons 0x31829673w (wlCons 0x630f2af5w (wlCons 0xbf7e151cw (wlCons 0x7c2c4922w (wlCons 0xfc5d06c3w (wlCons 0x523c1071w (wlCons 0x72393cf5w (
+    wlCons 0x24800203w (wlCons 0x5c0c63dbw (wlCons 0x788868c8w (wlCons 0x5963e611w (wlCons 0x55888698w (wlCons 0xf5d1a677w (wlCons 0xd3243e4dw (wlCons 0xa34fa1a1w (
+    wlCons 0x1bbc60e6w (wlCons 0x0260d035w (wlCons 0x65825f3bw (wlCons 0xd0d80bfbw (wlCons 0xf5aa1507w (wlCons 0x650cd530w (wlCons 0xd881f38cw (wlCons 0xe989b288w (
+    wlCons 0x0188ee92w (wlCons 0x6f048d6fw (wlCons 0x64131e5ew (wlCons 0xf3c44008w (wlCons 0x8e287901w (wlCons 0x2b9ace1cw (wlCons 0xe9b8c895w (wlCons 0x04b80936w (
+    wlCons 0x1ee71b13w (wlCons 0x37d66d0bw (wlCons 0x32acf61bw (wlCons 0x96058fb6w (wlCons 0x268355f1w (wlCons 0x0afcf70dw (wlCons 0x5d787277w (wlCons 0x1b456a4bw (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x13c6cb3aw (wlCons 0x367c2784w (wlCons 0x7e9f9c4ew (wlCons 0x1ae81a93w (wlCons 0xbc91f0baw (wlCons 0xc876bb18w (wlCons 0x8d834e97w (wlCons 0xcbc0ed2aw (
+    wlCons 0x2a5d76cfw (wlCons 0x6d141f80w (wlCons 0x0b6cd87bw (wlCons 0x0691537ew (wlCons 0xf17acf08w (wlCons 0x443c63a3w (wlCons 0x1baa2e4fw (wlCons 0xe85de4b7w (
+    wlCons 0x1757b4f3w (wlCons 0xcb61a3c7w (wlCons 0x3d30139cw (wlCons 0x5329e41dw (wlCons 0x34488a4aw (wlCons 0xc3876e6fw (wlCons 0x2d905fdfw (wlCons 0xbbcdcbb4w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x1b35c5b1w (wlCons 0x7c221dc6w (wlCons 0x6115ccc2w (wlCons 0x7bdd733dw (wlCons 0xebb682c2w (wlCons 0x6cc0049aw (wlCons 0xddfc888cw (wlCons 0x84ecefa8w (
+    wlCons 0x024f62cbw (wlCons 0x54fa668dw (wlCons 0x2a465dc2w (wlCons 0x058c4722w (wlCons 0x1555827ew (wlCons 0xb691634cw (wlCons 0xd7187e8cw (wlCons 0x6e0ad507w (
+    wlCons 0x2d86e328w (wlCons 0xfbbb8362w (wlCons 0x32408f0bw (wlCons 0x0c98aaaaw (wlCons 0x18d9436bw (wlCons 0x9ed84572w (wlCons 0xc4c174b4w (wlCons 0xbbd7e3b9w (
+    wlCons 0x1bad2ee3w (wlCons 0xa228bdeew (wlCons 0x7ac4c314w (wlCons 0x61ca8619w (wlCons 0x4f2cea16w (wlCons 0x591ed0a6w (wlCons 0x6031568aw (wlCons 0x93b9e47dw (
+    wlCons 0x1b8fbb1aw (wlCons 0x43f208b9w (wlCons 0x13c64a6fw (wlCons 0xe0582a8dw (wlCons 0xd0adddebw (wlCons 0xcbad9860w (wlCons 0x0ba84e74w (wlCons 0x9eb1bb08w (
+    wlCons 0x081804f9w (wlCons 0xc8aac060w (wlCons 0x9a2b7f43w (wlCons 0xbcc2a5bcw (wlCons 0xa3380598w (wlCons 0x1ea04003w (wlCons 0x17309a7ew (wlCons 0xc08923dcw (
+    wlCons 0x0d8aaf02w (wlCons 0x4f01f631w (wlCons 0xa74550few (wlCons 0x1d082759w (wlCons 0x420f3ed5w (wlCons 0x46c219c0w (wlCons 0xc6928e4cw (wlCons 0x56f29818w (
+    wlCons 0x2e9ff0b8w (wlCons 0x0b1ec316w (wlCons 0x741a9acew (wlCons 0x366362c3w (wlCons 0x18435168w (wlCons 0x6b91c73aw (wlCons 0x50a55d44w (wlCons 0x245c8227w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x0bb0ba5fw (wlCons 0xedbfb3few (wlCons 0x803212f0w (wlCons 0x55536197w (wlCons 0x2fab2682w (wlCons 0x592a1273w (wlCons 0x720d12dcw (wlCons 0xf99235bbw (
+    wlCons 0x24cf2950w (wlCons 0x537cae46w (wlCons 0xe9d4b15fw (wlCons 0xcae7febfw (wlCons 0x3f5a0a0fw (wlCons 0x1cab6824w (wlCons 0x604bd843w (wlCons 0xc2132742w (
+    wlCons 0x0e79b774w (wlCons 0x4243f9a3w (wlCons 0x841857d2w (wlCons 0xd874a455w (wlCons 0xd93452eaw (wlCons 0xa18bda81w (wlCons 0xb042b629w (wlCons 0x39178e7aw (
+    wlCons 0x154f0941w (wlCons 0xe099cc12w (wlCons 0x38d21877w (wlCons 0xa8a8ae3cw (wlCons 0xd9e0d474w (wlCons 0x0135d700w (wlCons 0x216608a6w (wlCons 0x9aa87472w (
+    wlCons 0x282a2674w (wlCons 0xeb176415w (wlCons 0xf86a536dw (wlCons 0x8fbcc426w (wlCons 0x9e859764w (wlCons 0x1d310c73w (wlCons 0x5595d953w (wlCons 0xe8ca9417w (
+    wlCons 0x1ad6dd06w (wlCons 0x1e4276d9w (wlCons 0x3f1cd811w (wlCons 0xd0d71830w (wlCons 0x5ef16f7cw (wlCons 0xecf89c94w (wlCons 0x038e8a34w (wlCons 0xdda04cb1w (
+    wlCons 0x03b6a053w (wlCons 0x4647330fw (wlCons 0x604b3397w (wlCons 0x502c9162w (wlCons 0xa6ce77dbw (wlCons 0x6a4d1f8bw (wlCons 0x0ee37e61w (wlCons 0x6809b98cw (
+    wlCons 0x05f75615w (wlCons 0x32cb4cf3w (wlCons 0x29184228w (wlCons 0x2238da09w (wlCons 0x6d996eafw (wlCons 0x2bcda360w (wlCons 0x584e8c28w (wlCons 0x886d935ew wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x1d075379w (wlCons 0xeacdb2f0w (wlCons 0x6abc21e5w (wlCons 0xd6ac0a2dw (wlCons 0x6af8fea5w (wlCons 0x05729149w (wlCons 0x55a1ea47w (wlCons 0x773d8532w (
+    wlCons 0x0111f94cw (wlCons 0x5cf4eb67w (wlCons 0x390ba482w (wlCons 0xa41d2e17w (wlCons 0xcebf95d9w (wlCons 0x1458d9e3w (wlCons 0x36d4632bw (wlCons 0xb430d94bw (
+    wlCons 0x115a5104w (wlCons 0xf22827b7w (wlCons 0xa22e4b37w (wlCons 0x5c9f3699w (wlCons 0xf4e991d9w (wlCons 0xc93e2383w (wlCons 0xe98c74b4w (wlCons 0xa1a45cedw (
+    wlCons 0x253d4e7ew (wlCons 0x126e55f8w (wlCons 0x7ec7a71dw (wlCons 0xe99c2639w (wlCons 0xd9219fcaw (wlCons 0x1b70b6fcw (wlCons 0x5417e003w (wlCons 0x2ca9249fw (
+    wlCons 0x1ad8a0f9w (wlCons 0x4d856945w (wlCons 0xb19c06aew (wlCons 0xbfd567c4w (wlCons 0x9417324dw (wlCons 0x84769fffw (wlCons 0xe13b277cw (wlCons 0xa35eba41w (
+    wlCons 0x141a3e1cw (wlCons 0x96f88da6w (wlCons 0x96a105f0w (wlCons 0x7c47436aw (wlCons 0xf3385c20w (wlCons 0xc319ed30w (wlCons 0xdf50eaf5w (wlCons 0x8af74748w (
+    wlCons 0x2e8264a8w (wlCons 0x57eb9db2w (wlCons 0xd8fa3950w (wlCons 0x08a55787w (wlCons 0x04b4e200w (wlCons 0x5b0a88c2w (wlCons 0xd6c73ed3w (wlCons 0x0bb2fc45w (
+    wlCons 0x059a15c5w (wlCons 0x90efde32w (wlCons 0x09510ffdw (wlCons 0xec55b80bw (wlCons 0x143833fbw (wlCons 0x868e0d9ew (wlCons 0x23226eb9w (wlCons 0x8111d958w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x2af720d1w (wlCons 0xc26461bbw (wlCons 0xb3b33332w (wlCons 0x8688313cw (wlCons 0xb9684a53w (wlCons 0x805e6da4w (wlCons 0x54891156w (wlCons 0xa8e81b37w (
+    wlCons 0x04c13a13w (wlCons 0xdbd74af7w (wlCons 0xe01c8739w (wlCons 0xeadf7deaw (wlCons 0x43b66393w (wlCons 0x70b4202fw (wlCons 0x296694b3w (wlCons 0xc94b9ccaw (
+    wlCons 0x2b364a01w (wlCons 0x3957bebew (wlCons 0xbff0e9b1w (wlCons 0xa605a51bw (wlCons 0xfea1f7c4w (wlCons 0x0f6b2015w (wlCons 0x6bae1100w (wlCons 0x7a5a4ef9w (
+    wlCons 0x30573d87w (wlCons 0xb6bca1c6w (wlCons 0xa3f73f56w (wlCons 0x64742cf7w (wlCons 0x74cdd360w (wlCons 0xeb04c672w (wlCons 0xe65b7dc0w (wlCons 0x8b683aa5w (
+    wlCons 0x0920a3d7w (wlCons 0xdcfdcf04w (wlCons 0xdd0db9f8w (wlCons 0x78f78f6bw (wlCons 0x12baf3e5w (wlCons 0xdcdb460fw (wlCons 0x70f271c8w (wlCons 0xedd36b21w (
+    wlCons 0x186adae9w (wlCons 0xde7f45f1w (wlCons 0x587725f1w (wlCons 0x755918a7w (wlCons 0xa65616d1w (wlCons 0xaee0c336w (wlCons 0x2973e4adw (wlCons 0x695900c2w (
+    wlCons 0x2d53584ew (wlCons 0xe392a651w (wlCons 0xac37c32cw (wlCons 0x59cfc58fw (wlCons 0x021874fcw (wlCons 0x9a8d5a42w (wlCons 0x82bc9954w (wlCons 0xc73b703bw (
+    wlCons 0x1a8e06bfw (wlCons 0x5197d692w (wlCons 0x85e1eb59w (wlCons 0x803deff2w (wlCons 0xcc279999w (wlCons 0x1960e94fw (wlCons 0xfbcf67a9w (wlCons 0xe1b9de2dw wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x1d6b19b8w (wlCons 0x80849437w (wlCons 0xbdf97caew (wlCons 0xe90b4ba5w (wlCons 0x662c5818w (wlCons 0x7dcf7110w (wlCons 0x99192e83w (wlCons 0xb94cec59w (
+    wlCons 0x2cc6bdf7w (wlCons 0x0cbdeefew (wlCons 0xcc94eb8ew (wlCons 0x5e0b6016w (wlCons 0x4171b7f4w (wlCons 0xc2e8f284w (wlCons 0x2b48306fw (wlCons 0xb817b56dw (
+    wlCons 0x2f7d4138w (wlCons 0x88e98638w (wlCons 0xe0bccea7w (wlCons 0x97b6efebw (wlCons 0xe22e17f3w (wlCons 0xeb7fb87aw (wlCons 0x5d4f634cw (wlCons 0xe038f450w (
+    wlCons 0x0b2cb4few (wlCons 0x9bc33410w (wlCons 0x55135559w (wlCons 0x3bcd9c87w (wlCons 0x5be29932w (wlCons 0xd6107d58w (wlCons 0xfe398211w (wlCons 0xa78cc0eaw (
+    wlCons 0x0c26cc3bw (wlCons 0x3c38bb4aw (wlCons 0x8a874eabw (wlCons 0xe00426f3w (wlCons 0xef0e2abbw (wlCons 0x9d57a2baw (wlCons 0x79359306w (wlCons 0xba029041w (
+    wlCons 0x0f94c5b9w (wlCons 0x2289ec55w (wlCons 0x52e09e24w (wlCons 0x71c96f07w (wlCons 0x7c4b0332w (wlCons 0xa3516493w (wlCons 0xc9036105w (wlCons 0x67bee646w (
+    wlCons 0x287e73e8w (wlCons 0x5239b058w (wlCons 0x1c60dbd9w (wlCons 0xed2ffa1aw (wlCons 0xebbff4e2w (wlCons 0xa80cb552w (wlCons 0xa6ac9198w (wlCons 0x87cd6dd8w (
+    wlCons 0x13526378w (wlCons 0x1917faf7w (wlCons 0xd3065492w (wlCons 0xaa232056w (wlCons 0x98823148w (wlCons 0xd53ad7d3w (wlCons 0xc9fbda5cw (wlCons 0xbb18418bw wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x2052c1e4w (wlCons 0x38c70abaw (wlCons 0x93c42769w (wlCons 0xcdc2ef9fw (wlCons 0xfad265fcw (wlCons 0x4b95d9d4w (wlCons 0xf1931881w (wlCons 0x02e09305w (
+    wlCons 0x16ad6ccfw (wlCons 0x5d1ec19dw (wlCons 0xa4381859w (wlCons 0xf2740374w (wlCons 0xb2b2659cw (wlCons 0xbcea6075w (wlCons 0x4a376c23w (wlCons 0x929698f3w (
+    wlCons 0x1342fabfw (wlCons 0xb820d327w (wlCons 0xef81f0e7w (wlCons 0x6bd938d7w (wlCons 0x4b8b1715w (wlCons 0x1fd5caa6w (wlCons 0x3bb5fcecw (wlCons 0xe064814aw (
+    wlCons 0x0e342363w (wlCons 0xed046751w (wlCons 0xb3f11a82w (wlCons 0x7591e37ew (wlCons 0xb2428133w (wlCons 0xb89fe49ew (wlCons 0x01eefa67w (wlCons 0xedab5595w (
+    wlCons 0x025288c4w (wlCons 0x6acfc416w (wlCons 0x7ed0a849w (wlCons 0xe22db6d6w (wlCons 0x6b472831w (wlCons 0xd582678aw (wlCons 0xfe77fc95w (wlCons 0x0ac5bbf2w (
+    wlCons 0x1170e56fw (wlCons 0x52cf7ae1w (wlCons 0xa1167f47w (wlCons 0xf4ce681ew (wlCons 0x4d2277f1w (wlCons 0xd4203022w (wlCons 0x4350ce45w (wlCons 0x5b83a98fw (
+    wlCons 0x2c2d6b92w (wlCons 0x130878b8w (wlCons 0xfc56b05ew (wlCons 0x2e57abedw (wlCons 0x9a123fa4w (wlCons 0x9ae00bf8w (wlCons 0x0b17b86aw (wlCons 0x7434819aw (
+    wlCons 0x268ec871w (wlCons 0x56d46308w (wlCons 0x87c986ddw (wlCons 0xcc785e56w (wlCons 0x2dad60e4w (wlCons 0x84efad9dw (wlCons 0x9d22fd1bw (wlCons 0x15fc260bw wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x082b7e87w (wlCons 0xbae033b6w (wlCons 0x65d797d5w (wlCons 0x767e2cefw (wlCons 0x4e9d43f0w (wlCons 0x678719cfw (wlCons 0xe75fa819w (wlCons 0xd629facew (
+    wlCons 0x1b397133w (wlCons 0x5d19d021w (wlCons 0xb38cbbe0w (wlCons 0xfa8db6bcw (wlCons 0xbbb11559w (wlCons 0xef3bdb5dw (wlCons 0x108d0afaw (wlCons 0x04e31626w (
+    wlCons 0x08e5ac4fw (wlCons 0x13f220bew (wlCons 0x72bf93daw (wlCons 0x0626ad52w (wlCons 0x9e0cc62aw (wlCons 0x63196ab1w (wlCons 0xe8c6f754w (wlCons 0xba59a6bfw (
+    wlCons 0x0ad3c237w (wlCons 0xf22343b4w (wlCons 0xd060cec6w (wlCons 0x0642a98fw (wlCons 0xb159925dw (wlCons 0x7aa85f30w (wlCons 0x6359ee0fw (wlCons 0x1caac94aw (
+    wlCons 0x23325356w (wlCons 0x65c902b2w (wlCons 0x324cca60w (wlCons 0xc7f125c8w (wlCons 0x600d2733w (wlCons 0xc76fd591w (wlCons 0x58b2996ew (wlCons 0x682de60fw (
+    wlCons 0x28056a70w (wlCons 0xc233f60fw (wlCons 0xc3d3eb46w (wlCons 0xbd2b9052w (wlCons 0x35853a7bw (wlCons 0xeeeb2a7dw (wlCons 0x86b38fc5w (wlCons 0x367c0de3w wlNil)))))))))))))))))))))))))))))))))))))))))))))))) wllNil))))))))))))))))))))))))))
+def hkFaVk : WLL :=
+  wllCons (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x0000000bw (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000009w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000005w (
+    wlCons 0x2ce3b7a4w (wlCons 0xeb48296fw (wlCons 0xc5b56d64w (wlCons 0x24573bd5w (wlCons 0xe915f561w (wlCons 0x38d165e0w (wlCons 0xa9823271w (wlCons 0x6b7a4892w (
+    wlCons 0x010129a0w (wlCons 0x8d2201e5w (wlCons 0x93a1459ew (wlCons 0x39f09c25w (wlCons 0x9639c57aw (wlCons 0x8fb1ddf1w (wlCons 0x7fa7b875w (wlCons 0x41f1aa8aw (
+    wlCons 0x09af2dc8w (wlCons 0x2e426222w (wlCons 0xbbf646afw (wlCons 0xffba9a0dw (wlCons 0x459d2591w (wlCons 0xb32109c4w (wlCons 0x3b1fcf12w (wlCons 0xd53d0034w (
+    wlCons 0x245850a8w (wlCons 0x3463969ew (wlCons 0x8bbd4b7fw (wlCons 0x9294fbd4w (wlCons 0x32ca7701w (wlCons 0xebd5a216w (wlCons 0x9b3cca78w (wlCons 0x6591f2c4w (
+    wlCons 0x25ddfc80w (wlCons 0x0b1016bdw (wlCons 0x2f3a1d8fw (wlCons 0xbd8d7600w (wlCons 0xf1fc4b69w (wlCons 0x988fc0f9w (wlCons 0xe5f40974w (wlCons 0x907472a6w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x04bc514aw (wlCons 0x5d0c1494w (wlCons 0x280eb0c9w (wlCons 0x43411b57w (wlCons 0x0c17cd0aw (wlCons 0xff235930w (wlCons 0x0ccced5cw (wlCons 0x76196b90w (
+    wlCons 0x016a626dw (wlCons 0x0f070bc2w (wlCons 0x6a104d83w (wlCons 0x99f59b8fw (wlCons 0x6842f40aw (wlCons 0x81707ef3w (wlCons 0x1e387aaew (wlCons 0x18996b8ew (
+    wlCons 0x115ede45w (wlCons 0xc6664ee0w (wlCons 0x007d1716w (wlCons 0x937ea477w (wlCons 0x267b27cfw (wlCons 0x874d253dw (wlCons 0x8bbe6302w (wlCons 0x3f044b02w (
+    wlCons 0x2dc6329aw (wlCons 0xbe61fadaw (wlCons 0x2917ca85w (wlCons 0xff0ee338w (wlCons 0x3331075ew (wlCons 0x26f3d2d2w (wlCons 0x18f83f77w (wlCons 0xf939263dw (
+    wlCons 0x1f62cb08w (wlCons 0x16e1c7e9w (wlCons 0xaad90b03w (wlCons 0x785f0882w (wlCons 0x3ed3843bw (wlCons 0xa0984a63w (wlCons 0x18152052w (wlCons 0xb945fc39w (
+    wlCons 0x01084545w (wlCons 0xca993312w (wlCons 0x067d45b2w (wlCons 0x4d7da5a9w (wlCons 0x84b994eew (wlCons 0x0ba71b9ew (wlCons 0x0c3e08b5w (wlCons 0xd016f10dw (
+    wlCons 0x0dc9558cw (wlCons 0x364b7035w (wlCons 0x652bbd09w (wlCons 0xa3dec9f6w (wlCons 0x0ed82c54w (wlCons 0x372b5041w (wlCons 0x93156517w (wlCons 0x3a68749ew (
+    wlCons 0x13f71a26w (wlCons 0x3285d044w (wlCons 0x945a07dfw (wlCons 0x777229c2w (wlCons 0x25cfb4e5w (wlCons 0xa764bc27w (wlCons 0x12ec70a8w (wlCons 0xf29e3533w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x2b3b17a6w (wlCons 0x96de1b89w (wlCons 0xe7d47309w (wlCons 0x7e538724w (wlCons 0x7313688aw (wlCons 0xb1cf1e6bw (wlCons 0xf17d79d2w (wlCons 0x359a3c46w (
+    wlCons 0x174edd3cw (wlCons 0x0f181d4bw (wlCons 0x2ff3a204w (wlCons 0x55a11a61w (wlCons 0xb25449fdw (wlCons 0x6f69905fw (wlCons 0x56503d01w (wlCons 0x2589552bw (
+    wlCons 0x1b90cdc5w (wlCons 0xa102d4b6w (wlCons 0xcfc438b7w (wlCons 0xb007ec74w (wlCons 0x161e4d24w (wlCons 0x2dea6780w (wlCons 0x7df73b0fw (wlCons 0x31c24a69w (
+    wlCons 0x2a56ce41w (wlCons 0xf6b0be13w (wlCons 0xb9c26747w (wlCons 0x621b821ew (wlCons 0xee81b23aw (wlCons 0x887f2990w (wlCons 0x49b14c11w (wlCons 0xe98460d6w (
+    wlCons 0x1aa98f2dw (wlCons 0xe3ddda54w (wlCons 0x7d8f6de4w (wlCons 0xe725ded5w (wlCons 0x827d6338w (wlCons 0xc78656c0w (wlCons 0xd12ca1aew (wlCons 0xa6ef2c7cw (
+    wlCons 0x18c6ef73w (wlCons 0x4260ad0fw (wlCons 0xa5c9c267w (wlCons 0x2dfe3691w (wlCons 0xba3be66ew (wlCons 0x70f678d1w (wlCons 0xe88dc0cdw (wlCons 0x3aa138a9w (
+    wlCons 0x3061a83fw (wlCons 0x9722ca5fw (wlCons 0x2044e7ffw (wlCons 0x367b66a6w (wlCons 0x85a7b497w (wlCons 0x5b21e1bfw (wlCons 0xc239a010w (wlCons 0x642cb7dbw (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x29652196w (wlCons 0x6b9bae07w (wlCons 0xd9fc00e7w (wlCons 0x53f49ed2w (wlCons 0x517c2a36w (wlCons 0xb69d17b2w (wlCons 0x0543c9d8w (wlCons 0xeb352dc6w (
+    wlCons 0x174cda57w (wlCons 0x1f1ddf13w (wlCons 0x03ca7b8bw (wlCons 0xece7fd6fw (wlCons 0x22a2a563w (wlCons 0xda54fea7w (wlCons 0xe039ee66w (wlCons 0x18ab6fbfw (
+    wlCons 0x165ad239w (wlCons 0x7fdab164w (wlCons 0x63259f49w (wlCons 0x39a36ff5w (wlCons 0xc31c9719w (wlCons 0x29ef65f1w (wlCons 0xea975fc7w (wlCons 0xa6b04d37w (
+    wlCons 0x2e4505a7w (wlCons 0x60555a56w (wlCons 0x739d77a1w (wlCons 0xa1e413fdw (wlCons 0xa343ca3cw (wlCons 0x997b25e9w (wlCons 0x10ae24d5w (wlCons 0x85d13d3fw (
+    wlCons 0x017f6138w (wlCons 0xee3c2e1dw (wlCons 0x9cc119a1w (wlCons 0xdf20be91w (wlCons 0x4e1b02b9w (wlCons 0x24190462w (wlCons 0xf057ebb3w (wlCons 0x9a82a5c9w (
+    wlCons 0x12805a25w (wlCons 0xa3cae29cw (wlCons 0x2b8efebfw (wlCons 0x3c377cfew (wlCons 0x14739af9w (wlCons 0x488abaaew (wlCons 0x0315cb0dw (wlCons 0xdce3553fw (
+    wlCons 0x09092b78w (wlCons 0x85a8db4fw (wlCons 0x9fa21420w (wlCons 0x14192e90w (wlCons 0x40f2d04cw (wlCons 0x109226a9w (wlCons 0x7fbd3573w (wlCons 0xa2ff719aw wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x20739454w (wlCons 0xa8a87afdw (wlCons 0x4748a9c6w (wlCons 0x1b91349dw (wlCons 0x4938ea1aw (wlCons 0x713d610ew (wlCons 0x79476ef5w (wlCons 0xe5600229w (
+    wlCons 0x0fa9bdb5w (wlCons 0xd06af38bw (wlCons 0xf248cf94w (wlCons 0x45aa0808w (wlCons 0x51e4d8bdw (wlCons 0xe618ac91w (wlCons 0x59a32208w (wlCons 0xf24d68fdw (
+    wlCons 0x1f3da1f0w (wlCons 0x98dafcafw (wlCons 0x9d1ffb94w (wlCons 0x80f293b9w (wlCons 0x2117cbf0w (wlCons 0x79c32b8fw (wlCons 0x32c95272w (wlCons 0x07d26e6dw (
+    wlCons 0x16fcb321w (wlCons 0xd6882606w (wlCons 0x9825b109w (wlCons 0x79bc8263w (wlCons 0x270620c8w (wlCons 0x0fe2edf1w (wlCons 0x1148d3edw (wlCons 0x6a11540bw (
+    wlCons 0x08f1ffe7w (wlCons 0x391044f5w (wlCons 0xd1650170w (wlCons 0x85cf9fe7w (wlCons 0xa98b74e2w (wlCons 0x588476dbw (wlCons 0x911d46faw (wlCons 0xa45f157dw (
+    wlCons 0x2bb6f7b9w (wlCons 0xafddd505w (wlCons 0x025b33e2w (wlCons 0x56d48cbew (wlCons 0x7b4baea2w (wlCons 0xb02fc794w (wlCons 0xdcb00b80w (wlCons 0xda05cb8cw (
+    wlCons 0x0c008d08w (wlCons 0x88c2e753w (wlCons 0x8f254759w (wlCons 0x17a03054w (wlCons 0xda81cf19w (wlCons 0xe871fe7fw (wlCons 0xc8f3f8b0w (wlCons 0x90f90a8bw (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w wlNil)))))))))))))))))))))))) wllNil)))))))
+def hkFaPub : WLL :=
+  wllCons (wlCons 0x12b3a398w (wlCons 0x58ac92f7w (wlCons 0x6df53924w (wlCons 0x34e1bc8cw (wlCons 0xadd5bb93w (wlCons 0x044942ebw (wlCons 0x935555e8w (wlCons 0xb5f30fd4w wlNil)))))))) wllNil
+def hkOkD : Verdict HkDec -> Nat :=
+  fun (v : Verdict HkDec) => elim (fun (u : Verdict HkDec) => Nat) (fun (d : HkDec) => 1) (fun (r : Reason) => 0) v
+def hkFaDec : Word -> Nat := fun (n : Word) => hkOkD (hkDecodeAll (hkProofShape n) hkFaProof)
+def hkFaVkDec : Nat := hkOkD (hkDecodeAll hkVkShape hkFaVk)
+def hkFaVkBad : Nat := hkOkD (hkDecodeAll hkVkShape hkFaProof)
+def hkW8 : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> WL -> WL :=
+  fun (a0 : Word) (a1 : Word) (a2 : Word) (a3 : Word) (a4 : Word) (a5 : Word) (a6 : Word) (a7 : Word) (t : WL) =>
+    wlCons a0 (wlCons a1 (wlCons a2 (wlCons a3 (wlCons a4 (wlCons a5 (wlCons a6 (wlCons a7 t)))))))
+def hkFr1 : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  fun (n : Word) (a0 : Word) (a1 : Word) (a2 : Word) (a3 : Word) (a4 : Word) (a5 : Word) (a6 : Word) (a7 : Word) =>
+    hkOkD (hkDecode (hsRun hkFr n hsEnd) (hkW8 a0 a1 a2 a3 a4 a5 a6 a7 wlNil))
+def hkShort7 : Nat :=
+  hkOkD (hkDecode (hsRun hkFr 1w hsEnd) (wlCons 0w (wlCons 0w (wlCons 0w (wlCons 0w (wlCons 0w (wlCons 0w (wlCons 1w wlNil))))))))
+def hkTwo : HkKind -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  fun (k : HkKind) (a0 : Word) (a1 : Word) (a2 : Word) (a3 : Word) (a4 : Word) (a5 : Word) (a6 : Word) (a7 : Word)
+      (b0 : Word) (b1 : Word) (b2 : Word) (b3 : Word) (b4 : Word) (b5 : Word) (b6 : Word) (b7 : Word) =>
+    hkOkD (hkDecode (hsRun k 2w hsEnd) (hkW8 a0 a1 a2 a3 a4 a5 a6 a7 (hkW8 b0 b1 b2 b3 b4 b5 b6 b7 wlNil)))
+def hkLimb2 : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  hkTwo hkLimb
+def hkPt1 : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  hkTwo hkPt
+def hkEqD : Fe -> Fe -> Nat :=
+  fun (a : Fe) (b : Fe) => either (fun (u : Unit) => 0) (fun (u : Unit) => 1) (feEq a b)
+def hkVkHash : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  fun (d0 : Word) (d1 : Word) (d2 : Word) (d3 : Word) (d4 : Word) (d5 : Word) (d6 : Word) (d7 : Word) =>
+    hkEqD (kcModR (kcWll hkFaVk)) (fe d7 d6 d5 d4 d3 d2 d1 d0)
+def hkFes : Verdict FeL -> FeL :=
+  fun (v : Verdict FeL) => elim (fun (u : Verdict FeL) => FeL) (fun (l : FeL) => l) (fun (r : Reason) => flNil) v
+def hkEqR : Verdict HkRd -> Fe -> Nat :=
+  fun (v : Verdict HkRd) (b : Fe) => elim (fun (u : Verdict HkRd) => Nat) (fun (r : HkRd) => hkEqD (hkRdCh r) b) (fun (w : Reason) => 0) v
+def hkEqR1 : Verdict HkRd -> Fe -> Nat :=
+  fun (v : Verdict HkRd) (b : Fe) => elim (fun (u : Verdict HkRd) => Nat) (fun (r : HkRd) => hkEqD (hkCh1 (hkRdCh r)) b) (fun (w : Reason) => 0) v
+def hkFaRd1 : Verdict HkRd :=
+  hkEta (kcModR (kcWll hkFaVk)) (hkFes (wllFes hkFaPub)) (hkFes (wllFes hkFaProof))
+def hkFaEta : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  fun (d0 : Word) (d1 : Word) (d2 : Word) (d3 : Word) (d4 : Word) (d5 : Word) (d6 : Word) (d7 : Word) =>
+    hkEqR hkFaRd1 (fe d7 d6 d5 d4 d3 d2 d1 d0)
+def hkFaLogupGamma : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  fun (d0 : Word) (d1 : Word) (d2 : Word) (d3 : Word) (d4 : Word) (d5 : Word) (d6 : Word) (d7 : Word) =>
+    hkEqR1 hkFaRd1 (fe d7 d6 d5 d4 d3 d2 d1 d0)
+def hkEq8 : Verdict HkRd -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  fun (v : Verdict HkRd) (d0 : Word) (d1 : Word) (d2 : Word) (d3 : Word) (d4 : Word) (d5 : Word) (d6 : Word) (d7 : Word) =>
+    hkEqR v (fe d7 d6 d5 d4 d3 d2 d1 d0)
+def hkEq81 : Verdict HkRd -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  fun (v : Verdict HkRd) (d0 : Word) (d1 : Word) (d2 : Word) (d3 : Word) (d4 : Word) (d5 : Word) (d6 : Word) (d7 : Word) =>
+    hkEqR1 v (fe d7 d6 d5 d4 d3 d2 d1 d0)
+def hkFaRd3 : Verdict HkRd := hkNext2 hkFaRd1 6w
+def hkFaRd5 : Verdict HkRd := hkNext2 hkFaRd3 4w
+def hkFaRd7 : Verdict HkRd := hkNext2 hkFaRd5 3w
+def hkFaBeta : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat := hkEq8 hkFaRd3
+def hkFaGamma : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat := hkEq81 hkFaRd3
+def hkFaAlpha : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat := hkEq8 hkFaRd5
+def hkFaGate0 : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat := hkEq81 hkFaRd5
+def hkFaLibra : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat := hkEq8 hkFaRd7
+def hkEqN : FeL -> Word -> Fe -> Nat :=
+  fun (l : FeL) => elim (fun (k : FeL) => Word -> Fe -> Nat) (fun (i : Word) (b : Fe) => 0)
+    (fun (x : Fe) (t : FeL) (ih : Word -> Fe -> Nat) => fun (i : Word) (b : Fe) =>
+      either (fun (u : Unit) => ih (wSub i 1w) b) (fun (u : Unit) => hkEqD x b) (wEq i 0w)) l
+def hkEqU : Verdict HkSc -> Word -> Fe -> Nat :=
+  fun (v : Verdict HkSc) (i : Word) (b : Fe) => elim (fun (u : Verdict HkSc) => Nat) (fun (r : HkSc) => hkEqN (hkScUs r) i b) (fun (w : Reason) => 0) v
+def hkFaSc : Verdict HkSc := hkSumRds hkFaRd7 11w
+def hkFaU : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  fun (i : Word) (d0 : Word) (d1 : Word) (d2 : Word) (d3 : Word) (d4 : Word) (d5 : Word) (d6 : Word) (d7 : Word) =>
+    hkEqU hkFaSc i (fe d7 d6 d5 d4 d3 d2 d1 d0)
+def hkFaRdRho : Verdict HkRd := hkNext (hkScRd hkFaSc) 47w
+def hkFaRdGem : Verdict HkRd := hkNext hkFaRdRho 20w
+def hkFaRdNu : Verdict HkRd := hkNext hkFaRdGem 15w
+def hkFaRdZ : Verdict HkRd := hkNext hkFaRdNu 2w
+def hkFaRho : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat := hkEq8 hkFaRdRho
+def hkFaGeminiR : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat := hkEq8 hkFaRdGem
+def hkFaShplonkNu : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat := hkEq8 hkFaRdNu
+def hkFaShplonkZ : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat := hkEq8 hkFaRdZ
+def hkTrFs : HkTr -> FeL :=
+  fun (r : HkTr) => flCons (hkTrEta r) (flCons (hkTrLogupGamma r) (flCons (hkTrBeta r) (flCons (hkTrGamma r) (flCons (hkTrAlpha r) (flCons (hkTrGate0 r) (flCons (hkTrLibra r) (flCons (hkTrRho r) (flCons (hkTrGeminiR r) (flCons (hkTrShplonkNu r) (flCons (hkTrShplonkZ r) flNil))))))))))
+def hkEqT : Verdict HkTr -> (HkTr -> FeL) -> Word -> Fe -> Nat :=
+  fun (v : Verdict HkTr) (g : HkTr -> FeL) (i : Word) (b : Fe) => elim (fun (u : Verdict HkTr) => Nat) (fun (r : HkTr) => hkEqN (g r) i b) (fun (w : Reason) => 0) v
+def hkFaTr : Verdict HkTr := hkTrans (kcModR (kcWll hkFaVk)) (hkFes (wllFes hkFaPub)) 11w (hkFes (wllFes hkFaProof))
+def hkFaTrF : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  fun (i : Word) (d0 : Word) (d1 : Word) (d2 : Word) (d3 : Word) (d4 : Word) (d5 : Word) (d6 : Word) (d7 : Word) =>
+    hkEqT hkFaTr hkTrFs i (fe d7 d6 d5 d4 d3 d2 d1 d0)
+def hkFaTrU : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  fun (i : Word) (d0 : Word) (d1 : Word) (d2 : Word) (d3 : Word) (d4 : Word) (d5 : Word) (d6 : Word) (d7 : Word) =>
+    hkEqT hkFaTr (fun (r : HkTr) => hkTrUs r) i (fe d7 d6 d5 d4 d3 d2 d1 d0)
+def hkFirst : FeL -> Word -> FeL :=
+  fun (l : FeL) => elim (fun (k : FeL) => Word -> FeL) (fun (c : Word) => flNil)
+    (fun (x : Fe) (t : FeL) (ih : Word -> FeL) => fun (c : Word) =>
+      either (fun (u : Unit) => flCons x (ih (wSub c 1w))) (fun (u : Unit) => flNil) (wEq c 0w)) l
+def hkRej : Verdict HkTr -> Nat :=
+  fun (v : Verdict HkTr) => elim (fun (u : Verdict HkTr) => Nat) (fun (r : HkTr) => 0) (fun (w : Reason) => 1) v
+def hkFaRej : Word -> Word -> Nat :=
+  fun (c : Word) (n : Word) => hkRej (hkTrans (kcModR (kcWll hkFaVk)) (hkFes (wllFes hkFaPub)) n (hkFirst (hkFes (wllFes hkFaProof)) c))
+def hkFaRejMore : Word -> Nat :=
+  fun (n : Word) => hkRej (hkTrans (kcModR (kcWll hkFaVk)) (hkFes (wllFes hkFaPub)) n (flCons (kcModR (kcWll hkFaVk)) (hkFes (wllFes hkFaProof))))
+def hkPlain : FeL -> FeL :=
+  fun (l : FeL) => elim (fun (k : FeL) => FeL) flNil (fun (x : Fe) (t : FeL) (ih : FeL) => flCons (feFromMont frMod x) ih) l
+def hkFaAlphas : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  fun (i : Word) (d0 : Word) (d1 : Word) (d2 : Word) (d3 : Word) (d4 : Word) (d5 : Word) (d6 : Word) (d7 : Word) =>
+    hkEqT hkFaTr (fun (r : HkTr) => hkPlain (hkAlphas r)) i (fe d7 d6 d5 d4 d3 d2 d1 d0)
+def hkFaGates : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  fun (i : Word) (d0 : Word) (d1 : Word) (d2 : Word) (d3 : Word) (d4 : Word) (d5 : Word) (d6 : Word) (d7 : Word) =>
+    hkEqT hkFaTr (fun (r : HkTr) => hkPlain (hkGates r)) i (fe d7 d6 d5 d4 d3 d2 d1 d0)
+def hkFlLen : FeL -> Word :=
+  fun (l : FeL) => elim (fun (k : FeL) => Word) 0w (fun (x : Fe) (t : FeL) (ih : Word) => wAdd ih 1w) l
+def hkLenT : Verdict HkTr -> (HkTr -> FeL) -> Word -> Nat :=
+  fun (v : Verdict HkTr) (g : HkTr -> FeL) (n : Word) =>
+    elim (fun (u : Verdict HkTr) => Nat) (fun (r : HkTr) => either (fun (u : Unit) => 0) (fun (u : Unit) => 1) (wEq (hkFlLen (g r)) n)) (fun (w : Reason) => 0) v
+def hkFaAlphasN : Word -> Nat := fun (n : Word) => hkLenT hkFaTr hkAlphas n
+def hkFaGatesN : Word -> Nat := fun (n : Word) => hkLenT hkFaTr hkGates n
+def hkNtOne : Word -> Nat :=
+  fun (u : Word) =>
+    elim (fun (k : Verdict HkNt) => Nat) (fun (r : HkNt) => hkEqD (hkNtSum r) (modR1 frMod)) (fun (w : Reason) => 0)
+      (hkNtGo hkBaryE (hkSym9 (modR1 frMod) (modR1 frMod) (modR1 frMod) (modR1 frMod) (modR1 frMod)) (feToMont frMod (fe u 0w 0w 0w 0w 0w 0w 0w)) (modR1 frMod))
+def hkFaSr : (FeL -> FeL) -> Verdict HkSr :=
+  fun (g : FeL -> FeL) =>
+    vdThen HkTr HkSr hkFaTr (fun (r : HkTr) => vdThen HkDec HkSr (hkDecodeAll (hkProofShape 11w) hkFaProof) (fun (d : HkDec) => hkSrRun r (g (hkFrs d))))
+def hkFaS : Verdict HkSr := hkFaSr (fun (l : FeL) => l)
+def hkOkS : Verdict HkSr -> Nat :=
+  fun (v : Verdict HkSr) => elim (fun (u : Verdict HkSr) => Nat) (fun (r : HkSr) => 1) (fun (w : Reason) => 0) v
+def hkFaSrOk : Nat := hkOkS hkFaS
+def hkBump : FeL -> Word -> FeL :=
+  fun (l : FeL) => elim (fun (k : FeL) => Word -> FeL) (fun (c : Word) => flNil)
+    (fun (x : Fe) (t : FeL) (ih : Word -> FeL) => fun (c : Word) =>
+      either (fun (u : Unit) => flCons x (ih (wSub c 1w))) (fun (u : Unit) => flCons (feAdd frMod x (modR1 frMod)) t) (wEq c 0w)) l
+def hkFaSrBump : Word -> Nat := fun (i : Word) => hkOkS (hkFaSr (fun (l : FeL) => hkBump l i))
+def hkSm : Word -> Fe := fun (w : Word) => feToMont frMod (fe w 0w 0w 0w 0w 0w 0w 0w)
+def hkPut : FeL -> Word -> Fe -> FeL :=
+  fun (l : FeL) => elim (fun (k : FeL) => Word -> Fe -> FeL) (fun (c : Word) (v : Fe) => flNil)
+    (fun (x : Fe) (t : FeL) (ih : Word -> Fe -> FeL) => fun (c : Word) (v : Fe) =>
+      either (fun (u : Unit) => flCons x (ih (wSub c 1w) v)) (fun (u : Unit) => flCons v t) (wEq c 0w)) l
+def hkZ7 : FeL -> FeL :=
+  fun (t : FeL) => flCons feZero (flCons feZero (flCons feZero (flCons feZero (flCons feZero (flCons feZero (flCons feZero t))))))
+def hkZ42 : FeL := hkZ7 (hkZ7 (hkZ7 (hkZ7 (hkZ7 (hkZ7 flNil)))))
+def hkOkE : Verdict HkEn -> Nat :=
+  fun (v : Verdict HkEn) => elim (fun (u : Verdict HkEn) => Nat) (fun (e : HkEn) => 1) (fun (w : Reason) => 0) v
+def hkEn42 : Nat := hkOkE (hkEnOf hkZ42)
+def hkEn41 : Nat := hkOkE (hkEnOf (hkUn FeL hkZ42 flNil (fun (x : Fe) (t : FeL) => t)))
+def hkC1L : HkEn -> Fe -> FeL :=
+  fun (e : HkEn) (p : Fe) => hkRArith e p (hkRRange e p (hkREll e p (hkRNnf e p (hkRPosE e p (hkRPosI e p flNil)))))
+def hkC1Is : FeL -> Fe -> Word -> Fe -> Nat :=
+  fun (l : FeL) (p : Fe) (i : Word) (b : Fe) =>
+    elim (fun (u : Verdict HkEn) => Nat) (fun (e : HkEn) => hkEqN (hkC1L e p) i b) (fun (w : Reason) => 0) (hkEnOf l)
+def hkAllZ : FeL -> Nat :=
+  fun (l : FeL) => elim (fun (k : FeL) => Nat) 1 (fun (x : Fe) (t : FeL) (ih : Nat) => either (fun (u : Unit) => 0) (fun (u : Unit) => ih) (feIsZero x)) l
+def hkC1Zero : Nat :=
+  elim (fun (u : Verdict HkEn) => Nat) (fun (e : HkEn) => hkAllZ (hkC1L e (modR1 frMod))) (fun (w : Reason) => 0) (hkEnOf hkZ42)
+def hkC1Two : Word -> Word -> Word -> Word -> Nat :=
+  fun (a : Word) (b : Word) (i : Word) (w : Word) => hkC1Is (hkPut (hkPut hkZ42 a (modR1 frMod)) b (modR1 frMod)) (hkSm 7w) i (hkSm w)
+def hkC1Ar : Word -> Word -> Word -> Nat :=
+  fun (c : Word) (i : Word) (w : Word) =>
+    hkC1Is (hkPut (hkPut (hkPut (hkPut (hkPut hkZ42 22w (modR1 frMod)) 16w (modR1 frMod)) 29w (hkSm 2w)) 30w (hkSm 3w)) 19w (feSub frMod feZero (hkSm c))) (hkSm 7w) i (hkSm w)
+def hkC1Rg : Word -> Word -> Word -> Nat :=
+  fun (s : Word) (i : Word) (w : Word) =>
+    hkC1Is (hkPut (hkPut (hkPut (hkPut (hkPut hkZ42 23w (modR1 frMod)) 30w (modR1 frMod)) 31w (hkSm 3w)) 32w (hkSm 6w)) 37w (hkSm s)) (hkSm 7w) i (hkSm w)
+def hkC2Is : FeL -> Word -> Fe -> Nat :=
+  fun (l : FeL) (i : Word) (b : Fe) =>
+    elim (fun (u : Verdict HkEn) => Nat) (fun (e : HkEn) => hkEqN (hkRelL e (hkSm 2w) (hkSm 3w) (hkSm 5w) (hkSm 11w) (hkSm 13w) (hkSm 7w)) i b) (fun (w : Reason) => 0) (hkEnOf l)
+def hkC2Zero : Nat :=
+  elim (fun (u : Verdict HkEn) => Nat) (fun (e : HkEn) => hkAllZ (hkRelL e (hkSm 2w) (hkSm 3w) (hkSm 5w) (hkSm 11w) (hkSm 13w) (hkSm 7w))) (fun (w : Reason) => 0) (hkEnOf hkZ42)
+def hkC2Cnt : Word -> Nat := fun (i : Word) => hkC2Is hkZ42 i feZero
+def hkC2R : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  fun (a : Word) (c : Word) (x : Word) (va : Word) (y : Word) (vb : Word) (i : Word) (w : Word) (n : Word) =>
+    hkC2Is (hkPut (hkPut (hkPut (hkPut hkZ42 a (modR1 frMod)) c (modR1 frMod)) x (hkSm va)) y (hkSm vb)) i (feSub frMod (hkSm w) (hkSm n))
+def hkOkF : Verdict Fe -> Fe -> Nat :=
+  fun (v : Verdict Fe) (b : Fe) => elim (fun (u : Verdict Fe) => Nat) (fun (x : Fe) => hkEqD x b) (fun (w : Reason) => 0) v
+def hkRejF : Verdict Fe -> Nat :=
+  fun (v : Verdict Fe) => elim (fun (u : Verdict Fe) => Nat) (fun (x : Fe) => 0) (fun (w : Reason) => 1) v
+def hkBat : Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  fun (x0 : Word) (x1 : Word) (x2 : Word) (a1 : Word) (a2 : Word) (w : Word) =>
+    hkOkF (hkBatch (flCons (hkSm x0) (flCons (hkSm x1) (flCons (hkSm x2) flNil))) (flCons (hkSm a1) (flCons (hkSm a2) flNil))) (hkSm w)
+def hkBatShort : Nat := hkRejF (hkBatch (flCons (hkSm 1w) (flCons (hkSm 2w) (flCons (hkSm 3w) flNil))) (flCons (hkSm 5w) flNil))
+def hkBatNil : Nat := hkRejF (hkBatch flNil (flCons (hkSm 5w) flNil))
+def hkFaRel : Word -> Nat :=
+  fun (w : Word) =>
+    elim (fun (u : Verdict Fe) => Nat) (fun (x : Fe) => 1) (fun (z : Reason) => 0)
+      (vdThen HkTr Fe hkFaTr (fun (r : HkTr) => vdThen HkSr Fe hkFaS (fun (s : HkSr) => hkRelSum r (hkSm w) s)))
+def hkFaEnP : Word -> Nat := fun (w : Word) =>
+  elim (fun (u : Verdict Fe) => Nat) (fun (x : Fe) => 1) (fun (z : Reason) => 0)
+    (vdThen HkTr Fe hkFaTr (fun (r : HkTr) => vdThen HkSr Fe hkFaS (fun (s : HkSr) => vdThen HkEn Fe (hkEnOf (hkSrRest s)) (fun (e : HkEn) => accept Fe feZero))))
+def hkFaRelLP : Word -> Nat := fun (w : Word) =>
+  elim (fun (u : Verdict HkTr) => Nat)
+    (fun (r : HkTr) => elim (fun (u : Verdict HkSr) => Nat)
+      (fun (s : HkSr) => elim (fun (u : Verdict HkEn) => Nat)
+        (fun (e : HkEn) => hkEqN (hkRelL e (feToMont frMod (hkTrEta r)) (feToMont frMod (hkTrLogupGamma r)) (feToMont frMod (hkTrBeta r)) (feToMont frMod (hkTrGamma r)) feZero (hkSrP s)) 31w feZero)
+        (fun (z : Reason) => 2) (hkEnOf (hkSrRest s)))
+      (fun (z : Reason) => 3) hkFaS)
+    (fun (z : Reason) => 4) hkFaTr
+def hkFaOne : (HkTr -> HkDec -> HkSr -> Verdict Fe) -> Nat :=
+  fun (k : HkTr -> HkDec -> HkSr -> Verdict Fe) =>
+    elim (fun (u : Verdict Fe) => Nat) (fun (x : Fe) => 1) (fun (z : Reason) => 0)
+      (vdThen HkTr Fe hkFaTr (fun (r : HkTr) => vdThen HkDec Fe (hkDecodeAll (hkProofShape 11w) hkFaProof) (fun (d : HkDec) => vdThen HkSr Fe hkFaS (fun (s : HkSr) => k r d s))))
+def hkFaRel1 : Word -> Nat := fun (w : Word) => hkFaOne (fun (r : HkTr) (d : HkDec) (s : HkSr) => hkRelSum r (hkSm w) s)
+def hkFaDlOk : Word -> Nat := fun (w : Word) => hkFaOne (fun (r : HkTr) (d : HkDec) (s : HkSr) => hkDeltaOf r (hkFes (wllFes hkFaPub)) d)
+-- hkFaRelD w gives 1 when the relation sum with the FA delta (hkDeltaOf) is
+-- accept. The Word w is not used.
+def hkFaRelD : Word -> Nat := fun (w : Word) => hkFaOne (fun (r : HkTr) (d : HkDec) (s : HkSr) => vdThen Fe Fe (hkDeltaOf r (hkFes (wllFes hkFaPub)) d) (fun (dl : Fe) => hkRelSum r dl s))
+def hkPl : Word -> Fe := fun (w : Word) => fe w 0w 0w 0w 0w 0w 0w 0w
+def hkDlL : Word -> Word -> FeL := fun (x0 : Word) (x1 : Word) => hkCat (flCons (hkSm x0) flNil) (flCons (hkSm x1) flNil)
+def hkDlIs : Verdict Fe -> Word -> Word -> Word -> Word -> Nat :=
+  fun (v : Verdict Fe) (n0 : Word) (n1 : Word) (dp : Word) (dn : Word) =>
+    elim (fun (u : Verdict Fe) => Nat) (fun (x : Fe) => hkEqD (feMul frMod x (feSub frMod (hkSm dp) (hkSm dn))) (feMul frMod (hkSm n0) (hkSm n1))) (fun (z : Reason) => 2) v
+def hkDlR : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  fun (b : Word) (g : Word) (x0 : Word) (x1 : Word) (n0 : Word) (n1 : Word) (dp : Word) (dn : Word) =>
+    hkDlIs (hkDelta (hkSm b) (hkSm g) (hkDlL x0 x1)) n0 n1 dp dn
+def hkDlZ : Word -> Word -> Word -> Word -> Nat :=
+  fun (b : Word) (g : Word) (x0 : Word) (x1 : Word) => hkRejF (hkDelta (hkSm b) (hkSm g) (hkDlL x0 x1))
+def hkDlNil : Word -> Nat := fun (w : Word) => hkOkF (hkDelta (hkSm 1w) (hkSm 0w) flNil) (modR1 frMod)
+def hkDlOf : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  fun (b : Word) (g : Word) (x0 : Word) (x1 : Word) (n0 : Word) (n1 : Word) (dp : Word) (dn : Word) =>
+    hkDlIs (hkDeltaOf (hkTr feZero feZero (hkPl b) (hkPl g) feZero feZero feZero flNil feZero feZero feZero feZero) (flCons (hkPl x0) flNil) (hkDec (flCons (hkPl x1) flNil) ptlNil flNil)) n0 n1 dp dn
+def hkFaSubT : FeL := flCons (fe 0xac93a9e8w 0x20895222w 0xcf7bc946w 0xdd1651e4w 0xcc4150b0w 0x56f0b3cdw 0x90dc3981w 0x0a36317cw) (flCons (fe 0x3f1d9fb7w 0x0fde129fw 0xb40103dfw 0x5b121390w 0xff25c6e2w 0x5b50a6a8w 0xddce50d4w 0x009e60f2w) (flCons (fe 0x2b9b7b4fw 0x310e3ab0w 0xb5510a56w 0x6eb90e00w 0xf7bfc546w 0x6b680924w 0x591f4061w 0x1372b68cw) (flCons (fe 0x082917e7w 0x21a665b7w 0x6d39e258w 0x3cfadb1bw 0xb2620df9w 0xcd32126dw 0x37df11f9w 0x2a14be7ew) (flCons (fe 0x3ee4d65fw 0xf86cf1fcw 0x56969cffw 0x1be691bew 0x860d1b9aw 0x4fbcb440w 0x84bb06e0w 0x22497df6w) (flCons (fe 0xe20abdbbw 0x39ec0d04w 0x9f560e23w 0xcfa102bew 0xc9e93ee5w 0x42feea2bw 0x282de1few 0x167eb132w) (flCons (fe 0x2de018abw 0x4d0b67e6w 0xca88eaa8w 0xf8d4ff82w 0x2e18b7adw 0x813c988fw 0x615dc26ew 0x163a32b7w) (flCons (fe 0xe9a8c21ew 0x82d9a6acw 0x016e2a4bw 0xbc3c9002w 0x5941accbw 0x8f45217fw 0x55fcec11w 0x21c1839cw) (flCons (fe 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w) (flCons (fe 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w) (flCons (fe 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w) (flCons (fe 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w) (flCons (fe 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w) (flCons (fe 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w) (flCons (fe 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w) (flCons (fe 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w) (flCons (fe 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w) (flCons (fe 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w) (flCons (fe 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w) (flCons (fe 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w) (flCons (fe 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w) (flCons (fe 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w) (flCons (fe 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w) (flCons (fe 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w) (flCons (fe 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w) (flCons (fe 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w) (flCons (fe 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w) (flCons (fe 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w) (flCons (fe 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w) (flCons (fe 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w) (flCons (fe 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w) (flNil)))))))))))))))))))))))))))))))
+-- hkKR, hkKZ and hkKUs are r, z and u0 .. u10 of the FA transcript as
+-- constants (the hkFaTrF and hkFaTrU rows tie them to hkFaTr). hkShDensK
+-- is hkShDens on these constants: it does not compute hkFaTr.
+def hkKR : Fe := feToMont frMod (fe 0x36a56c59w 0x32dbeac5w 0x994a039fw 0xf877c1afw 0x39de77f6w 0xa8da12d1w 0xe90845c2w 0x2f22fb64w)
+def hkKZ : Fe := feToMont frMod (fe 0xba9c7ccbw 0x795633edw 0x83e3182cw 0x43b1bd4fw 0xce119282w 0xda358fe6w 0x924505acw 0x0ea8ea17w)
+def hkKNu : Fe := feToMont frMod (fe 0x8570ae72w 0xfee19386w 0xcf59d793w 0x06618b24w 0xf0389464w 0x1918cd82w 0x0a42126cw 0x2b5e8971w)
+def hkKRho : Fe := feToMont frMod (fe 0x049b8495w 0x26220201w 0x3e7fb73ew 0x40d742bbw 0xc2357b72w 0x1ce96292w 0x73534eedw 0x16ffa9a6w)
+def hkKUs : FeL := flCons (fe 0xf574791aw 0x8e06f1eaw 0xc6428255w 0x1a894b07w 0xb003f391w 0x7ef76ddaw 0x57d38c85w 0x2ffbbd4cw) (flCons (fe 0xe02d8ca1w 0xffbcb714w 0x24685b3dw 0x782c4bfaw 0x30bacafcw 0xeee75df7w 0x415f9a27w 0x26ccce39w) (flCons (fe 0xd8b2d155w 0x4e42b1e8w 0x0c9cb03fw 0xec8bfc80w 0xb74825a1w 0x5d87cb43w 0x91bed74dw 0x2ed11479w) (flCons (fe 0xb06adeecw 0xb06abdd5w 0x469ec57bw 0x57a5c4a3w 0x15272cd4w 0x803d687fw 0xcc896c8dw 0x26140b8cw) (flCons (fe 0x12346498w 0xf4c07f6cw 0x5d5c66e7w 0xaf349ce1w 0xaf04a192w 0xd41111d0w 0xc6c3a863w 0x1d4a0964w) (flCons (fe 0xf2d44fccw 0xcb6456faw 0xd49935bew 0x522e6192w 0xc2c59c8fw 0x02bac253w 0x76310900w 0x0254440ew) (flCons (fe 0x284ffc5aw 0xfb9526d6w 0xd2324b0dw 0xb6a9d841w 0x32d1fa7ew 0xbd23f7c4w 0xcfb4e610w 0x1474b05aw) (flCons (fe 0x24721746w 0x3eb76b16w 0x9ef7c490w 0x6d582b76w 0xc21a91c3w 0xf944c5bcw 0xf96235acw 0x2bbb178bw) (flCons (fe 0xb3c4f42fw 0x90e09df5w 0x20e7f93cw 0x061be512w 0x6ddd7393w 0x49c233cdw 0xc7640a8aw 0x10e07ff5w) (flCons (fe 0x8b2eea37w 0xd1abbd6bw 0x3b7177e2w 0x9f3c6131w 0xde79cf8fw 0x96ffeaa6w 0x148eb12bw 0x263f83ccw) (flCons (fe 0x919dbc8fw 0x47fd3f15w 0xb8354136w 0x924a0ecfw 0x378e6730w 0x05a83320w 0x81c7a7ecw 0x0085a6c8w) (flNil)))))))))))
+def hkShDensK : FeL := hkShDensOf hkKR hkKZ (hkShSqOn hkKUs hkKR) (hkMonts hkKUs)
+def hkSubAll : FeL -> FeL -> Nat :=
+  fun (l : FeL) => elim (fun (k : FeL) => FeL -> Nat)
+    (fun (t : FeL) => hkUn Nat t 1 (fun (y : Fe) (t1 : FeL) => 0))
+    (fun (x : Fe) (l1 : FeL) (ih : FeL -> Nat) => fun (t : FeL) =>
+      hkUn Nat t 0 (fun (y : Fe) (t1 : FeL) => either (fun (u : Unit) => 0) (fun (u : Unit) => ih t1) (feEq x (feToMont frMod y)))) l
+def hkSubBump : Word -> FeL -> FeL :=
+  fun (w : Word) (t : FeL) => hkUn FeL t flNil (fun (y : Fe) (t1 : FeL) => flCons (feAdd frMod y (hkPl w)) t1)
+def hkSubV : HkTr -> Fe -> HkSr -> FeL -> Nat :=
+  fun (r : HkTr) (dl : Fe) (s : HkSr) (t : FeL) => elim (fun (u : Verdict HkEn) => Nat)
+    (fun (e : HkEn) => hkSubAll (hkRelL e (feToMont frMod (hkTrEta r)) (feToMont frMod (hkTrLogupGamma r)) (feToMont frMod (hkTrBeta r)) (feToMont frMod (hkTrGamma r)) dl (hkSrP s)) t)
+    (fun (z : Reason) => 2) (hkEnOf (hkSrRest s))
+def hkSubD : Verdict Fe -> HkTr -> HkSr -> FeL -> Nat :=
+  fun (v : Verdict Fe) (r : HkTr) (s : HkSr) (t : FeL) => elim (fun (u : Verdict Fe) => Nat) (fun (dl : Fe) => hkSubV r dl s t) (fun (z : Reason) => 6) v
+def hkOneN : Verdict HkTr -> Verdict HkDec -> Verdict HkSr -> (HkTr -> HkDec -> HkSr -> Nat) -> Nat :=
+  fun (vt : Verdict HkTr) (vd : Verdict HkDec) (vs : Verdict HkSr) (k : HkTr -> HkDec -> HkSr -> Nat) =>
+    elim (fun (u : Verdict HkTr) => Nat)
+      (fun (r : HkTr) => elim (fun (u : Verdict HkDec) => Nat)
+        (fun (d : HkDec) => elim (fun (u : Verdict HkSr) => Nat) (fun (s : HkSr) => k r d s) (fun (z : Reason) => 3) vs)
+        (fun (z : Reason) => 5) vd)
+      (fun (z : Reason) => 4) vt
+def hkFaOneN : (HkTr -> HkDec -> HkSr -> Nat) -> Nat :=
+  fun (k : HkTr -> HkDec -> HkSr -> Nat) => hkOneN hkFaTr (hkDecodeAll (hkProofShape 11w) hkFaProof) hkFaS k
+def hkFaSubs : Word -> Nat :=
+  fun (w : Word) => hkFaOneN (fun (r : HkTr) (d : HkDec) (s : HkSr) => hkSubD (hkDeltaOf r (hkFes (wllFes hkFaPub)) d) r s (hkSubBump w hkFaSubT))
+def hkFaDlV : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  fun (d0 : Word) (d1 : Word) (d2 : Word) (d3 : Word) (d4 : Word) (d5 : Word) (d6 : Word) (d7 : Word) =>
+    hkFaOneN (fun (r : HkTr) (d : HkDec) (s : HkSr) => hkOkF (hkDeltaOf r (hkFes (wllFes hkFaPub)) d) (feToMont frMod (fe d7 d6 d5 d4 d3 d2 d1 d0)))
+def hkFaRsV : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  fun (d0 : Word) (d1 : Word) (d2 : Word) (d3 : Word) (d4 : Word) (d5 : Word) (d6 : Word) (d7 : Word) =>
+    hkFaOneN (fun (r : HkTr) (d : HkDec) (s : HkSr) => hkOkF (vdThen Fe Fe (hkDeltaOf r (hkFes (wllFes hkFaPub)) d) (fun (dl : Fe) => hkRelSum r dl s)) (feToMont frMod (fe d7 d6 d5 d4 d3 d2 d1 d0)))
+def hkFaW8 : (HkTr -> HkDec -> HkSr -> Verdict Fe) -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  fun (k : HkTr -> HkDec -> HkSr -> Verdict Fe) (d0 : Word) (d1 : Word) (d2 : Word) (d3 : Word) (d4 : Word) (d5 : Word) (d6 : Word) (d7 : Word) =>
+    hkFaOneN (fun (r : HkTr) (d : HkDec) (s : HkSr) => hkOkF (k r d s) (feToMont frMod (fe d7 d6 d5 d4 d3 d2 d1 d0)))
+def hkFaEndF : HkTr -> HkDec -> HkSr -> Verdict Fe :=
+  fun (r : HkTr) (d : HkDec) (s : HkSr) => vdThen Fe Fe (hkDeltaOf r (hkFes (wllFes hkFaPub)) d) (fun (dl : Fe) => hkSumEnd r dl s)
+def hkFaLtV : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat := hkFaW8 (fun (r : HkTr) (d : HkDec) (s : HkSr) => accept Fe (hkSrT s))
+def hkFaRdV : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat := hkFaW8 (fun (r : HkTr) (d : HkDec) (s : HkSr) => accept Fe (hkRowDis (hkMonts (hkTrUs r))))
+def hkFaLeV : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat := hkFaW8 (fun (r : HkTr) (d : HkDec) (s : HkSr) => hkLibraEv s)
+def hkFaEndV : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat := hkFaW8 hkFaEndF
+def hkFaEnd : Word -> Nat :=
+  fun (w : Word) => hkFaOneN (fun (r : HkTr) (d : HkDec) (s : HkSr) =>
+    elim (fun (u : Verdict Fe) => Nat) (fun (x : Fe) => 1) (fun (z : Reason) => 0) (vdThen Fe Fe (hkFaEndF r d s) (fun (f : Fe) => hkSumChk (feAdd frMod f (hkSm w)) s)))
+def hkFaLastG : (FeL -> FeL) -> Nat :=
+  fun (g : FeL -> FeL) =>
+    elim (fun (u : Verdict Fe) => Nat) (fun (x : Fe) => 1) (fun (z : Reason) => 0)
+      (vdThen HkTr Fe hkFaTr (fun (r : HkTr) => vdThen HkDec Fe (hkDecodeAll (hkProofShape 11w) hkFaProof) (fun (d : HkDec) => vdThen HkSr Fe (hkSrRun r (g (hkFrs d))) (fun (s : HkSr) => vdThen Fe Fe (hkDeltaOf r (hkFes (wllFes hkFaPub)) d) (fun (dl : Fe) => hkSumLast r dl s)))))
+def hkFaLastOk : Nat := hkFaLastG (fun (l : FeL) => l)
+def hkFaLast : Word -> Nat := fun (i : Word) => hkFaLastG (fun (l : FeL) => hkBump l i)
+def hkShG : (FeL -> FeL) -> (HkTr -> FeL -> Verdict Fe) -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  fun (g : FeL -> FeL) (k : HkTr -> FeL -> Verdict Fe) (d0 : Word) (d1 : Word) (d2 : Word) (d3 : Word) (d4 : Word) (d5 : Word) (d6 : Word) (d7 : Word) =>
+    hkOkF (vdThen HkTr Fe hkFaTr (fun (r : HkTr) => vdThen HkDec Fe (hkDecodeAll (hkProofShape 11w) hkFaProof) (fun (d : HkDec) => k r (g (hkFrs d))))) (feToMont frMod (fe d7 d6 d5 d4 d3 d2 d1 d0))
+def hkShVanV : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat := hkShG (fun (l : FeL) => l) (fun (r : HkTr) (l : FeL) => hkShVan r)
+def hkShBEvV : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat := hkShG (fun (l : FeL) => l) (fun (r : HkTr) (l : FeL) => accept Fe (hkShBEv r l))
+def hkShBEvM : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat := hkShG (fun (l : FeL) => hkBump l 100w) (fun (r : HkTr) (l : FeL) => accept Fe (hkShBEv r l))
+def hkShGg : Nat := hkEqD (feMul frMod hkShGen hkShGenInv) (modR1 frMod)
+def hkShDenN : Word -> Nat :=
+  fun (w : Word) => elim (fun (u : Verdict HkTr) => Nat) (fun (r : HkTr) => either (fun (u : Unit) => 0) (fun (u : Unit) => 1) (wEq (hkFlLen (hkShDens r)) w)) (fun (z : Reason) => 0) hkFaTr
+def hkShDenL : Nat :=
+  elim (fun (u : Verdict HkTr) => Nat) (fun (r : HkTr) => hkEqD (feAdd frMod (hkLastOr (hkShDens r) feZero) (modR1 frMod)) (feMul frMod hkShGen (hkShR r))) (fun (z : Reason) => 0) hkFaTr
+def hkShDenKN : Word -> Nat :=
+  fun (w : Word) => either (fun (u : Unit) => 0) (fun (u : Unit) => 1) (wEq (hkFlLen hkShDensK) w)
+def hkShDenKL : Nat := hkEqD (feAdd frMod (hkLastOr hkShDensK feZero) (modR1 frMod)) (feMul frMod hkShGen hkKR)
+def hkBChk : FeL -> FeL -> Nat :=
+  fun (xs : FeL) => elim (fun (k : FeL) => FeL -> Nat) (fun (ys : FeL) => hkUn Nat ys 1 (fun (y : Fe) (y1 : FeL) => 0))
+    (fun (x : Fe) (x1 : FeL) (ih : FeL -> Nat) => fun (ys : FeL) =>
+      hkUn Nat ys 0 (fun (y : Fe) (y1 : FeL) => either (fun (u : Unit) => 0) (fun (u : Unit) => ih y1) (feEq (feMul frMod x y) (modR1 frMod)))) xs
+def hkBInvC : FeL -> (FeL -> FeL) -> Nat :=
+  fun (ds : FeL) (g : FeL -> FeL) => elim (fun (u : Verdict FeL) => Nat) (fun (v : FeL) => hkBChk ds (g v)) (fun (z : Reason) => 0) (hkBInv ds)
+def hkBInvG : (FeL -> FeL) -> Nat :=
+  fun (g : FeL -> FeL) => hkBInvC hkShDensK g
+def hkBInvOk : Nat := hkBInvG (fun (l : FeL) => l)
+def hkBInvOkM : Nat := hkBInvG (fun (l : FeL) => hkBump l 291w)
+-- hkBInvZ, hkShIzrV and hkShCG use the z form with no new row parameter:
+-- wSub i i and wSub d0 d0 are 0w in the eval, but the check cannot compute
+-- them. Thus the check does not compute hkShDensK, its batch inverses or the
+-- proof decode in these defs.
+def hkBInvZ : Word -> Nat :=
+  fun (i : Word) => hkRejF (vdThen FeL Fe (hkBInv (hkPut (hkDropW hkShDensK (wSub i i)) i feZero)) (fun (v : FeL) => accept Fe feZero))
+def hkShIzrV : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  fun (d0 : Word) (d1 : Word) (d2 : Word) (d3 : Word) (d4 : Word) (d5 : Word) (d6 : Word) (d7 : Word) =>
+    hkOkF (vdThen FeL Fe (hkBInv (hkDropW hkShDensK (wSub d0 d0))) (fun (v : FeL) => accept Fe (hkUn Fe v feZero (fun (a : Fe) (v1 : FeL) => a)))) (feToMont frMod (fe d7 d6 d5 d4 d3 d2 d1 d0))
+-- Part C rows on trace constants (L = 11). hkShCG g k decodes the proof
+-- (no hkFaTr), makes the u5 batch inverses of hkShDensK and gives 1 when
+-- k (g hkFrs) inverses is the trace value. hkKFs l v is the fold values:
+-- A_0 is hkFrs 143, the fold inverses start at index 2L + 3 = 25 of v.
+def hkShCG : (FeL -> FeL) -> (FeL -> FeL -> Fe) -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  fun (g : FeL -> FeL) (k : FeL -> FeL -> Fe) (d0 : Word) (d1 : Word) (d2 : Word) (d3 : Word) (d4 : Word) (d5 : Word) (d6 : Word) (d7 : Word) =>
+    hkOkF (vdThen HkDec Fe (hkDecodeAll (hkProofShape (wSub 11w (wSub d0 d0))) hkFaProof) (fun (d : HkDec) => vdThen FeL Fe (hkBInv (hkDropW hkShDensK (wSub d0 d0))) (fun (v : FeL) => accept Fe (k (g (hkFrs d)) v)))) (feToMont frMod (fe d7 d6 d5 d4 d3 d2 d1 d0))
+def hkKFs : FeL -> FeL -> FeL :=
+  fun (l : FeL) (v : FeL) => hkShFoldOn (hkShSqOn hkKUs hkKR) (hkMonts hkKUs) (hkDropW l 143w) (hkDropW v 25w) (hkHorn hkKRho (hkDropW l 100w) 42w)
+def hkKCta : FeL -> FeL -> Fe :=
+  fun (l : FeL) (v : FeL) => hkShCta v (hkDropW l 143w) (hkDropW l 154w) (hkKFs l v) (hkShSqOn hkKUs hkKR) hkKNu
+def hkShFoldV : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  hkShCG (fun (l : FeL) => l) (fun (l : FeL) (v : FeL) => hkUn Fe (hkKFs l v) feZero (fun (f : Fe) (f1 : FeL) => f))
+def hkShCtaV : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  hkShCG (fun (l : FeL) => l) hkKCta
+def hkShCtaM : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  hkShCG (fun (l : FeL) => hkBump l 143w) hkKCta
+-- hkKScal v is the 42 + L shplemini scalars on trace constants, with 0 in
+-- place of the constant term (index 40 + L: the hkShCtaV rows check it; with
+-- hkKCta in the same eval, the row gets the arena limit). hkShScV i gives 1
+-- when value i of hkKScal is the trace value.
+def hkKScal : FeL -> FeL :=
+  fun (v : FeL) => hkShScal v (hkShSqOn hkKUs hkKR) hkKNu hkKRho feZero hkKZ
+def hkShScV : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  fun (i : Word) => hkShCG (fun (l : FeL) => l) (fun (l : FeL) (v : FeL) => hkUn Fe (hkDropW (hkKScal v) i) feZero (fun (f : Fe) (f1 : FeL) => f))
+-- Part D rows on trace constants. The check computes the closed parts of a
+-- def body and that memory stays in the arena. Thus the decode and the batch
+-- of a part D row are under the row parameter z (row value 0w). hkShCK k z
+-- gives 1 when k (the u5 batch inverses of hkShDensK) is the trace value (no
+-- decode). hkShCV g k z does the same for k (g hkFrs) and the inverses. A
+-- reject gives 0. hkKCons l v is checkEvalsConsistency on hkFrs l (e_0 ..
+-- e_3 = 154 .. 157, libraEvaluation = 142) and the inverses v. hkShCpeV
+-- compares the challenge polynomial value. hkShConsV compares the diff of an
+-- accept. hkShConsM i does the same after a bump of value i of hkFrs.
+-- hkAtZ f z is f when z is 0w. hkShCpeV puts hkKR, hkKUs and hkShInv256
+-- under z, thus the check does not compute the vanishing value.
+def hkShCK : (FeL -> Verdict Fe) -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  fun (k : FeL -> Verdict Fe) (z : Word) (d0 : Word) (d1 : Word) (d2 : Word) (d3 : Word) (d4 : Word) (d5 : Word) (d6 : Word) (d7 : Word) =>
+    hkOkF (vdThen FeL Fe (hkBInv (hkDropW hkShDensK z)) (fun (v : FeL) => k v)) (feToMont frMod (fe d7 d6 d5 d4 d3 d2 d1 d0))
+def hkShCV : (FeL -> FeL) -> (FeL -> FeL -> Verdict Fe) -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  fun (g : FeL -> FeL) (k : FeL -> FeL -> Verdict Fe) (z : Word) (d0 : Word) (d1 : Word) (d2 : Word) (d3 : Word) (d4 : Word) (d5 : Word) (d6 : Word) (d7 : Word) =>
+    hkOkF (vdThen HkDec Fe (hkDecodeAll (hkProofShape (wSub 11w z)) hkFaProof) (fun (d : HkDec) => vdThen FeL Fe (hkBInv (hkDropW hkShDensK z)) (fun (v : FeL) => k (g (hkFrs d)) v))) (feToMont frMod (fe d7 d6 d5 d4 d3 d2 d1 d0))
+def hkKCons : FeL -> FeL -> Verdict Fe :=
+  fun (l : FeL) (v : FeL) => hkShConsOf (hkShSgOf hkKUs v) hkKR (hkMonts hkKUs) (hkDropW l 154w) (hkUn Fe (hkDropW l 142w) feZero (fun (f : Fe) (f1 : FeL) => f))
+def hkAtZ : Fe -> Word -> Fe :=
+  fun (f : Fe) (z : Word) => hkUn Fe (hkDropW (flCons f flNil) z) feZero (fun (a : Fe) (a1 : FeL) => a)
+def hkShCpeV : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  fun (z : Word) => hkShCK (fun (v : FeL) => vdThen Fe Fe (hkShVanOf (hkAtZ hkKR z)) (fun (van : Fe) => accept Fe (hkShCpe (hkShSgOf (hkDropW hkKUs z) v) (hkMonts (hkDropW hkKUs z)) (feMul frMod van (hkAtZ hkShInv256 z))))) z
+def hkShConsV : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  hkShCV (fun (l : FeL) => l) hkKCons
+def hkShConsM : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  fun (i : Word) => hkShCV (fun (l : FeL) => hkBump l i) hkKCons
+def hkFpOf : Word -> Fe -> Fe := fun (z : Word) (f : Fe) => feToMont fpMod (hkAtZ f z)
+def hkPt2Eq : Pt2 -> Pt2 -> Sum Unit Unit :=
+  fun (a : Pt2) (b : Pt2) => feAll (f2Eq (p2X a) (p2X b)) (fun (u : Unit) => f2Eq (p2Y a) (p2Y b))
+def hkG2Sol : Word -> Word -> Fe -> Fe -> Fe -> Fe -> Pt2 :=
+  fun (w : Word) (z : Word) (xb : Fe) (xa : Fe) (yb : Fe) (ya : Fe) =>
+    pt2 (fp2 (hkFpOf z (feAdd fpMod xa (hkPl w))) (hkFpOf z xb)) (fp2 (hkFpOf z ya) (hkFpOf z yb))
+def hkG2Is : Pt2 -> Pt2 -> Nat :=
+  fun (a : Pt2) (b : Pt2) => either (fun (u : Unit) => 0) (fun (u : Unit) => 1) (hkPt2Eq a b)
+def hkVkG2 : Pt2 := pt2 (fp2 (fe 0x471cf4b6w 0xe9641d46w 0x3910e8d0w 0xd69c9c57w 0x1bdc524aw 0x0f4dc5a1w 0xbdf009d2w 0x1e6f47acw) (fe 0xc8380080w 0xa517fd18w 0x9c2ad191w 0x5b7800c5w 0x73ea8c32w 0x369e05f2w 0x841adaa9w 0x172b1662w)) (fp2 (fe 0x3d30c0cew 0xdfffe830w 0xd897e62aw 0x1c7b7544w 0x8cf674ecw 0xb436aaf5w 0xdebe3890w 0x21ede146w) (fe 0x7793708cw 0xe53f92a2w 0x529aa700w 0x6db25d63w 0xe2f5b92cw 0x63d8492dw 0xb2b707acw 0x1fda36bdw))
+def hkG2FixV : Word -> Word -> Nat :=
+  fun (w : Word) (z : Word) => hkG2Is (hkG2Sol w z (fe 0xaef312c2w 0x97e485b7w 0x35a9e712w 0xf1aa4933w 0x31fb5d25w 0x7260bfb7w 0x920d483aw 0x198e9393w) (fe 0xd992f6edw 0x46debd5cw 0xf75edaddw 0x674322d4w 0x5e5c4479w 0x426a0066w 0x121f1e76w 0x1800deefw) (fe 0xd122975bw 0x55acdadcw 0x70b38ef3w 0xbc4b3133w 0x690c3395w 0xec9e99adw 0x585ff075w 0x090689d0w) (fe 0x66fa7daaw 0x4ce6cc01w 0x0c43d37bw 0xe3d1e769w 0x8dcb408fw 0x4aab7180w 0xdb8c6debw 0x12c85ea5w)) g2Gen
+def hkG2VkV : Word -> Word -> Nat :=
+  fun (w : Word) (z : Word) => hkG2Is (hkG2Sol w z (fe 0xc09383c1w 0x4efe30faw 0x358e038bw 0xea51d87aw 0x0791dee8w 0xe7ff4e58w 0x51f6f1c7w 0x260e01b2w) (fe 0x938883b0w 0x7e231fecw 0x3b32078bw 0x9f594407w 0x98b5974ew 0xbc89b5b3w 0xb837bcc2w 0x0118c4d5w) (fe 0xda6a5fe4w 0xee413c80w 0x41f99ba4w 0x9cf2a046w 0xbb9a7285w 0xd25156c1w 0xf7110fe3w 0x04fc6369w) (fe 0xdacc5e55w 0x854a87d4w 0x96e6cea2w 0x11e6dd3fw 0x14e5615ew 0x56475b42w 0xc0c0632aw 0x22febda3w)) hkVkG2
+def hkLimbsZ : FeL -> Sum Unit Unit :=
+  fun (l : FeL) => elim (fun (k : FeL) => Sum Unit Unit) (inr unit) (fun (x : Fe) (t : FeL) (ih : Sum Unit Unit) => feAll (feIsZero x) (fun (u : Unit) => ih)) l
+def hkLimbG : (FeL -> FeL) -> Word -> Nat :=
+  fun (g : FeL -> FeL) (z : Word) => elim (fun (u : Verdict HkDec) => Nat)
+    (fun (d : HkDec) => either (fun (u : Unit) => 0) (fun (u : Unit) => 1) (hkLimbsZ (g (hkLimbs d))))
+    (fun (r : Reason) => 2) (hkDecodeAll (hkProofShape (wSub 11w z)) hkFaProof)
+def hkLimbZV : Word -> Nat := hkLimbG (fun (l : FeL) => l)
+def hkLimbZB : Word -> Word -> Nat := fun (i : Word) => hkLimbG (fun (l : FeL) => hkBump l i)
+-- Part B rows (the MSM, sol 2157 to 2256). hkPtAt l c is point c of l, and
+-- (0, 0) after the end. hkPtApp a b is a, then b. hkCommits n q v is the
+-- 42 + L MSM points in the slot order, from the proof points q (stream
+-- order) and the key points v. Slot 40 + L (the generator) has (0, 0): its
+-- scalar in hkKScal is 0 and hkMsm adds c G. hkMsmL l s a adds s_i p_i to a
+-- for each point p_i of l and each scalar s_i of s (Montgomery mod r), with
+-- no ptMulC for a point (0, 0). hkMsm n q v s c is P_0, affine, one inverse.
+-- hkPtSeg l a c is the c points of l from point a, and n is L.
+def hkPtAt : PtL -> Word -> Pt1 :=
+  fun (l : PtL) => elim (fun (k : PtL) => Word -> Pt1) (fun (c : Word) => ptInf)
+    (fun (x : Pt1) (t : PtL) (ih : Word -> Pt1) => fun (c : Word) =>
+      either (fun (u : Unit) => ih (wSub c 1w)) (fun (u : Unit) => x) (wEq c 0w)) l
+def hkPtApp : PtL -> PtL -> PtL :=
+  fun (a : PtL) (b : PtL) => elim (fun (k : PtL) => PtL) b (fun (x : Pt1) (t : PtL) (ih : PtL) => ptlCons x ih) a
+def hkPtSeg : PtL -> Word -> Word -> PtL :=
+  fun (l : PtL) => elim (fun (k : PtL) => Word -> Word -> PtL) (fun (a : Word) (c : Word) => ptlNil)
+    (fun (x : Pt1) (t : PtL) (ih : Word -> Word -> PtL) => fun (a : Word) (c : Word) =>
+      either (fun (u : Unit) => ih (wSub a 1w) c)
+        (fun (u : Unit) => either (fun (u1 : Unit) => ptlCons x (ih 0w (wSub c 1w))) (fun (u1 : Unit) => ptlNil) (wEq c 0w))
+        (wEq a 0w)) l
+def hkCommits : Word -> PtL -> PtL -> PtL :=
+  fun (n : Word) (q : PtL) (v : PtL) => ptlCons (hkPtAt q (wAdd n 11w)) (ptlCons (hkPtAt q 0w) (hkPtApp v
+    (ptlCons (hkPtAt q 1w) (ptlCons (hkPtAt q 2w) (ptlCons (hkPtAt q 3w) (ptlCons (hkPtAt q 6w)
+    (ptlCons (hkPtAt q 8w) (ptlCons (hkPtAt q 7w) (ptlCons (hkPtAt q 4w) (ptlCons (hkPtAt q 5w)
+    (hkPtApp (hkPtSeg q 12w (wSub n 1w))
+    (ptlCons (hkPtAt q 9w) (ptlCons (hkPtAt q 10w) (ptlCons (hkPtAt q 11w)
+    (ptlCons ptInf (ptlCons (hkPtAt q (wAdd n 12w)) ptlNil))))))))))))))))
+def hkMsmL : PtL -> FeL -> Jac1 -> Jac1 :=
+  fun (l : PtL) => elim (fun (k : PtL) => FeL -> Jac1 -> Jac1) (fun (s : FeL) (a : Jac1) => a)
+    (fun (x : Pt1) (t : PtL) (ih : FeL -> Jac1 -> Jac1) => fun (s : FeL) (a : Jac1) =>
+      hkUn Jac1 s a (fun (f : Fe) (s1 : FeL) => ih s1 (either (fun (u : Unit) => ptMadd fpMod a (ptMulC fpMod (feFromMont frMod f) x)) (fun (u : Unit) => a) (ptIsInf x)))) l
+def hkMsm : Word -> PtL -> PtL -> FeL -> Fe -> Pt1 :=
+  fun (n : Word) (q : PtL) (v : PtL) (s : FeL) (c : Fe) =>
+    ptToAffine fpMod (ptMadd fpMod (hkMsmL (hkCommits n q v) s jcInf) (ptMulC fpMod (feFromMont frMod c) g1Gen))
+-- hkP0G g p z gives 1 when p P_0 is the trace value (mod p). P_0 is hkMsm on
+-- the proof points, the key points, hkKCta of g hkFrs and hkKScal. The two
+-- decodes and the batch are under the row z (row value 0w).
+def hkVkShapeZ : Word -> HkShape := fun (z : Word) => hsRun hkFr (wSub 3w z) (hsRun hkPt 56w hsEnd)
+def hkP0G : (FeL -> FeL) -> (Pt1 -> Fe) -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  fun (g : FeL -> FeL) (p : Pt1 -> Fe) (z : Word) (d0 : Word) (d1 : Word) (d2 : Word) (d3 : Word) (d4 : Word) (d5 : Word) (d6 : Word) (d7 : Word) =>
+    hkOkF (vdThen HkDec Fe (hkDecodeAll (hkProofShape (wSub 11w z)) hkFaProof) (fun (d : HkDec) =>
+      vdThen HkDec Fe (hkDecodeAll (hkVkShapeZ z) hkFaVk) (fun (k : HkDec) =>
+      vdThen FeL Fe (hkBInv (hkDropW hkShDensK z)) (fun (v : FeL) =>
+        accept Fe (p (hkMsm (wSub 11w z) (hkPts d) (hkPts k) (hkKScal v) (hkKCta (g (hkFrs d)) v)))))))
+      (feToMont fpMod (fe d7 d6 d5 d4 d3 d2 d1 d0))
+def hkP0XV : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  hkP0G (fun (l : FeL) => l) (fun (a : Pt1) => ptX a)
+def hkP0YV : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  hkP0G (fun (l : FeL) => l) (fun (a : Pt1) => ptY a)
+def hkP0XM : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
+  fun (i : Word) => hkP0G (fun (l : FeL) => hkBump l i) (fun (a : Pt1) => ptX a)
+-- hkPtNeg a is the negation of the affine point a (y becomes p - y).
+def hkPtNeg : Pt1 -> Pt1 := fun (a : Pt1) => pt1 (ptX a) (f2FeNeg (ptY a))
+-- hkPairG g z gives 1 when the pair check of the two pairs says yes: P_0 (the
+-- hkMsm of hkP0G) with g2Gen, then P_1 (the negation of the proof point 23,
+-- the KZG quotient) with hkVkG2. The decodes and the batch are under the row z.
+def hkPairG : (FeL -> FeL) -> Word -> Nat :=
+  fun (g : FeL -> FeL) (z : Word) =>
+    hkOkD (vdThen HkDec HkDec (hkDecodeAll (hkProofShape (wSub 11w z)) hkFaProof) (fun (d : HkDec) =>
+      vdThen HkDec HkDec (hkDecodeAll (hkVkShapeZ z) hkFaVk) (fun (k : HkDec) =>
+      vdThen FeL HkDec (hkBInv (hkDropW hkShDensK z)) (fun (v : FeL) =>
+        vdCheck HkDec (pairingCheckC (plCons (hkMsm (wSub 11w z) (hkPts d) (hkPts k) (hkKScal v) (hkKCta (g (hkFrs d)) v)) g2Gen
+          (plCons (hkPtNeg (hkPtAt (hkPts d) 23w)) hkVkG2 plEnd))) badProof (accept HkDec d)))))
+def hkPairV : Word -> Nat := hkPairG (fun (l : FeL) => l)
+def hkPairM : Word -> Word -> Nat := fun (i : Word) => hkPairG (fun (l : FeL) => hkBump l i)
+-- Part C step 2: the verifier. zkAt l i is value i of l (0 after the end).
+-- zkRho r and zkNu r are rho and shplonk nu of the HkTr r (Montgomery).
+-- zkFs, zkCta, zkScal and zkCons are hkKFs, hkKCta, hkKScal and hkKCons with
+-- the challenges of r and the length n in place of the trace constants (the
+-- trace constants have n = 11). hkShR r, hkShZ r and hkShDens r are the
+-- Gemini r, the shplonk z and the batch values of r.
+def zkAt : FeL -> Word -> Fe := fun (l : FeL) (i : Word) => hkUn Fe (hkDropW l i) feZero (fun (f : Fe) (f1 : FeL) => f)
+def zkRho : HkTr -> Fe := fun (r : HkTr) => feToMont frMod (hkTrRho r)
+def zkNu : HkTr -> Fe := fun (r : HkTr) => feToMont frMod (hkTrShplonkNu r)
+def zkFs : HkTr -> Word -> FeL -> FeL -> FeL :=
+  fun (r : HkTr) (n : Word) (l : FeL) (v : FeL) => hkShFoldOn (hkShSq r) (hkMonts (hkTrUs r)) (hkDropW l (wAdd (wMul 9w n) 44w)) (hkDropW v (wAdd (wAdd n n) 3w)) (hkHorn (zkRho r) (hkDropW l (wAdd (wMul 9w n) 1w)) 42w)
+def zkCta : HkTr -> Word -> FeL -> FeL -> Fe :=
+  fun (r : HkTr) (n : Word) (l : FeL) (v : FeL) => hkShCta v (hkDropW l (wAdd (wMul 9w n) 44w)) (hkDropW l (wAdd (wMul 10w n) 44w)) (zkFs r n l v) (hkShSq r) (zkNu r)
+def zkScal : HkTr -> FeL -> FeL :=
+  fun (r : HkTr) (v : FeL) => hkShScal v (hkShSq r) (zkNu r) (zkRho r) feZero (hkShZ r)
+def zkCons : HkTr -> Word -> FeL -> FeL -> Verdict Fe :=
+  fun (r : HkTr) (n : Word) (l : FeL) (v : FeL) => hkShConsOf (hkShSgOf (hkTrUs r) v) (hkShR r) (hkMonts (hkTrUs r)) (hkDropW l (wAdd (wMul 10w n) 44w)) (zkAt l (wAdd (wMul 9w n) 43w))
+-- zkPubOk p says yes when each public input of p is less than r. zkCount p
+-- is 8 + the count of p. zkHdr k n p says yes when the key header k has the
+-- length n (header 1) and zkCount p (header 2).
+def zkPubOk : FeL -> Sum Unit Unit :=
+  fun (l : FeL) => elim (fun (k : FeL) => Sum Unit Unit) (inr unit) (fun (x : Fe) (t : FeL) (ih : Sum Unit Unit) => feAll (feEq x (feCondSub (modM frMod) x)) (fun (u : Unit) => ih)) l
+def zkCount : FeL -> Fe :=
+  fun (l : FeL) => elim (fun (k : FeL) => Fe) (fe 8w 0w 0w 0w 0w 0w 0w 0w) (fun (x : Fe) (t : FeL) (ih : Fe) => feAdd frMod ih (fe 1w 0w 0w 0w 0w 0w 0w 0w)) l
+def zkHdr : FeL -> Word -> FeL -> Sum Unit Unit :=
+  fun (k : FeL) (n : Word) (p : FeL) => feAll (feEq (feFromMont frMod (zkAt k 0w)) (fe n 0w 0w 0w 0w 0w 0w 0w)) (fun (u : Unit) => feEq (feFromMont frMod (zkAt k 1w)) (zkCount p))
+-- zkIf s k is k unit when s says yes, else reject badProof. k is a function
+-- tail: a no does not compute it.
+def zkIf : Sum Unit Unit -> (Unit -> Verdict HkDec) -> Verdict HkDec :=
+  fun (s : Sum Unit Unit) (k : Unit -> Verdict HkDec) => either (fun (u : Unit) => reject HkDec badProof) k s
+-- zkVrfF n vk p l is the decoded proof when the honk ZK verifier accepts the
+-- proof values l (length n) for the key vk and the public inputs p, else a
+-- reject. Order: decode, header and range, limbs, transcript, sumcheck,
+-- delta (its denominator is the first value of the one batch inverse),
+-- consistency with the batch inverses, MSM and the pair check.
+def zkVrfF : Word -> WLL -> FeL -> FeL -> Verdict HkDec :=
+  fun (n : Word) (vk : WLL) (p : FeL) (l : FeL) =>
+    vdThen HkDec HkDec (hkOfFes (hkProofShape n) (accept FeL l)) (fun (d : HkDec) =>
+    vdThen HkDec HkDec (hkDecodeAll hkVkShape vk) (fun (k : HkDec) =>
+    zkIf (zkHdr (hkFrs k) n p) (fun (u0 : Unit) =>
+    zkIf (zkPubOk p) (fun (u1 : Unit) =>
+    zkIf (hkLimbsZ (hkLimbs d)) (fun (u2 : Unit) =>
+    vdThen HkTr HkDec (hkTrans (kcModR (kcWll vk)) p n l) (fun (r : HkTr) =>
+    vdThen HkSr HkDec (hkSrRun r (hkFrs d)) (fun (s : HkSr) =>
+    hkUn (Verdict HkDec) (hkDeltaNd r p d) (reject HkDec badProof) (fun (nm : Fe) (t0 : FeL) =>
+    hkUn (Verdict HkDec) t0 (reject HkDec badProof) (fun (dn : Fe) (t1 : FeL) =>
+    vdThen FeL HkDec (hkBInv (flCons dn (hkShDens r))) (fun (iv : FeL) =>
+    hkUn (Verdict HkDec) iv (reject HkDec badProof) (fun (idn : Fe) (v : FeL) =>
+    vdThen Fe HkDec (hkSumLast r (feMul frMod nm idn) s) (fun (f : Fe) =>
+    vdThen Fe HkDec (zkCons r n (hkFrs d) v) (fun (c : Fe) =>
+    vdCheck HkDec (pairingCheckC (plCons (hkMsm n (hkPts d) (hkPts k) (zkScal r v) (zkCta r n (hkFrs d) v)) g2Gen
+      (plCons (hkPtNeg (hkPtAt (hkPts d) (wAdd n 12w))) hkVkG2 plEnd))) badProof (accept HkDec d))))))))))))))
+-- zkVrfG gp gl n vk pub prf is zkVrfF on gp of the public inputs and gl of
+-- the proof values (the mutant rows). zkVrfD is zkVrfG with no change.
+def zkVrfG : (FeL -> FeL) -> (FeL -> FeL) -> Word -> WLL -> WLL -> WLL -> Verdict HkDec :=
+  fun (gp : FeL -> FeL) (gl : FeL -> FeL) (n : Word) (vk : WLL) (pub : WLL) (prf : WLL) =>
+    vdThen FeL HkDec (wllFes pub) (fun (p : FeL) => vdThen FeL HkDec (wllFes prf) (fun (l : FeL) => zkVrfF n vk (gp p) (gl l)))
+def zkVrfD : Word -> WLL -> WLL -> WLL -> Verdict HkDec := zkVrfG (fun (l : FeL) => l) (fun (l : FeL) => l)
+-- zkVrf n vk pub prf says yes when the verifier accepts. zkCheck n vk pub prf
+-- d is accept d on a yes, else reject badProof.
+def zkVrf : Word -> WLL -> WLL -> WLL -> Sum Unit Unit :=
+  fun (n : Word) (vk : WLL) (pub : WLL) (prf : WLL) => elim (fun (u : Verdict HkDec) => Sum Unit Unit) (fun (d : HkDec) => inr unit) (fun (w : Reason) => inl unit) (zkVrfD n vk pub prf)
+def zkCheck : Word -> WLL -> WLL -> WLL -> Fe -> Verdict Fe :=
+  fun (n : Word) (vk : WLL) (pub : WLL) (prf : WLL) (d : Fe) => vdCheck Fe (zkVrf n vk pub prf) badProof (accept Fe d)
+-- zkShare is the share check: zkCheck with the reason badShare.
+def zkShare : Word -> WLL -> WLL -> WLL -> Fe -> Verdict Fe :=
+  fun (n : Word) (vk : WLL) (pub : WLL) (prf : WLL) (d : Fe) => vdCheck Fe (zkVrf n vk pub prf) badShare (accept Fe d)
+-- Part C step 2 rows (z is 0w). zkNat s is 1 on a yes. zkFlEq a b says yes
+-- when a and b have the same values. zkKV z gives 1 when the batch values,
+-- nu and rho of the FA transcript are the trace constants. zkScV z gives 1
+-- when zkScal on the FA transcript is hkKScal. zkHdrV z gives 1 when the FA
+-- key header has n = 11 and the FA public input count. zkFaG gp gl z is
+-- zkVrfG on the FA key, public inputs and proof: zkFaV accepts, zkFaM i
+-- changes proof value i, zkFaP i changes public input i.
+def zkNat : Sum Unit Unit -> Nat := fun (s : Sum Unit Unit) => either (fun (u : Unit) => 0) (fun (u : Unit) => 1) s
+def zkFlEq : FeL -> FeL -> Sum Unit Unit :=
+  fun (a : FeL) => elim (fun (k : FeL) => FeL -> Sum Unit Unit) (fun (b : FeL) => hkUn (Sum Unit Unit) b (inr unit) (fun (y : Fe) (t : FeL) => inl unit))
+    (fun (x : Fe) (t : FeL) (ih : FeL -> Sum Unit Unit) => fun (b : FeL) => hkUn (Sum Unit Unit) b (inl unit) (fun (y : Fe) (t1 : FeL) => feAll (feEq x y) (fun (u : Unit) => ih t1))) a
+def zkKV : Word -> Nat :=
+  fun (z : Word) => elim (fun (u : Verdict HkTr) => Nat) (fun (r : HkTr) => zkNat (feAll (zkFlEq (hkDropW (hkShDens r) z) hkShDensK) (fun (u : Unit) => feAll (feEq (zkNu r) hkKNu) (fun (u1 : Unit) => feEq (zkRho r) hkKRho)))) (fun (w : Reason) => 0) hkFaTr
+def zkScV : Word -> Nat :=
+  fun (z : Word) => elim (fun (u : Verdict HkTr) => Nat) (fun (r : HkTr) =>
+    elim (fun (u : Verdict FeL) => Nat) (fun (v : FeL) => zkNat (zkFlEq (zkScal r v) (hkKScal v))) (fun (w : Reason) => 2) (hkBInv (hkDropW hkShDensK z)))
+    (fun (w : Reason) => 0) hkFaTr
+def zkHdrV : Word -> Nat :=
+  fun (z : Word) => elim (fun (u : Verdict HkDec) => Nat) (fun (k : HkDec) => zkNat (zkHdr (hkFrs k) (wSub 11w z) (hkFes (wllFes hkFaPub)))) (fun (w : Reason) => 2) (hkDecodeAll (hkVkShapeZ z) hkFaVk)
+def zkFaG : (FeL -> FeL) -> (FeL -> FeL) -> Word -> Nat :=
+  fun (gp : FeL -> FeL) (gl : FeL -> FeL) (z : Word) => hkOkD (zkVrfG gp gl (wSub 11w z) hkFaVk hkFaPub hkFaProof)
+def zkFaV : Word -> Nat := zkFaG (fun (l : FeL) => l) (fun (l : FeL) => l)
+def zkFaM : Word -> Word -> Nat := fun (i : Word) => zkFaG (fun (l : FeL) => l) (fun (l : FeL) => hkBump l i)
+def zkFaP : Word -> Word -> Nat := fun (i : Word) => zkFaG (fun (l : FeL) => hkBump l i) (fun (l : FeL) => l)
+-- The FB rows. hkFbProof, hkFbVk and hkFbPub are the proof, the verification
+-- key and the public inputs of the FB circuit (n = 22), in the form of the
+-- FA lists. zkFbV z gives 1 when zkVrfD accepts the FB proof (row value 0w).
+def hkFbProof : WLL :=
+  wllCons (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x24858791w (wlCons 0x1d19ed66w (wlCons 0x1308322bw (wlCons 0xe530e9f7w (wlCons 0x482e7320w (wlCons 0xc40e5636w (wlCons 0xc215bf3fw (wlCons 0x4c5cd979w (
+    wlCons 0x09d4e171w (wlCons 0xd7604699w (wlCons 0x0dae352ew (wlCons 0x20a29da4w (wlCons 0x2271910ew (wlCons 0x3c404571w (wlCons 0x65891b8aw (wlCons 0xfedb13c0w (
+    wlCons 0x227b0d22w (wlCons 0x71e31c33w (wlCons 0x344e5613w (wlCons 0x9d966a23w (wlCons 0x0908f8a9w (wlCons 0x46c047dfw (wlCons 0x23a6e590w (wlCons 0xb2591d66w (
+    wlCons 0x2cdf1a51w (wlCons 0x95357850w (wlCons 0x1f568197w (wlCons 0x3abb3486w (wlCons 0xac55ddf7w (wlCons 0x6242d360w (wlCons 0xc27ea852w (wlCons 0xe00126dew (
+    wlCons 0x269e88c0w (wlCons 0x8570c8f9w (wlCons 0x2e4f5ae1w (wlCons 0x3e64a472w (wlCons 0xcae61a9ew (wlCons 0x0e87f175w (wlCons 0xfb033e9dw (wlCons 0x32187f55w (
+    wlCons 0x1ac8d068w (wlCons 0x8edfdacdw (wlCons 0x477a5ea3w (wlCons 0xe580957aw (wlCons 0x13995ab6w (wlCons 0x77fd3a7ew (wlCons 0xc1c682f8w (wlCons 0xdf9d704bw (
+    wlCons 0x13898264w (wlCons 0x79c53a9bw (wlCons 0x01e4d202w (wlCons 0xaca1374cw (wlCons 0xfd5de733w (wlCons 0x43d480e2w (wlCons 0x738ab181w (wlCons 0xfdd68a3bw (
+    wlCons 0x2abf495fw (wlCons 0xf29ce135w (wlCons 0xb2f90083w (wlCons 0xb00a0c69w (wlCons 0xf1139010w (wlCons 0x39ecb451w (wlCons 0x92ee1d58w (wlCons 0x7b1b6847w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x1b5cc0f2w (wlCons 0x25bf07e3w (wlCons 0x8f492876w (wlCons 0x92a65781w (wlCons 0x1301b082w (wlCons 0x85704c97w (wlCons 0xb20e2212w (wlCons 0x50ba049ew (
+    wlCons 0x29164c48w (wlCons 0x195a5ddew (wlCons 0xa3e77748w (wlCons 0x86fb1c6aw (wlCons 0x2fd67d77w (wlCons 0x1f8f36fdw (wlCons 0xd8287ecbw (wlCons 0xf5c3482fw (
+    wlCons 0x13f4e94aw (wlCons 0xf31025efw (wlCons 0x5e507d55w (wlCons 0x1d9ace71w (wlCons 0xd6168de5w (wlCons 0x974dfe10w (wlCons 0xe2a64fa6w (wlCons 0xb8cafe0aw (
+    wlCons 0x2a599058w (wlCons 0xae768a84w (wlCons 0x98b905d2w (wlCons 0x1cb5f6dcw (wlCons 0x98cfe4c9w (wlCons 0x48a2a61ew (wlCons 0x463fed41w (wlCons 0x4f9b287aw (
+    wlCons 0x1b8dadffw (wlCons 0x78ae16c8w (wlCons 0x53e00345w (wlCons 0x3dbb2418w (wlCons 0x802b8117w (wlCons 0xa33fa5c5w (wlCons 0x48fad947w (wlCons 0xf4cdcfc8w (
+    wlCons 0x1ae27937w (wlCons 0xa9835cc3w (wlCons 0x111fde1dw (wlCons 0x584437d0w (wlCons 0xae9ee10dw (wlCons 0x22b8e64ew (wlCons 0x123f8e82w (wlCons 0x5fb0bc6fw (
+    wlCons 0x280c3d3bw (wlCons 0x12397ff5w (wlCons 0x539335a5w (wlCons 0x466c4b23w (wlCons 0x71ca0070w (wlCons 0xbf045440w (wlCons 0xcfe912cdw (wlCons 0x67b3a161w (
+    wlCons 0x0cff8d5fw (wlCons 0xa92884bbw (wlCons 0x024e9d74w (wlCons 0x2b268117w (wlCons 0xe3f4fd3dw (wlCons 0xb3722759w (wlCons 0x6689dc21w (wlCons 0xcd0a8a26w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x1aff88fcw (wlCons 0xfba970a3w (wlCons 0x03691e07w (wlCons 0x859404aaw (wlCons 0x34056d6ew (wlCons 0xbfbea7e4w (wlCons 0x17877801w (wlCons 0xfedde1bfw (
+    wlCons 0x0976a1cdw (wlCons 0x5a32862fw (wlCons 0x4141d985w (wlCons 0x6ead7886w (wlCons 0x78211e52w (wlCons 0xffb1ece7w (wlCons 0xfe90ea12w (wlCons 0x63a91748w (
+    wlCons 0x08a168adw (wlCons 0x185f9256w (wlCons 0x3c868c9aw (wlCons 0xd7e9822ew (wlCons 0x4b6c151fw (wlCons 0x3bd0dcadw (wlCons 0xa5c43117w (wlCons 0xc364b939w (
+    wlCons 0x245f3567w (wlCons 0x2620307dw (wlCons 0xc690f392w (wlCons 0x19822fdcw (wlCons 0xb25b1525w (wlCons 0xd4d72793w (wlCons 0x4a54380bw (wlCons 0x3b5dc95ew (
+    wlCons 0x07454790w (wlCons 0x2ede22f1w (wlCons 0xba458e9fw (wlCons 0xc1a590d7w (wlCons 0x68c8bf38w (wlCons 0x955382f1w (wlCons 0xc8675f1cw (wlCons 0x579a47d0w (
+    wlCons 0x11022f67w (wlCons 0x3550ddd9w (wlCons 0xec782389w (wlCons 0x1ee8c6bbw (wlCons 0xb54a0f2cw (wlCons 0xbcc33d5fw (wlCons 0xf7cd92baw (wlCons 0x28a2ee1bw (
+    wlCons 0x01de0991w (wlCons 0x60dd1271w (wlCons 0x39e01c95w (wlCons 0x537a05b5w (wlCons 0x11127476w (wlCons 0x6b4f88baw (wlCons 0x6845b01ew (wlCons 0x817692ecw (
+    wlCons 0x276a47f6w (wlCons 0x2e44044ew (wlCons 0xe4b9a62bw (wlCons 0xde5ced39w (wlCons 0x4949c587w (wlCons 0x24db8711w (wlCons 0x48c844efw (wlCons 0xd5f5debfw wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x0199995cw (wlCons 0x2f8341e1w (wlCons 0x181dadf9w (wlCons 0xd9e0dc74w (wlCons 0x043e1b07w (wlCons 0x297649b9w (wlCons 0xafabb4e9w (wlCons 0x06a3331ew (
+    wlCons 0x1b15ba6fw (wlCons 0xe29eba69w (wlCons 0x345434abw (wlCons 0x2fb7c733w (wlCons 0xc52d5ee2w (wlCons 0x76d4fbfcw (wlCons 0xcffef345w (wlCons 0x789ffcc2w (
+    wlCons 0x2c58ae51w (wlCons 0xb5428e04w (wlCons 0x6b9d20d2w (wlCons 0x3d5fe2d6w (wlCons 0x9a69235aw (wlCons 0xfe86679fw (wlCons 0xf397357ew (wlCons 0x4b057df0w (
+    wlCons 0x1b24bba9w (wlCons 0x4c8a3cedw (wlCons 0xc013ea55w (wlCons 0x161a05bcw (wlCons 0x0cedf0a6w (wlCons 0xa207e244w (wlCons 0x718f3ce2w (wlCons 0xa438e179w (
+    wlCons 0x21ed862ew (wlCons 0x4bd9a56dw (wlCons 0x1943d740w (wlCons 0x8e91b13ew (wlCons 0x4bf3f6a6w (wlCons 0x02e15c9fw (wlCons 0xf915a906w (wlCons 0x50322d78w (
+    wlCons 0x1daefeccw (wlCons 0x653298d6w (wlCons 0x0588963bw (wlCons 0x9432b7d6w (wlCons 0x09405073w (wlCons 0xc1bdf742w (wlCons 0xabaf0663w (wlCons 0xfb32846cw (
+    wlCons 0x041dd33dw (wlCons 0x057442b7w (wlCons 0xcd4b826bw (wlCons 0x0d95acb9w (wlCons 0x5a68eedcw (wlCons 0x956b7e22w (wlCons 0xbf23971cw (wlCons 0x5ccc1fe9w (
+    wlCons 0x22e6d114w (wlCons 0x76b1aafew (wlCons 0x74d26732w (wlCons 0xbb15d173w (wlCons 0x80dee087w (wlCons 0x0b7c6df4w (wlCons 0x18b919f2w (wlCons 0x172dc8b7w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x0911ce0cw (wlCons 0xf971131dw (wlCons 0xdf75626bw (wlCons 0xae61c499w (wlCons 0x22702015w (wlCons 0x5e0c3fc1w (wlCons 0x9d73d0baw (wlCons 0xba98daccw (
+    wlCons 0x2f06a595w (wlCons 0xdff40ba7w (wlCons 0xde04f14bw (wlCons 0xb9a673f8w (wlCons 0xd27e6bbcw (wlCons 0x22d03178w (wlCons 0x08198024w (wlCons 0x23b62555w (
+    wlCons 0x20c2f9c5w (wlCons 0x35f3d424w (wlCons 0x78071adbw (wlCons 0x59334ccaw (wlCons 0x5a1e3dadw (wlCons 0xf73ed418w (wlCons 0x8c561deaw (wlCons 0x54be013cw (
+    wlCons 0x06ea4603w (wlCons 0x134a3ea6w (wlCons 0x820fff0fw (wlCons 0xe23c6921w (wlCons 0x656b4c55w (wlCons 0xfdde7bf2w (wlCons 0xecdb376cw (wlCons 0x7ac68ecew (
+    wlCons 0x0e12f9a2w (wlCons 0x8e412167w (wlCons 0x4a8c9f19w (wlCons 0xfefeec67w (wlCons 0x885af34aw (wlCons 0xf91dfd61w (wlCons 0x45b00d8cw (wlCons 0x2413d9d1w (
+    wlCons 0x0eede9b5w (wlCons 0xc5c750cdw (wlCons 0xa531cd79w (wlCons 0xa7fa4a8ew (wlCons 0xf95cab2bw (wlCons 0xf17eba03w (wlCons 0x0b5243fcw (wlCons 0x8e1d53f8w (
+    wlCons 0x168037bcw (wlCons 0x29ad492cw (wlCons 0x653c7139w (wlCons 0xb22d9e17w (wlCons 0xa3b8afa8w (wlCons 0x102788a5w (wlCons 0x3857ba36w (wlCons 0xa4787952w (
+    wlCons 0x01f9e5ecw (wlCons 0xf6941b70w (wlCons 0x2c0d20dbw (wlCons 0x1445e128w (wlCons 0x0065491ew (wlCons 0x71c4d8dcw (wlCons 0xb8f11f2aw (wlCons 0x2c24886fw wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x2603c053w (wlCons 0x0999acbfw (wlCons 0x99961438w (wlCons 0x4a69f04aw (wlCons 0x6a88bc50w (wlCons 0x7d594e1fw (wlCons 0x9ed393f6w (wlCons 0x18a876c6w (
+    wlCons 0x0b16d237w (wlCons 0x2c5919bfw (wlCons 0xb6518de7w (wlCons 0x39b2c85ew (wlCons 0x1fb80c0aw (wlCons 0x43770e06w (wlCons 0xd8f86ec1w (wlCons 0xdca8e045w (
+    wlCons 0x1bc1ad06w (wlCons 0x48702b8dw (wlCons 0x386e22a7w (wlCons 0x5acfc668w (wlCons 0x935421f4w (wlCons 0x13c56979w (wlCons 0xa4c8c36fw (wlCons 0xe809ca93w (
+    wlCons 0x24eeeea6w (wlCons 0x4cdb0834w (wlCons 0xf1c80aabw (wlCons 0x05a8b67aw (wlCons 0x0ea83d44w (wlCons 0xc90ea345w (wlCons 0x5fd21193w (wlCons 0x504fe1c5w (
+    wlCons 0x03dd6d1ew (wlCons 0xf0fbf0c3w (wlCons 0x46af7b03w (wlCons 0x5b9f8773w (wlCons 0xb843adf1w (wlCons 0x36d60ed2w (wlCons 0xe56ba41ew (wlCons 0xb910e2c8w (
+    wlCons 0x0c8dd5d1w (wlCons 0x386b3760w (wlCons 0xa9f99e59w (wlCons 0xbe4aca27w (wlCons 0xa989735ew (wlCons 0x5f8e0e65w (wlCons 0xec6a528bw (wlCons 0xd99b0d18w (
+    wlCons 0x10e74995w (wlCons 0x140d4444w (wlCons 0x74bac291w (wlCons 0x9b3c7a62w (wlCons 0x9b40e240w (wlCons 0x96220b0dw (wlCons 0x249cf2acw (wlCons 0xf346ec88w (
+    wlCons 0x2d0f947aw (wlCons 0x8b400e88w (wlCons 0xf6c91772w (wlCons 0xd6b04968w (wlCons 0xf9cfa2a9w (wlCons 0x982d7d4bw (wlCons 0xb105788ew (wlCons 0x00a6d0bbw wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x1d1b5cedw (wlCons 0xf6042c91w (wlCons 0x51307134w (wlCons 0x30678fc2w (wlCons 0x737207d8w (wlCons 0x01148b05w (wlCons 0xa443ad7bw (wlCons 0xdd4c97baw (
+    wlCons 0x281b49caw (wlCons 0x7fa6c226w (wlCons 0xc3495380w (wlCons 0x5394a5e4w (wlCons 0x967e2621w (wlCons 0xd51ad534w (wlCons 0x06d5689bw (wlCons 0x0cc69e51w (
+    wlCons 0x2a72e013w (wlCons 0x83b9380ew (wlCons 0x4c7e5d3bw (wlCons 0xf46cfe29w (wlCons 0xa7723d09w (wlCons 0x63be7ebaw (wlCons 0x8dcb8facw (wlCons 0xc4885c5aw (
+    wlCons 0x1f16535ew (wlCons 0xa4dc26e4w (wlCons 0x5f3ab4fcw (wlCons 0x8101388cw (wlCons 0xf3730ab9w (wlCons 0x1f03dcffw (wlCons 0x268afec1w (wlCons 0x60cc4fa8w (
+    wlCons 0x111e3866w (wlCons 0x52c18733w (wlCons 0x347de529w (wlCons 0xf550dea7w (wlCons 0x8c9bc68ew (wlCons 0x0b3080ebw (wlCons 0xc07b9247w (wlCons 0x5de645b3w (
+    wlCons 0x01b2e139w (wlCons 0xa31af9c0w (wlCons 0x6f050287w (wlCons 0x1474a09dw (wlCons 0x16876680w (wlCons 0xc8a58b42w (wlCons 0xf1f44634w (wlCons 0x974cb755w (
+    wlCons 0x03f219fbw (wlCons 0x690807c8w (wlCons 0x523a09e3w (wlCons 0xf93da26cw (wlCons 0x217f16f6w (wlCons 0xc8b7d285w (wlCons 0x4fe8796fw (wlCons 0xf518caf0w (
+    wlCons 0x07943f8fw (wlCons 0xc56e3bbfw (wlCons 0x466ad7few (wlCons 0x04897831w (wlCons 0xe56192cew (wlCons 0x402e1ca8w (wlCons 0xb41c5c19w (wlCons 0xe64d5ddbw wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x1003917aw (wlCons 0xfd535ea3w (wlCons 0xd970d04aw (wlCons 0x42c061b3w (wlCons 0xb07292c1w (wlCons 0x2c63e200w (wlCons 0xf82c08edw (wlCons 0x482848f1w (
+    wlCons 0x015e6271w (wlCons 0xccdd9798w (wlCons 0x1ce551c9w (wlCons 0x627b229bw (wlCons 0xd36c7c0aw (wlCons 0x66784bc3w (wlCons 0xb926ae04w (wlCons 0x05013827w (
+    wlCons 0x15173b96w (wlCons 0xcb2a2f90w (wlCons 0x1fcd317dw (wlCons 0xab700ba8w (wlCons 0x71d1c7cfw (wlCons 0x3223d8f4w (wlCons 0x3d117081w (wlCons 0x1311696fw (
+    wlCons 0x0d3b33e2w (wlCons 0x9669d943w (wlCons 0xf9320d23w (wlCons 0x9e685fabw (wlCons 0xc8be1f4dw (wlCons 0x28cfeccfw (wlCons 0xae34a2few (wlCons 0x9dad3936w (
+    wlCons 0x136c8093w (wlCons 0x194a26fcw (wlCons 0x69eb7b95w (wlCons 0xad968847w (wlCons 0x01a48e62w (wlCons 0xe7e775bcw (wlCons 0x199771d3w (wlCons 0xd5992da8w (
+    wlCons 0x0212757cw (wlCons 0xf80940f1w (wlCons 0xe3494be5w (wlCons 0xed618525w (wlCons 0xc8c256aew (wlCons 0x8e0e4f0cw (wlCons 0x8ac39ee0w (wlCons 0x449b82dcw (
+    wlCons 0x2a1a5db9w (wlCons 0xbebb311fw (wlCons 0x386c60c7w (wlCons 0xe507b299w (wlCons 0x2506b93aw (wlCons 0xbe0164fcw (wlCons 0xa9665552w (wlCons 0xd6e5e9c0w (
+    wlCons 0x0321ef43w (wlCons 0xd8bf16ffw (wlCons 0x1b43da1ew (wlCons 0xf820501ew (wlCons 0x1cb5ee56w (wlCons 0x0cad7091w (wlCons 0xc32b643ew (wlCons 0x909e4e26w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x078ed924w (wlCons 0x04676f95w (wlCons 0x51e60446w (wlCons 0xa1433781w (wlCons 0x396ea929w (wlCons 0xdb3d1932w (wlCons 0x150d6383w (wlCons 0x10c9ea54w (
+    wlCons 0x06578beew (wlCons 0xc8841216w (wlCons 0xaaa4e1ffw (wlCons 0x85760f9dw (wlCons 0x505e61a8w (wlCons 0x29b8e604w (wlCons 0xe4963684w (wlCons 0x6a9ea189w (
+    wlCons 0x069ce7few (wlCons 0x2d0d0f0cw (wlCons 0x79c024aaw (wlCons 0x524f4defw (wlCons 0xa0370297w (wlCons 0x08b24351w (wlCons 0xa448f36bw (wlCons 0xa008d251w (
+    wlCons 0x1253d903w (wlCons 0xa8fcffcaw (wlCons 0xe0ec7d63w (wlCons 0xd10f7977w (wlCons 0xac5e9039w (wlCons 0x5613a9f2w (wlCons 0x13a9f686w (wlCons 0x204de6e5w (
+    wlCons 0x258b950aw (wlCons 0xc85acbadw (wlCons 0x527ecf45w (wlCons 0x65b89abew (wlCons 0x70405411w (wlCons 0xd4249bedw (wlCons 0x45cf2087w (wlCons 0x05f9f4c4w (
+    wlCons 0x27f59dafw (wlCons 0x2aabb174w (wlCons 0x892213c9w (wlCons 0x010cf868w (wlCons 0x330400dfw (wlCons 0xe3ef434cw (wlCons 0xd7a222abw (wlCons 0x6bbe76fcw (
+    wlCons 0x168ed923w (wlCons 0xc8bf88a7w (wlCons 0x8ad91744w (wlCons 0xdcbdb89bw (wlCons 0xfa65ce87w (wlCons 0x900b504cw (wlCons 0x58358dd6w (wlCons 0xe045ce8ew (
+    wlCons 0x10197294w (wlCons 0x6fec34b0w (wlCons 0xdb7ef344w (wlCons 0x0f7455ddw (wlCons 0x56d93fefw (wlCons 0x1eff5c35w (wlCons 0xf3a02b62w (wlCons 0x3ec94d61w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x1188f47cw (wlCons 0xe16a93e2w (wlCons 0x66ecc494w (wlCons 0xc413cac8w (wlCons 0x7fe2f1eaw (wlCons 0x6e729269w (wlCons 0xced32e7dw (wlCons 0x8131f3cfw (
+    wlCons 0x25caa147w (wlCons 0xf06f6f9bw (wlCons 0x23b08742w (wlCons 0x1c9f4d1cw (wlCons 0xa4cf3792w (wlCons 0x9bc58afdw (wlCons 0x4e8d816cw (wlCons 0xabcb94c9w (
+    wlCons 0x2ee11850w (wlCons 0x1a28c522w (wlCons 0x210e0838w (wlCons 0x1d306165w (wlCons 0xd17905e6w (wlCons 0xaa7caba3w (wlCons 0x82152f23w (wlCons 0xce9e5e65w (
+    wlCons 0x05efb26bw (wlCons 0x70a4faa8w (wlCons 0x20d2838cw (wlCons 0x66437f89w (wlCons 0x19e707c6w (wlCons 0xa4c27d36w (wlCons 0x4f09544fw (wlCons 0x09737da8w (
+    wlCons 0x0992301ew (wlCons 0xfeae06daw (wlCons 0xe5c94362w (wlCons 0x2fe8ed2bw (wlCons 0x0bb38f80w (wlCons 0x65f5325dw (wlCons 0x7f009fc7w (wlCons 0x73cb7051w (
+    wlCons 0x131bf899w (wlCons 0xe1515e56w (wlCons 0x2c1e04b7w (wlCons 0x221e684dw (wlCons 0x9c6ae4a2w (wlCons 0x85ebb45ew (wlCons 0x15e20cc7w (wlCons 0x5b95e64bw (
+    wlCons 0x09abe794w (wlCons 0x5082ab18w (wlCons 0xf619f8d1w (wlCons 0xa762129ew (wlCons 0x26a46d40w (wlCons 0xb33b3384w (wlCons 0x2265a9adw (wlCons 0xd92cb14fw (
+    wlCons 0x06ed689cw (wlCons 0xf1270032w (wlCons 0x9049aea0w (wlCons 0x81d7579dw (wlCons 0x2e3f5644w (wlCons 0x4c6bdfa8w (wlCons 0xa200c183w (wlCons 0xf95bf20aw wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x197ef8e5w (wlCons 0x4979a3efw (wlCons 0x454dd213w (wlCons 0xfb9be6ccw (wlCons 0x2facdc96w (wlCons 0x6412344dw (wlCons 0x2687ce48w (wlCons 0x9e8435f2w (
+    wlCons 0x0211dfb8w (wlCons 0xaf78b729w (wlCons 0x041579a3w (wlCons 0x6e8a60cew (wlCons 0x3cb0f998w (wlCons 0x7c43d94cw (wlCons 0xa1094c42w (wlCons 0x8848d6ebw (
+    wlCons 0x2ebf7293w (wlCons 0xdcce5c7aw (wlCons 0x4f536d3aw (wlCons 0xe4437741w (wlCons 0x4d0a853ew (wlCons 0x3c651adew (wlCons 0x120060a0w (wlCons 0x78c1bac1w (
+    wlCons 0x1349d2a8w (wlCons 0x71b14e99w (wlCons 0x94bc7377w (wlCons 0x29457565w (wlCons 0x7f6a8fd9w (wlCons 0x44583f4cw (wlCons 0xe770ae5bw (wlCons 0x0d5c146ew (
+    wlCons 0x2b7aa537w (wlCons 0x483889ecw (wlCons 0xd8958a36w (wlCons 0xd09303c8w (wlCons 0xfec552b4w (wlCons 0xb696befbw (wlCons 0x44ac277bw (wlCons 0x09c32984w (
+    wlCons 0x2eaf3cbaw (wlCons 0xa6157226w (wlCons 0x3831b89dw (wlCons 0x881011e1w (wlCons 0x12c16461w (wlCons 0x6a1568aaw (wlCons 0xc76f1177w (wlCons 0x55780af4w (
+    wlCons 0x045da3ccw (wlCons 0x683988c5w (wlCons 0xa8f5f99fw (wlCons 0x6f4707c1w (wlCons 0x528269b8w (wlCons 0x0da7bd75w (wlCons 0x2c832baew (wlCons 0xd4b2619aw (
+    wlCons 0x185dcbadw (wlCons 0x022790faw (wlCons 0xa2c3b6d9w (wlCons 0x9b61a6ebw (wlCons 0xa7888b54w (wlCons 0x5992d52aw (wlCons 0x2e2f202cw (wlCons 0xa132b75bw wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x2dc193fbw (wlCons 0x5ff4ef09w (wlCons 0x363244bbw (wlCons 0xf77faad4w (wlCons 0x2efbca91w (wlCons 0x8908dc1bw (wlCons 0x19e6c4a9w (wlCons 0xaf97c34ew (
+    wlCons 0x25002c8cw (wlCons 0x1c3d11ebw (wlCons 0xfa9710ecw (wlCons 0x9d4b1785w (wlCons 0x516e2a2ew (wlCons 0xf09a9eb0w (wlCons 0x94ebf7c0w (wlCons 0x19a45e7cw (
+    wlCons 0x0f698a68w (wlCons 0x3087a5ccw (wlCons 0x5f76e551w (wlCons 0xd7a47654w (wlCons 0xeb401c09w (wlCons 0xaea14b99w (wlCons 0xf89f2111w (wlCons 0x0a375ec1w (
+    wlCons 0x255270e5w (wlCons 0xbfb0fec2w (wlCons 0x6c01449fw (wlCons 0xecffaccew (wlCons 0x6629fd79w (wlCons 0x5d07fc2cw (wlCons 0x0721bd46w (wlCons 0x0142f086w (
+    wlCons 0x272f6692w (wlCons 0x30a45a6aw (wlCons 0xd2dbdf14w (wlCons 0x46b4d0c9w (wlCons 0x9e191b3bw (wlCons 0x1a7238b8w (wlCons 0xddfe3bb4w (wlCons 0xc78518aaw (
+    wlCons 0x21007299w (wlCons 0x4f51d54aw (wlCons 0x3a767ce4w (wlCons 0x4663081bw (wlCons 0x1d60f670w (wlCons 0xc8dac808w (wlCons 0x0dbff22aw (wlCons 0xff99604cw (
+    wlCons 0x24b46475w (wlCons 0x13d9a28dw (wlCons 0xeb57c900w (wlCons 0xe4eb54cfw (wlCons 0x9062f23dw (wlCons 0x16635e78w (wlCons 0xfcc380b6w (wlCons 0x28a427cbw (
+    wlCons 0x0e2c7b04w (wlCons 0x16ddb60cw (wlCons 0x5956a1baw (wlCons 0x3ea2b8d0w (wlCons 0x14d4a28dw (wlCons 0x41a96371w (wlCons 0xa9e8af47w (wlCons 0xdc95417cw wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x13bf2c3cw (wlCons 0x5c1829eaw (wlCons 0xff45377fw (wlCons 0x5350bf3fw (wlCons 0x103c3837w (wlCons 0xeb48aebcw (wlCons 0xa65625f5w (wlCons 0xe706e405w (
+    wlCons 0x0ab243f1w (wlCons 0x1c1246a0w (wlCons 0x06f9421cw (wlCons 0xc9bbeab0w (wlCons 0x4fda4074w (wlCons 0xa0898013w (wlCons 0x19a02cfdw (wlCons 0xaddd84dew (
+    wlCons 0x269e78f1w (wlCons 0x9b4f4cc7w (wlCons 0x9b8193acw (wlCons 0x1fbc66few (wlCons 0x12e45296w (wlCons 0x02552f24w (wlCons 0x5b0c7ac3w (wlCons 0x5c94c45dw (
+    wlCons 0x0ebb492dw (wlCons 0x3a8c21ddw (wlCons 0xc17dfb06w (wlCons 0x56c1aaecw (wlCons 0xa1d35565w (wlCons 0x2681c807w (wlCons 0x7608e0b0w (wlCons 0x422dd80bw (
+    wlCons 0x1abc802dw (wlCons 0xa71a7516w (wlCons 0xd9c24b43w (wlCons 0xec0a2fb0w (wlCons 0x5367b0fdw (wlCons 0xe7dd4f36w (wlCons 0xf28463baw (wlCons 0x8e90980aw (
+    wlCons 0x1896d9b4w (wlCons 0x86f14ce7w (wlCons 0xbdd19486w (wlCons 0x489ab142w (wlCons 0xbf1fd92fw (wlCons 0x40728e47w (wlCons 0x492c40f6w (wlCons 0x81de039fw (
+    wlCons 0x2ba6bbc7w (wlCons 0xc5d2bc67w (wlCons 0x85d4fb46w (wlCons 0x2a52edc9w (wlCons 0xffe87d06w (wlCons 0x6c66b1c2w (wlCons 0xfd92fe35w (wlCons 0x0fec5650w (
+    wlCons 0x160bafefw (wlCons 0xf9695c34w (wlCons 0x5f6b326aw (wlCons 0xae9cb1dfw (wlCons 0xeaede492w (wlCons 0x7d447489w (wlCons 0x33fa8f2dw (wlCons 0xa44e4732w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x02da27e9w (wlCons 0xa657d8edw (wlCons 0xb77992b9w (wlCons 0xf87987d7w (wlCons 0x5e2bc2b7w (wlCons 0x450830e8w (wlCons 0xb792b918w (wlCons 0x6d2cdc37w (
+    wlCons 0x1050aabcw (wlCons 0x83412583w (wlCons 0xd2c1cc36w (wlCons 0x51bbebe7w (wlCons 0x1055ebadw (wlCons 0xdc2a9132w (wlCons 0x891baa93w (wlCons 0x17835aa4w (
+    wlCons 0x1f2105acw (wlCons 0x24130a66w (wlCons 0x8517d9few (wlCons 0x16400899w (wlCons 0x65ce5254w (wlCons 0x5634a417w (wlCons 0xc4a37cd6w (wlCons 0x3a173d57w (
+    wlCons 0x26a519f8w (wlCons 0x43730b71w (wlCons 0xf57ac4b1w (wlCons 0xe80ef879w (wlCons 0xe2d133f8w (wlCons 0x1c5271dew (wlCons 0x217b453bw (wlCons 0x76e2f471w (
+    wlCons 0x16f5c899w (wlCons 0xe14a7a93w (wlCons 0x30761943w (wlCons 0xc846c900w (wlCons 0x1aa35cb9w (wlCons 0x42aff89ew (wlCons 0x35fd67b4w (wlCons 0x28e89d0bw (
+    wlCons 0x0cce0c23w (wlCons 0xfae1c64cw (wlCons 0x4dad9820w (wlCons 0xfa2bb962w (wlCons 0x20a80f6dw (wlCons 0xc92abaa9w (wlCons 0x0a4df62dw (wlCons 0x70007c5dw (
+    wlCons 0x03b582dfw (wlCons 0x532c68cbw (wlCons 0x7b4b6ad2w (wlCons 0x4741c529w (wlCons 0xad0a966fw (wlCons 0x85cfbeb5w (wlCons 0xb858d71ew (wlCons 0x4d954480w (
+    wlCons 0x0376d98cw (wlCons 0x6e073affw (wlCons 0x0e48034bw (wlCons 0xd43315d6w (wlCons 0x0329a811w (wlCons 0xd7517cd7w (wlCons 0x3e181823w (wlCons 0xa6bf3b2fw wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x07155177w (wlCons 0x7ada89abw (wlCons 0x081b7c1bw (wlCons 0x751f09b3w (wlCons 0xf896ba42w (wlCons 0xe0d41cc1w (wlCons 0x1167cc54w (wlCons 0xb220cda5w (
+    wlCons 0x17621572w (wlCons 0xc8d89cb2w (wlCons 0x1156d8a7w (wlCons 0xefa991bew (wlCons 0x63276fe8w (wlCons 0x4dee5524w (wlCons 0xe369d72cw (wlCons 0x025a6af9w (
+    wlCons 0x1c2296eew (wlCons 0xa4dc2869w (wlCons 0xd37ba91ew (wlCons 0x2289d0c5w (wlCons 0x3cf379a7w (wlCons 0xbd472194w (wlCons 0x168e6959w (wlCons 0xd0c85cd4w (
+    wlCons 0x05211bfdw (wlCons 0x78884ed1w (wlCons 0x071115ecw (wlCons 0x51cfa430w (wlCons 0xf8c0ab36w (wlCons 0x5ca5ad36w (wlCons 0xf3624471w (wlCons 0xf62cdd1cw (
+    wlCons 0x08cd10dbw (wlCons 0xd0d9dbcew (wlCons 0x2cfe36a3w (wlCons 0x315b2573w (wlCons 0x5396e7bew (wlCons 0x11aa5467w (wlCons 0x3303091bw (wlCons 0xc65dac11w (
+    wlCons 0x098f0258w (wlCons 0x789f9a97w (wlCons 0xe08a13c5w (wlCons 0xc42ffbe7w (wlCons 0xb1786209w (wlCons 0xe007f7bdw (wlCons 0x47ea4fc5w (wlCons 0x76783949w (
+    wlCons 0x1906e38bw (wlCons 0x4a813381w (wlCons 0x0bd5eee3w (wlCons 0x186801bcw (wlCons 0x7dc16469w (wlCons 0xf11bc570w (wlCons 0xf58dc2e7w (wlCons 0x9ae8ea72w (
+    wlCons 0x183f238dw (wlCons 0x3a1ee941w (wlCons 0xe6076d85w (wlCons 0xf5ea10f5w (wlCons 0x61f43446w (wlCons 0x60b6f78ew (wlCons 0xa908b9fcw (wlCons 0x066b5d26w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x2a7920eew (wlCons 0x627deea2w (wlCons 0x32aed1c2w (wlCons 0xb6a72433w (wlCons 0xac73308bw (wlCons 0xc4d5b986w (wlCons 0xf8403e83w (wlCons 0xc66b38d1w (
+    wlCons 0x1a93630aw (wlCons 0x9e4373dew (wlCons 0x42f4e4d7w (wlCons 0x8704b740w (wlCons 0xf4bb8676w (wlCons 0x6d994718w (wlCons 0x6248be74w (wlCons 0xbfa6d64aw (
+    wlCons 0x0aa3e80bw (wlCons 0xe15d59ccw (wlCons 0x5d8f1771w (wlCons 0x502f810dw (wlCons 0x3e9a41a1w (wlCons 0x83ef4456w (wlCons 0xfb028ec2w (wlCons 0x89c13d25w (
+    wlCons 0x05e9101aw (wlCons 0x29c4e354w (wlCons 0x8c033feew (wlCons 0x5ae578cdw (wlCons 0x3f547badw (wlCons 0x63a6bfa9w (wlCons 0xb5191913w (wlCons 0x9bbe9246w (
+    wlCons 0x0faac59aw (wlCons 0x47c3015fw (wlCons 0xee058288w (wlCons 0xf8fcedcfw (wlCons 0x3bd66926w (wlCons 0xb397d3a7w (wlCons 0xe8d6217fw (wlCons 0x5386a0c3w (
+    wlCons 0x07e8c8eew (wlCons 0x069b56abw (wlCons 0xa61edf03w (wlCons 0xaac220b5w (wlCons 0x873e0e34w (wlCons 0xde5d1448w (wlCons 0x869b4ee2w (wlCons 0x0ce7c72fw (
+    wlCons 0x2ea3684cw (wlCons 0xc366fc67w (wlCons 0x9b44da40w (wlCons 0x5c73386ew (wlCons 0x136f6851w (wlCons 0x6c13a8b7w (wlCons 0xd8ad4c5dw (wlCons 0x70f73d95w (
+    wlCons 0x1d1bd9b3w (wlCons 0xd880dc27w (wlCons 0xc3ffa56bw (wlCons 0xd59b3a2aw (wlCons 0x310a2f6aw (wlCons 0x7413a34dw (wlCons 0xc04bb375w (wlCons 0x7a80115aw wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x27b3e651w (wlCons 0xc3a211cfw (wlCons 0xea0b29acw (wlCons 0x6094670dw (wlCons 0xe05bb36fw (wlCons 0xfecb1e7dw (wlCons 0x2ff9e8a4w (wlCons 0xac0d89c9w (
+    wlCons 0x10f645acw (wlCons 0x565bece1w (wlCons 0xf7749fe4w (wlCons 0x72ecc78bw (wlCons 0x42caea0ew (wlCons 0x5789b7b6w (wlCons 0xf15a22d2w (wlCons 0x5052ba0ew (
+    wlCons 0x0ba1191dw (wlCons 0x514d3985w (wlCons 0x54b18051w (wlCons 0x4a6a2f42w (wlCons 0xbddc5d3ew (wlCons 0x73b985abw (wlCons 0xa5b9d505w (wlCons 0xdef6fce3w (
+    wlCons 0x1325bcbdw (wlCons 0x6be7b961w (wlCons 0x9e993b0bw (wlCons 0x801fd392w (wlCons 0xe9a5496dw (wlCons 0xa3757ed6w (wlCons 0x020435fcw (wlCons 0xbeded261w (
+    wlCons 0x2da8b2a0w (wlCons 0x4390e3bcw (wlCons 0x334633acw (wlCons 0xfe2d6c22w (wlCons 0x8fdd704dw (wlCons 0x51163178w (wlCons 0x87ab18d3w (wlCons 0xa3161bbdw (
+    wlCons 0x2765cc6bw (wlCons 0x5275890dw (wlCons 0x740851f8w (wlCons 0xcc7a9f5fw (wlCons 0xd46a00c7w (wlCons 0x7022d9d0w (wlCons 0x2a6bbc71w (wlCons 0x63841744w (
+    wlCons 0x2d7b8a40w (wlCons 0xb76e9fb5w (wlCons 0x5b083752w (wlCons 0x008f30bfw (wlCons 0x81b027d2w (wlCons 0x0410a437w (wlCons 0x2425e144w (wlCons 0xefc2f344w (
+    wlCons 0x0b2f4be8w (wlCons 0x990a21a7w (wlCons 0xe82cd253w (wlCons 0x476ee6afw (wlCons 0xf68edb16w (wlCons 0x14176d53w (wlCons 0x1b5002fdw (wlCons 0xb8c7450cw wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x232c2826w (wlCons 0x62401652w (wlCons 0x959c698dw (wlCons 0x0dd666b5w (wlCons 0xb7787413w (wlCons 0x93f57607w (wlCons 0xaa27c008w (wlCons 0xfd692c3dw (
+    wlCons 0x130f7c07w (wlCons 0xed675f7dw (wlCons 0x4deaeca7w (wlCons 0x61963052w (wlCons 0xffcb0395w (wlCons 0x7bcf1fcaw (wlCons 0x8c430844w (wlCons 0x64c27754w (
+    wlCons 0x1fbe313cw (wlCons 0xf6d88d5fw (wlCons 0x4d2ca594w (wlCons 0xd53fad90w (wlCons 0x0aee5ff2w (wlCons 0x199c9df6w (wlCons 0xcc31264fw (wlCons 0x2f0e6bc2w (
+    wlCons 0x0a28d402w (wlCons 0x6b3c619bw (wlCons 0x32de72daw (wlCons 0x2a1da538w (wlCons 0xc494bf62w (wlCons 0x45ce46dcw (wlCons 0x763b0c16w (wlCons 0x7a301db3w (
+    wlCons 0x2e8ad696w (wlCons 0x5e68ddcew (wlCons 0x37f22e6dw (wlCons 0xd2efbc7fw (wlCons 0xa1914c3cw (wlCons 0x91372623w (wlCons 0x1d506ae7w (wlCons 0x320e1ce1w (
+    wlCons 0x2ae89759w (wlCons 0x6adf225aw (wlCons 0x27fc1f31w (wlCons 0x5cbdfb92w (wlCons 0xbea44370w (wlCons 0xaa054732w (wlCons 0x74e8974aw (wlCons 0x4265987dw (
+    wlCons 0x1de069acw (wlCons 0x4193ac94w (wlCons 0x9c4763cbw (wlCons 0xbd96beacw (wlCons 0x55cd2a32w (wlCons 0x99762e70w (wlCons 0x2ebc5050w (wlCons 0xa4e7a2f5w (
+    wlCons 0x04a83ad3w (wlCons 0x5523e513w (wlCons 0xe9a64cebw (wlCons 0x697f0e03w (wlCons 0x2f3d060dw (wlCons 0x357ca308w (wlCons 0xbccaf0a1w (wlCons 0x08e7bad8w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x20429d21w (wlCons 0xc7117c6fw (wlCons 0x65321abdw (wlCons 0xcd9f8c14w (wlCons 0xcc06d6f2w (wlCons 0x86874495w (wlCons 0x3f1412c8w (wlCons 0x5dbcecb7w (
+    wlCons 0x137dc305w (wlCons 0x4ab08558w (wlCons 0x088330cew (wlCons 0x5eaddd42w (wlCons 0x39ae7952w (wlCons 0x3cc378cew (wlCons 0x386b0143w (wlCons 0x6e847666w (
+    wlCons 0x12b243e5w (wlCons 0x3d647740w (wlCons 0xc96490acw (wlCons 0x09fef6d9w (wlCons 0xcbb834e6w (wlCons 0x179ec77dw (wlCons 0x04738380w (wlCons 0x9f8e5375w (
+    wlCons 0x0f50e876w (wlCons 0x76317d8bw (wlCons 0x61debd8dw (wlCons 0xa0704a80w (wlCons 0xe1db7576w (wlCons 0x766b337ew (wlCons 0xe5793f5fw (wlCons 0x72480ab8w (
+    wlCons 0x13429e30w (wlCons 0xc1b85fa1w (wlCons 0xf0460191w (wlCons 0x1824f446w (wlCons 0x8593384bw (wlCons 0xf885141aw (wlCons 0xdb3b7bfaw (wlCons 0x86058a5ew (
+    wlCons 0x017d84e4w (wlCons 0x6bda7e3bw (wlCons 0xa9bf1e77w (wlCons 0x1a1b2404w (wlCons 0xe5a666bfw (wlCons 0x6ef5a77cw (wlCons 0xa72b691aw (wlCons 0xbe50c691w (
+    wlCons 0x1329d6a9w (wlCons 0x0401c2c5w (wlCons 0x379ed3acw (wlCons 0x8b84dcf8w (wlCons 0x8a093637w (wlCons 0x3113b3a9w (wlCons 0xc6c3c8bfw (wlCons 0x0281e0a1w (
+    wlCons 0x1adbb95cw (wlCons 0xcb9069afw (wlCons 0xc0e150cew (wlCons 0x96f8d16cw (wlCons 0xad85a4aaw (wlCons 0x0da5298bw (wlCons 0x95a27fc5w (wlCons 0xfcc3dc76w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x0083e891w (wlCons 0xd6680106w (wlCons 0xf0b27b8cw (wlCons 0xa6c9daf1w (wlCons 0xe1b8df2ew (wlCons 0x13ff6d6cw (wlCons 0xcd9535c8w (wlCons 0x0a8fb7afw (
+    wlCons 0x13323a67w (wlCons 0x17009198w (wlCons 0x2ac4aa30w (wlCons 0x5a6e0941w (wlCons 0x8ca68ec2w (wlCons 0x8225d9d9w (wlCons 0x54e6f7e4w (wlCons 0xa205b7dew (
+    wlCons 0x16abbfcdw (wlCons 0x18ad145fw (wlCons 0x00cc9701w (wlCons 0x2f3babd8w (wlCons 0xa14ac569w (wlCons 0x11da1d07w (wlCons 0x77454a41w (wlCons 0x6dd36831w (
+    wlCons 0x0a2764b9w (wlCons 0xd0a319bfw (wlCons 0xa8a3f15bw (wlCons 0xff0d9d03w (wlCons 0xa585f71dw (wlCons 0x7c18cdacw (wlCons 0xa1a14dbcw (wlCons 0xa319a243w (
+    wlCons 0x0ae1f749w (wlCons 0x013e60fdw (wlCons 0xe95e8140w (wlCons 0x9b735c4aw (wlCons 0xc04adab3w (wlCons 0xfc207e67w (wlCons 0xdc57aff9w (wlCons 0x26be64fbw (
+    wlCons 0x003b5c94w (wlCons 0x6ab8ed01w (wlCons 0x349f62f2w (wlCons 0x4185135bw (wlCons 0xa15c18f5w (wlCons 0x3e3b39b1w (wlCons 0x450eada0w (wlCons 0x431678c4w (
+    wlCons 0x2db83a5aw (wlCons 0xa22c994aw (wlCons 0x14a308a7w (wlCons 0x30b2dba4w (wlCons 0x83043e64w (wlCons 0xdcc78272w (wlCons 0x964725fcw (wlCons 0xb1425198w (
+    wlCons 0x194384d0w (wlCons 0x7a50bd48w (wlCons 0xd97359c4w (wlCons 0x4b7f2f9aw (wlCons 0x5c86d3fcw (wlCons 0x9c35de10w (wlCons 0x39eb6d35w (wlCons 0xfe97d93fw wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x2af66b01w (wlCons 0xe501f388w (wlCons 0x074e09a4w (wlCons 0x55c4c46dw (wlCons 0xf5ba3ed6w (wlCons 0xe3dd829dw (wlCons 0x13d76f13w (wlCons 0x5cbd5546w (
+    wlCons 0x0431f187w (wlCons 0xf4e1dd0ew (wlCons 0xc501c4e9w (wlCons 0x6a5dc740w (wlCons 0x0190091fw (wlCons 0x9ecaa015w (wlCons 0xac30e4f9w (wlCons 0xd805eb26w (
+    wlCons 0x0bd9eb83w (wlCons 0xb24df609w (wlCons 0x280a9442w (wlCons 0xf50962daw (wlCons 0xce420fdaw (wlCons 0xb6063c62w (wlCons 0x2f3d8e7fw (wlCons 0x30568ab9w (
+    wlCons 0x2d492ef4w (wlCons 0x4a462e5bw (wlCons 0xa35a481cw (wlCons 0x73d28d59w (wlCons 0x92f5ba67w (wlCons 0x1505c66ew (wlCons 0x8b53d802w (wlCons 0x6c47bb39w (
+    wlCons 0x24c1cc10w (wlCons 0x96705022w (wlCons 0x83c24f4fw (wlCons 0xdec6f483w (wlCons 0xbb43381fw (wlCons 0x7189675fw (wlCons 0x0e9a6d4bw (wlCons 0xba3c2207w (
+    wlCons 0x24794f2cw (wlCons 0xb5e83349w (wlCons 0x61b26561w (wlCons 0x7a732303w (wlCons 0xbee6887aw (wlCons 0x418e0e89w (wlCons 0x9c4814f5w (wlCons 0x29be99ecw (
+    wlCons 0x0c0ed34cw (wlCons 0x617254b7w (wlCons 0xdb78baccw (wlCons 0xf6d3e548w (wlCons 0x1daaa14cw (wlCons 0x8dc80015w (wlCons 0xfe0a1f44w (wlCons 0x82e83855w (
+    wlCons 0x2f6f0f8aw (wlCons 0xb5c8ec53w (wlCons 0x8cac270dw (wlCons 0x2666aa0ew (wlCons 0x72f65977w (wlCons 0x6576bce1w (wlCons 0x697118a8w (wlCons 0x0998c38ew wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x13742bc1w (wlCons 0xfa953ef1w (wlCons 0xd8d43bf9w (wlCons 0x30c2ae63w (wlCons 0x48c1f370w (wlCons 0x1e3025b8w (wlCons 0x6499b23bw (wlCons 0x43774546w (
+    wlCons 0x229c2ff1w (wlCons 0x775bd3a1w (wlCons 0x298ddc09w (wlCons 0x161cc8caw (wlCons 0x45056429w (wlCons 0x9fd30102w (wlCons 0xd702cb73w (wlCons 0xdef12054w (
+    wlCons 0x148716bdw (wlCons 0x83254234w (wlCons 0xef3913eew (wlCons 0xe26592d5w (wlCons 0x3843f1cew (wlCons 0x562e593dw (wlCons 0xd565dd24w (wlCons 0xf45cb218w (
+    wlCons 0x241c6e05w (wlCons 0x7116989dw (wlCons 0x78eff5a4w (wlCons 0xf2c209a7w (wlCons 0xe42b882dw (wlCons 0x2a722318w (wlCons 0xe3d270e7w (wlCons 0xa5cb302ew (
+    wlCons 0x0bc6cd82w (wlCons 0xd53f6728w (wlCons 0x30ead3adw (wlCons 0x38e72e6dw (wlCons 0x0ac51b41w (wlCons 0x278af27fw (wlCons 0x030541a6w (wlCons 0x6757ea41w (
+    wlCons 0x0c812a05w (wlCons 0x0a724c58w (wlCons 0x95ce8af0w (wlCons 0x64dfde73w (wlCons 0x8195c9aaw (wlCons 0x2b134909w (wlCons 0x58e0d7aew (wlCons 0x4b9f0814w (
+    wlCons 0x19bd5089w (wlCons 0xfe0224f7w (wlCons 0x74297b34w (wlCons 0x80c174caw (wlCons 0x24ffb67ew (wlCons 0xef25da41w (wlCons 0x3589f4c8w (wlCons 0x4fc3fa39w (
+    wlCons 0x23af97ebw (wlCons 0x1af494c0w (wlCons 0xec004f32w (wlCons 0x93b1034cw (wlCons 0x11a83157w (wlCons 0x37675ea3w (wlCons 0x4636569aw (wlCons 0x78791cc3w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x01ea81f1w (wlCons 0xe3549e8bw (wlCons 0x634d3d5fw (wlCons 0x70538d17w (wlCons 0xb685dbb9w (wlCons 0x2bc2a261w (wlCons 0xaa1d8693w (wlCons 0x850032d4w (
+    wlCons 0x036f4199w (wlCons 0xbb936714w (wlCons 0xb96983e6w (wlCons 0xfe1f38d9w (wlCons 0x9ac74f9ew (wlCons 0xef93a79dw (wlCons 0xe0afdbd3w (wlCons 0x5e16faf1w (
+    wlCons 0x053ab8e7w (wlCons 0xcaea931fw (wlCons 0x3855e4aew (wlCons 0x4e8712e7w (wlCons 0xe30c01dcw (wlCons 0x80255d04w (wlCons 0x141f16a4w (wlCons 0xee19df92w (
+    wlCons 0x0d1fc65dw (wlCons 0x07d4d03bw (wlCons 0x3cade782w (wlCons 0xe5d6590ew (wlCons 0x24b5f8dew (wlCons 0x77aec63bw (wlCons 0xc982362cw (wlCons 0x5e6798a7w (
+    wlCons 0x05b877daw (wlCons 0xdd522404w (wlCons 0x5448063fw (wlCons 0x84bbc069w (wlCons 0x9e61e170w (wlCons 0x611c213bw (wlCons 0x40c314eew (wlCons 0x5d8362edw (
+    wlCons 0x1610e874w (wlCons 0xedade321w (wlCons 0x4b1a9240w (wlCons 0x632fc2e8w (wlCons 0x0baf173dw (wlCons 0xcedd694bw (wlCons 0x4af2ee23w (wlCons 0x8f4228f1w (
+    wlCons 0x1d2bbec8w (wlCons 0xcbb0b8a9w (wlCons 0x755b191fw (wlCons 0x7e22f2c3w (wlCons 0xbae852a6w (wlCons 0xc9b895c2w (wlCons 0x0c798f62w (wlCons 0x8b31e4daw (
+    wlCons 0x19d77f1dw (wlCons 0xe652e54fw (wlCons 0x791901d3w (wlCons 0x9a20a7d7w (wlCons 0x45328c19w (wlCons 0xb26ce0abw (wlCons 0xaf417ce9w (wlCons 0xf1256a23w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x2d8644a8w (wlCons 0x050c0302w (wlCons 0x631dba09w (wlCons 0xc2bff193w (wlCons 0xaa79e341w (wlCons 0x6183c20dw (wlCons 0xd86a527cw (wlCons 0xabdeab37w (
+    wlCons 0x07d13311w (wlCons 0x245f829cw (wlCons 0xe6cf721aw (wlCons 0x28d4db60w (wlCons 0x09a9e834w (wlCons 0xa62c48d0w (wlCons 0x95471af9w (wlCons 0x059274cdw (
+    wlCons 0x11cf5d7bw (wlCons 0x684f0bc8w (wlCons 0x49be8192w (wlCons 0xba3faae5w (wlCons 0x85624d4fw (wlCons 0x11166ffew (wlCons 0x90dc2efaw (wlCons 0xc0e827a7w (
+    wlCons 0x2f4b365dw (wlCons 0x91b8ebf7w (wlCons 0x84f27e57w (wlCons 0x2944ebf3w (wlCons 0xca659604w (wlCons 0x98833f15w (wlCons 0xfe1e947dw (wlCons 0xc6482e49w (
+    wlCons 0x103095a6w (wlCons 0xf8a6e76fw (wlCons 0xecdcf30cw (wlCons 0x40923951w (wlCons 0x15e12a2aw (wlCons 0xd7e22a7aw (wlCons 0xd62f25f4w (wlCons 0xd1c0e136w (
+    wlCons 0x106e3a7dw (wlCons 0xe9f6b7c0w (wlCons 0x655e8597w (wlCons 0x8a6e6702w (wlCons 0xeb299722w (wlCons 0xcf18311dw (wlCons 0x1ce9bbbdw (wlCons 0x2da704b4w (
+    wlCons 0x10042079w (wlCons 0xd5e35f8dw (wlCons 0xe24e0ef2w (wlCons 0x6545e95aw (wlCons 0xb4b24d1ew (wlCons 0xfba51d0cw (wlCons 0x201d21f2w (wlCons 0x7e42afa5w (
+    wlCons 0x02694e26w (wlCons 0xc1392d98w (wlCons 0x6fe230e7w (wlCons 0x705d8301w (wlCons 0xd02d7a0aw (wlCons 0x1a9080c4w (wlCons 0xb55bdcc2w (wlCons 0x4bc66d70w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x15cf4127w (wlCons 0x3d1ce510w (wlCons 0xad3d513ew (wlCons 0x1c97f229w (wlCons 0x3077a431w (wlCons 0x2671bfc0w (wlCons 0x424ab101w (wlCons 0x6c34c779w (
+    wlCons 0x269245c1w (wlCons 0x601d45e1w (wlCons 0x57c821b0w (wlCons 0x00baa5c8w (wlCons 0xc272b547w (wlCons 0x0f04e662w (wlCons 0xcfbf9a2dw (wlCons 0xf5253ae9w (
+    wlCons 0x30244722w (wlCons 0xaa6226dbw (wlCons 0xec90f16cw (wlCons 0xc31e0b61w (wlCons 0x0a785c6cw (wlCons 0x2a5ee65fw (wlCons 0x1b374823w (wlCons 0x65e35ba1w (
+    wlCons 0x2eaf8d98w (wlCons 0x5e29e21fw (wlCons 0xfeab2f95w (wlCons 0x8ba5e455w (wlCons 0x7c70ce85w (wlCons 0x55b032aaw (wlCons 0x208763fcw (wlCons 0x7bacf007w (
+    wlCons 0x182ea7e6w (wlCons 0xdf6ed77dw (wlCons 0xfa2b034bw (wlCons 0x6358ece7w (wlCons 0x3379e210w (wlCons 0x47e35f91w (wlCons 0xb7a9c8eew (wlCons 0x764c8ca2w (
+    wlCons 0x13abce04w (wlCons 0x1f7a13c5w (wlCons 0x42e22f48w (wlCons 0x8b64f836w (wlCons 0x3d79b321w (wlCons 0x98fc6447w (wlCons 0x2829e6a3w (wlCons 0x389f10a3w (
+    wlCons 0x0897ca59w (wlCons 0xd4abac01w (wlCons 0x96e3b645w (wlCons 0x66fc92d2w (wlCons 0xd7e76cdew (wlCons 0x84d946faw (wlCons 0xae242a87w (wlCons 0x17888a34w (
+    wlCons 0x0c346341w (wlCons 0x3e9915f8w (wlCons 0x915096c0w (wlCons 0xd5e24764w (wlCons 0x8ed6b1afw (wlCons 0xc0d4468dw (wlCons 0x09ec3be1w (wlCons 0x51513471w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x0adfbdbew (wlCons 0x9cc7988ew (wlCons 0x2f181d9bw (wlCons 0x2dbfd0cbw (wlCons 0xc63df86fw (wlCons 0x189c9c8dw (wlCons 0x92153eacw (wlCons 0x935bf80cw (
+    wlCons 0x1f9d2108w (wlCons 0x3349b491w (wlCons 0x200c9db2w (wlCons 0xcd67ee42w (wlCons 0x7c099381w (wlCons 0x8d88beeew (wlCons 0xe02514caw (wlCons 0xf0163d75w (
+    wlCons 0x128f9223w (wlCons 0xddc4eacbw (wlCons 0x3eeab63ew (wlCons 0x5f6c40b1w (wlCons 0x48f55779w (wlCons 0x5720b7a8w (wlCons 0xe46d8808w (wlCons 0x4be89a92w (
+    wlCons 0x04660027w (wlCons 0xadd00f65w (wlCons 0xc56d8a6ew (wlCons 0x0eddf7c1w (wlCons 0xe8290ca4w (wlCons 0xc046f059w (wlCons 0x0d9cb7a5w (wlCons 0x16f2b72fw (
+    wlCons 0x2a73a3f5w (wlCons 0xfcf90ef9w (wlCons 0x48b3b133w (wlCons 0xec3943e0w (wlCons 0x24bbe0edw (wlCons 0xf2bc55c2w (wlCons 0x34c30ec7w (wlCons 0x787c5f4aw (
+    wlCons 0x2c9d8d92w (wlCons 0xb59c6fa4w (wlCons 0xacc84f92w (wlCons 0x01aee89aw (wlCons 0xcfed1d84w (wlCons 0xedb29caew (wlCons 0x2ae223f0w (wlCons 0x17ee8f40w (
+    wlCons 0x263f12b6w (wlCons 0x4943171dw (wlCons 0x8d9ae421w (wlCons 0xf073a375w (wlCons 0x25ce1e4fw (wlCons 0x65c5722fw (wlCons 0xe03385d2w (wlCons 0x77c0770cw (
+    wlCons 0x2ebc0d28w (wlCons 0x4487bc81w (wlCons 0x00781ac7w (wlCons 0xaabd27fcw (wlCons 0x2b3b3063w (wlCons 0x6c0fe1dew (wlCons 0xd1307810w (wlCons 0x3e23698fw wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x0b16167bw (wlCons 0x767abb42w (wlCons 0xc6e9c3f0w (wlCons 0xbc470b3bw (wlCons 0x30e9c3e2w (wlCons 0x488de3ebw (wlCons 0xdc4bfb30w (wlCons 0x0dd50527w (
+    wlCons 0x041c77adw (wlCons 0xeb65582ew (wlCons 0x4fc955bbw (wlCons 0x69fd93ddw (wlCons 0x808c0db2w (wlCons 0xbc3d54cfw (wlCons 0x020f2c54w (wlCons 0x95581a36w (
+    wlCons 0x2a4011c7w (wlCons 0xf78b8267w (wlCons 0xafdf6748w (wlCons 0xa1846aa8w (wlCons 0x02df7b79w (wlCons 0xe3090649w (wlCons 0x29c4965ew (wlCons 0xb8f5cd74w (
+    wlCons 0x24fd3022w (wlCons 0x864ff472w (wlCons 0x103f65a8w (wlCons 0x8bc5cbcew (wlCons 0x9d067077w (wlCons 0x7c1dcaf9w (wlCons 0x1d3a18e2w (wlCons 0x5036ff12w (
+    wlCons 0x1b6f8edcw (wlCons 0x1ae9a062w (wlCons 0x73093056w (wlCons 0xfa8ecbafw (wlCons 0xee6c0fc4w (wlCons 0xe61ec348w (wlCons 0x9ac99be7w (wlCons 0xe239ff3cw (
+    wlCons 0x0de81012w (wlCons 0xfdc9a9b0w (wlCons 0x4e65197dw (wlCons 0x2b6d7411w (wlCons 0xd23a65b2w (wlCons 0x022723c0w (wlCons 0x427d9541w (wlCons 0x860fbf61w (
+    wlCons 0x2d3f0ed8w (wlCons 0x5257f365w (wlCons 0xdf1672b6w (wlCons 0x62fa771fw (wlCons 0xed084ea3w (wlCons 0x5adbb507w (wlCons 0x114fb4a2w (wlCons 0xfbc89aa1w (
+    wlCons 0x11575568w (wlCons 0x28068b83w (wlCons 0x43329f8ew (wlCons 0x1be892d9w (wlCons 0x2d71e7acw (wlCons 0xced020d4w (wlCons 0xcc86b63dw (wlCons 0x43e36f7aw wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x223fad1cw (wlCons 0x0c735502w (wlCons 0x9dcc55faw (wlCons 0x6593b053w (wlCons 0xb865cf93w (wlCons 0xa19d6597w (wlCons 0xf1afa38cw (wlCons 0x0d7b2348w (
+    wlCons 0x2dd09685w (wlCons 0x536a2914w (wlCons 0x73ac7d10w (wlCons 0x7a9e79dcw (wlCons 0x2d3c9679w (wlCons 0x0ca23553w (wlCons 0x91a1b71ew (wlCons 0x648f6ac9w (
+    wlCons 0x03d9d101w (wlCons 0x2cff6eaew (wlCons 0x408d73d8w (wlCons 0xc123caf7w (wlCons 0xec6b1158w (wlCons 0x4e947efew (wlCons 0xb63fe6acw (wlCons 0x29b10f85w (
+    wlCons 0x1c639003w (wlCons 0xe00f72b0w (wlCons 0x8857d70cw (wlCons 0x82610356w (wlCons 0x22cae179w (wlCons 0xfb539910w (wlCons 0xfbf54ea2w (wlCons 0xd387ae36w (
+    wlCons 0x0c52910aw (wlCons 0x3f663932w (wlCons 0xce5d2018w (wlCons 0x494871bbw (wlCons 0x8d4ba843w (wlCons 0xb768bff2w (wlCons 0x19906fcbw (wlCons 0xef789061w (
+    wlCons 0x04005a7aw (wlCons 0x71b92f64w (wlCons 0xf25f9932w (wlCons 0xf6f5cce6w (wlCons 0xc7ccbf43w (wlCons 0x6a06ac57w (wlCons 0x5f098c7dw (wlCons 0x8dc51cbcw (
+    wlCons 0x271e3b67w (wlCons 0x0edac7d9w (wlCons 0x6c1d25d8w (wlCons 0x88aa1336w (wlCons 0xd9f92567w (wlCons 0x59dba188w (wlCons 0x442f755cw (wlCons 0x9c0c383cw (
+    wlCons 0x1201a3a7w (wlCons 0x3a5aa530w (wlCons 0x56cf4cb3w (wlCons 0x28da0a0cw (wlCons 0x83499cebw (wlCons 0x2d243d5ew (wlCons 0x8c5dc912w (wlCons 0xd68a2239w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x0b3d5fcdw (wlCons 0xabd613e9w (wlCons 0xf2d3634bw (wlCons 0xc35c306bw (wlCons 0x09ba5f08w (wlCons 0xa19fdbb9w (wlCons 0xf97150adw (wlCons 0xcbfd1abfw (
+    wlCons 0x1c9a6c80w (wlCons 0xb75a86adw (wlCons 0xdf6d553ew (wlCons 0x6517bd7aw (wlCons 0xcb52d3eaw (wlCons 0x9f8a2df2w (wlCons 0x3f068254w (wlCons 0x2e2a5a7cw (
+    wlCons 0x096ba980w (wlCons 0xa41c40b6w (wlCons 0xe2f21549w (wlCons 0x0eb3fec9w (wlCons 0x1f5e08b8w (wlCons 0xe14cd62fw (wlCons 0x530e9e32w (wlCons 0x4b65fa7dw (
+    wlCons 0x0865a610w (wlCons 0xcc44273fw (wlCons 0xf9dd315ew (wlCons 0xbcb65375w (wlCons 0xeaee6426w (wlCons 0x14e0802bw (wlCons 0x6d2dc99aw (wlCons 0x810c7955w (
+    wlCons 0x0f1150e2w (wlCons 0x445dd1abw (wlCons 0x3a97d418w (wlCons 0x91b566f9w (wlCons 0x47dfa74dw (wlCons 0xfc96f03fw (wlCons 0x03d6d7fcw (wlCons 0x410233bew (
+    wlCons 0x147a6c8aw (wlCons 0x5e3e7ba0w (wlCons 0x76236327w (wlCons 0x01912df3w (wlCons 0x467587e0w (wlCons 0x8355a946w (wlCons 0x986ae523w (wlCons 0xb0b01dffw (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x09a2a387w (wlCons 0xf8b20fbaw (wlCons 0x6505d74ew (wlCons 0xf9a2fdaaw (wlCons 0x5789d684w (wlCons 0x88c0aafdw (wlCons 0x366b0552w (wlCons 0x7dae939bw (
+    wlCons 0x00de817bw (wlCons 0x5dd43e5aw (wlCons 0x95defd9aw (wlCons 0x9bd2e075w (wlCons 0xe752f561w (wlCons 0x6e8d0d78w (wlCons 0x97c5dc79w (wlCons 0xf4a66741w (
+    wlCons 0x085392ddw (wlCons 0x970bf6aaw (wlCons 0x2d50f7d5w (wlCons 0x960dea8bw (wlCons 0x92c9fde2w (wlCons 0x73c09714w (wlCons 0xa195fda3w (wlCons 0xd6c73242w (
+    wlCons 0x2a6d0a9dw (wlCons 0x7bb2bbbew (wlCons 0x675b55fbw (wlCons 0xb3d298b5w (wlCons 0x73e7606ew (wlCons 0x0df5e4d7w (wlCons 0x824d48bbw (wlCons 0x92d70c3dw (
+    wlCons 0x22ad1a60w (wlCons 0x1e9a11bew (wlCons 0x675e88c8w (wlCons 0xf325cb8aw (wlCons 0x03f8bf4cw (wlCons 0x7e848747w (wlCons 0xdb34b606w (wlCons 0x41b24d62w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x15e15f5fw (wlCons 0x29289c9ew (wlCons 0x42938d5ew (wlCons 0x595ceebew (wlCons 0xe65faeb2w (wlCons 0xc65b8c9ew (wlCons 0x86e56143w (wlCons 0x8dbf30d4w (
+    wlCons 0x2351b7baw (wlCons 0xcb943401w (wlCons 0x6d504c75w (wlCons 0x5866dfaaw (wlCons 0x3ccf5585w (wlCons 0xc9bf9d20w (wlCons 0xb8590614w (wlCons 0x062d0e99w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x1c2c277ew (wlCons 0x00b94417w (wlCons 0x8ecfb998w (wlCons 0x4bb0131ew (wlCons 0x1e9f7f82w (wlCons 0x5760fe3ew (wlCons 0xaa9d7bbew (wlCons 0x4b948799w (
+    wlCons 0x1785dd56w (wlCons 0x3cf14714w (wlCons 0xbc3e5eeew (wlCons 0x21fc3d88w (wlCons 0x402fcc9aw (wlCons 0x03a7d832w (wlCons 0x37a1502ew (wlCons 0x76264f26w (
+    wlCons 0x204c12a0w (wlCons 0x776b5a5dw (wlCons 0x3a8242dew (wlCons 0xc570f9e7w (wlCons 0x24308ce2w (wlCons 0x30092ed8w (wlCons 0x1e4187f5w (wlCons 0x588bed2bw (
+    wlCons 0x0316e38dw (wlCons 0xf80dc383w (wlCons 0x5041f672w (wlCons 0x37b7157ew (wlCons 0x8b9e25f3w (wlCons 0x8a86f9caw (wlCons 0xd4717bb2w (wlCons 0xc65daa6dw (
+    wlCons 0x08b82f01w (wlCons 0xb66008f9w (wlCons 0x5e7277f0w (wlCons 0x1b74288fw (wlCons 0x6137ab97w (wlCons 0xf8650601w (wlCons 0x518f5dbew (wlCons 0x59dadc5ew (
+    wlCons 0x103bef62w (wlCons 0xe25d9b21w (wlCons 0x3f4497few (wlCons 0xbc7b84dew (wlCons 0xcf6a3415w (wlCons 0x79c056d2w (wlCons 0x75f95a5fw (wlCons 0xd0d68241w (
+    wlCons 0x0806ca64w (wlCons 0xea2af2b5w (wlCons 0x5739bb6dw (wlCons 0xe887b97bw (wlCons 0x4f51e851w (wlCons 0x5fd2703fw (wlCons 0x58cb61f4w (wlCons 0x4e848459w (
+    wlCons 0x2ceb8eaew (wlCons 0x17468775w (wlCons 0xca6b3170w (wlCons 0x53de5b3ew (wlCons 0x326c267cw (wlCons 0x6b4d0582w (wlCons 0x665b3fd3w (wlCons 0xe999c370w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x13ec6c5fw (wlCons 0x39de1ce6w (wlCons 0x5737d469w (wlCons 0xe451ac3fw (wlCons 0x9db26234w (wlCons 0xa741f354w (wlCons 0x84d37abew (wlCons 0xde875b51w (
+    wlCons 0x2867d227w (wlCons 0x5fe97c4cw (wlCons 0x7abf4ab7w (wlCons 0x61e12777w (wlCons 0x3481d4bdw (wlCons 0x27adf628w (wlCons 0xb4eb2323w (wlCons 0xf9a51b64w (
+    wlCons 0x10afa2a1w (wlCons 0x3a30cc4fw (wlCons 0x8d6d564fw (wlCons 0x14e340e3w (wlCons 0x833cb279w (wlCons 0xc5041b90w (wlCons 0xe413bd41w (wlCons 0xa1a32369w (
+    wlCons 0x1a541843w (wlCons 0xbca56b80w (wlCons 0xce023b9ew (wlCons 0xcc95d66fw (wlCons 0x4f7b9b70w (wlCons 0xfb37d203w (wlCons 0x4fb1621cw (wlCons 0x7654ab7ew (
+    wlCons 0x16ebb36ew (wlCons 0x11285873w (wlCons 0xbe8be31fw (wlCons 0x08fc650cw (wlCons 0x6193db0bw (wlCons 0xb1406ef3w (wlCons 0x2058cb0bw (wlCons 0xe934dde0w (
+    wlCons 0x244bf0eew (wlCons 0x739989bfw (wlCons 0x86dc6a21w (wlCons 0x75e149e8w (wlCons 0xd1c6bcb4w (wlCons 0xbc402bf0w (wlCons 0xdbce56b6w (wlCons 0x974ea43dw (
+    wlCons 0x06f23741w (wlCons 0xecbe8214w (wlCons 0x74689298w (wlCons 0x75112f37w (wlCons 0x914feaa3w (wlCons 0x59b34280w (wlCons 0xfb60cf8cw (wlCons 0xe7d5d51fw (
+    wlCons 0x2f43f4d7w (wlCons 0x5a2ebc47w (wlCons 0x2b575396w (wlCons 0x748a43a6w (wlCons 0xa5aa55f1w (wlCons 0x7745517aw (wlCons 0xfffcb097w (wlCons 0xf87c2593w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x065948e4w (wlCons 0x34a8a73fw (wlCons 0xac6775a6w (wlCons 0x2d8a0ad3w (wlCons 0x8fd58011w (wlCons 0xdf4646bfw (wlCons 0x647f7e04w (wlCons 0xef0c46dbw (
+    wlCons 0x14faff5cw (wlCons 0x16a2613ew (wlCons 0x88ef3f44w (wlCons 0xd5b82e8ew (wlCons 0x5435701aw (wlCons 0x0d168db2w (wlCons 0xbebf0e7aw (wlCons 0x7789a360w (
+    wlCons 0x13766102w (wlCons 0xc8007996w (wlCons 0x2bcf06f8w (wlCons 0xa021b9ffw (wlCons 0xc0d9f91bw (wlCons 0x2fbbe0b4w (wlCons 0x4e973b71w (wlCons 0x21f8124cw (
+    wlCons 0x29edd11cw (wlCons 0xc49cbf37w (wlCons 0xe2778e3aw (wlCons 0x6e3f79a1w (wlCons 0x4a3d54a1w (wlCons 0x55ea2731w (wlCons 0xe89f504dw (wlCons 0xa57a76e7w (
+    wlCons 0x141e48f3w (wlCons 0xd6d3b178w (wlCons 0x1eaa9875w (wlCons 0x574641e4w (wlCons 0xbbfd4fd3w (wlCons 0x1505100fw (wlCons 0xd566e92ew (wlCons 0x6ef1d494w (
+    wlCons 0x10212494w (wlCons 0xae39f370w (wlCons 0xab079533w (wlCons 0x9893dd3cw (wlCons 0xbed9b112w (wlCons 0xc6d761aaw (wlCons 0x21c99157w (wlCons 0xdf6af60ew (
+    wlCons 0x15db2f43w (wlCons 0x4e7a2767w (wlCons 0x3793b200w (wlCons 0xc778f0b4w (wlCons 0xd05177c8w (wlCons 0xdaf713eaw (wlCons 0xd0f60516w (wlCons 0x46165363w (
+    wlCons 0x1faeb96ew (wlCons 0x617fc281w (wlCons 0x7c73b194w (wlCons 0x876566d8w (wlCons 0x287dd900w (wlCons 0xdf3b0f94w (wlCons 0xeed88046w (wlCons 0x033a3776w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x01c14918w (wlCons 0x359baa4fw (wlCons 0x6e2cc365w (wlCons 0x7700701ew (wlCons 0xdc6f10eew (wlCons 0xd92ef349w (wlCons 0x378a1e80w (wlCons 0x6fa437ebw (
+    wlCons 0x03d1a90fw (wlCons 0x894f42f9w (wlCons 0xee39215fw (wlCons 0x0ad74579w (wlCons 0xff203015w (wlCons 0x06dfefe8w (wlCons 0x93608aabw (wlCons 0xfac5d1dcw (
+    wlCons 0x2a2e352dw (wlCons 0xed4fee63w (wlCons 0x7d00cec3w (wlCons 0x8a4518c3w (wlCons 0x19d3c3cbw (wlCons 0x12287a43w (wlCons 0x7a7b08dbw (wlCons 0x8cee64dbw (
+    wlCons 0x1975571dw (wlCons 0xed95dcc7w (wlCons 0x11c4afd9w (wlCons 0x9640f475w (wlCons 0xbf2c81ebw (wlCons 0xe08054b5w (wlCons 0xf12c63c0w (wlCons 0x835e5779w (
+    wlCons 0x0312dd0fw (wlCons 0xb60d9cadw (wlCons 0x4d9d076fw (wlCons 0x9ff9c1dcw (wlCons 0x79dae653w (wlCons 0xa78d3f97w (wlCons 0xf7319d91w (wlCons 0x002237d1w (
+    wlCons 0x17561a43w (wlCons 0x2cd77f23w (wlCons 0x7fe98156w (wlCons 0xad653190w (wlCons 0x3a52ccbbw (wlCons 0x6795af30w (wlCons 0x2854941dw (wlCons 0xa4c2f129w (
+    wlCons 0x126bed1bw (wlCons 0xf5d5cc4cw (wlCons 0x5d9c26b2w (wlCons 0x59d32083w (wlCons 0x6f76d5bew (wlCons 0x2f3711abw (wlCons 0x422d4b2aw (wlCons 0x6b9167a8w (
+    wlCons 0x2e9f712fw (wlCons 0x89fe646cw (wlCons 0x40585e18w (wlCons 0xab26dfbdw (wlCons 0xec334c2bw (wlCons 0x85d6e0ccw (wlCons 0xc3b35e33w (wlCons 0x4bf68580w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x2ae5bfbdw (wlCons 0x0306676ew (wlCons 0x289df858w (wlCons 0xd7462b27w (wlCons 0xcbf0d14ew (wlCons 0x8fb21051w (wlCons 0xbd14bfe0w (wlCons 0x6b068261w (
+    wlCons 0x28ae91bfw (wlCons 0x664d651aw (wlCons 0x294354c6w (wlCons 0xc1fbc8ecw (wlCons 0x052c5310w (wlCons 0xf32653c9w (wlCons 0xb2c356cdw (wlCons 0x26f9b5b8w (
+    wlCons 0x03719b03w (wlCons 0xe819731dw (wlCons 0xe1b4ec0bw (wlCons 0xec0de4e4w (wlCons 0x31ce61b3w (wlCons 0xdbe13659w (wlCons 0x3a5c31ccw (wlCons 0x62a62bd9w (
+    wlCons 0x05a672d1w (wlCons 0x32e3ddfew (wlCons 0x28bdf984w (wlCons 0x044c0592w (wlCons 0x0466113bw (wlCons 0x05b83ef6w (wlCons 0xfc621699w (wlCons 0x11e896f8w (
+    wlCons 0x0ab498dbw (wlCons 0x21fa6722w (wlCons 0xbe71014fw (wlCons 0x4c0776ddw (wlCons 0x422eb06dw (wlCons 0xb1c62baew (wlCons 0x6378e7e0w (wlCons 0x5cbf249aw (
+    wlCons 0x0a1db438w (wlCons 0xecf08e41w (wlCons 0x329ff073w (wlCons 0x7c4a056fw (wlCons 0xec19b537w (wlCons 0xc830b3edw (wlCons 0x39266b17w (wlCons 0x018fa4cfw (
+    wlCons 0x01e3ac2cw (wlCons 0x2660e801w (wlCons 0xc00fd053w (wlCons 0x08c2de7dw (wlCons 0xd7758455w (wlCons 0x6efaadd2w (wlCons 0x205a56d2w (wlCons 0xa2fda982w (
+    wlCons 0x1bd19cc6w (wlCons 0x0c7eb577w (wlCons 0xc7745e57w (wlCons 0xf8d3653ew (wlCons 0x5aacea98w (wlCons 0x41ce69ecw (wlCons 0x66f0214cw (wlCons 0xef4134dbw wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x21dba518w (wlCons 0xcc79de25w (wlCons 0xceba9f27w (wlCons 0xdb26a449w (wlCons 0x3fcc97bew (wlCons 0x832c263ew (wlCons 0xd673e67ew (wlCons 0xd8d1eb14w (
+    wlCons 0x2707a50bw (wlCons 0xace9260aw (wlCons 0xbfdaf78ew (wlCons 0xe8fc1489w (wlCons 0x6d47a225w (wlCons 0x3a8f5ca5w (wlCons 0x8c841091w (wlCons 0x6628dd28w (
+    wlCons 0x21133489w (wlCons 0x71b57683w (wlCons 0xec8fbd50w (wlCons 0x297015bew (wlCons 0xa3bd22a3w (wlCons 0x909acc69w (wlCons 0xd53d7f46w (wlCons 0x1a90a7e9w (
+    wlCons 0x2e437637w (wlCons 0xb92caf18w (wlCons 0x8116f803w (wlCons 0xc67fa4few (wlCons 0x101e6fa1w (wlCons 0x051b5f9cw (wlCons 0xca89f7dbw (wlCons 0xddad8da9w (
+    wlCons 0x0b2e3d7aw (wlCons 0xe5654889w (wlCons 0x3f0275aaw (wlCons 0xe31af2e4w (wlCons 0xf8bf66d9w (wlCons 0xe7604aa2w (wlCons 0x60db4a70w (wlCons 0x4c62f24aw (
+    wlCons 0x02f518cbw (wlCons 0x5b43e114w (wlCons 0xe30a1991w (wlCons 0x47c699aew (wlCons 0xcbce623fw (wlCons 0x541018a1w (wlCons 0x53ef7841w (wlCons 0xc8aff5b3w (
+    wlCons 0x05988f59w (wlCons 0x02f5e14dw (wlCons 0xb9a4e231w (wlCons 0x1b83597cw (wlCons 0x73a08314w (wlCons 0x02a76fc2w (wlCons 0x48057b47w (wlCons 0x19f0e621w (
+    wlCons 0x143b3968w (wlCons 0x9cf770b7w (wlCons 0x44d00f60w (wlCons 0x5ab8302fw (wlCons 0x2f7ddf55w (wlCons 0x77ae5386w (wlCons 0x387b0093w (wlCons 0xb7d1fb94w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x09fc74bdw (wlCons 0x95d77abdw (wlCons 0x94419502w (wlCons 0x9ba89412w (wlCons 0x504d8f55w (wlCons 0x99b8585aw (wlCons 0xd351cbb5w (wlCons 0x46a97e00w (
+    wlCons 0x2ca6a0caw (wlCons 0xad01a15aw (wlCons 0x28b84826w (wlCons 0xb5802b0bw (wlCons 0x91231d22w (wlCons 0x25b89a50w (wlCons 0x5bc3be3ew (wlCons 0xb5a6a6f5w (
+    wlCons 0x12ad4864w (wlCons 0xc2057691w (wlCons 0x3026c83dw (wlCons 0x0159404fw (wlCons 0x16bf3fa9w (wlCons 0xf5354a5bw (wlCons 0x1548efccw (wlCons 0x7795c3d1w (
+    wlCons 0x0221e3d6w (wlCons 0x715df0dfw (wlCons 0x87041564w (wlCons 0x0af5e73ew (wlCons 0xe27f350bw (wlCons 0x140b42dcw (wlCons 0x9e262d34w (wlCons 0x21cfa51dw (
+    wlCons 0x0cbde530w (wlCons 0x59ec176aw (wlCons 0x5bd8daeew (wlCons 0xa7f7c137w (wlCons 0xe061bd54w (wlCons 0x2b0b010ew (wlCons 0x9b38dcf4w (wlCons 0x73cc6606w (
+    wlCons 0x29f20929w (wlCons 0x33291922w (wlCons 0x2fbd56aew (wlCons 0x7a65fd0ew (wlCons 0x80f2ac70w (wlCons 0x3443ec66w (wlCons 0x0f203648w (wlCons 0x30804a91w (
+    wlCons 0x00e037d5w (wlCons 0x6682bfd3w (wlCons 0xbca25844w (wlCons 0xcf2e6d7dw (wlCons 0xa71f0eabw (wlCons 0x80999c26w (wlCons 0x88ceb3cew (wlCons 0x0c9732cfw (
+    wlCons 0x1de9932fw (wlCons 0xc5e750aew (wlCons 0x9a7ca2ffw (wlCons 0xf5a6abc5w (wlCons 0x8ae67a72w (wlCons 0xed104dfdw (wlCons 0x71d8063aw (wlCons 0x2ad3d14bw wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x10d10ecdw (wlCons 0xa187a957w (wlCons 0x3ee5deafw (wlCons 0xad0d5c48w (wlCons 0x5d2a590ew (wlCons 0x70c6f769w (wlCons 0x29a7eb01w (wlCons 0x70892a30w (
+    wlCons 0x0a7432fcw (wlCons 0xba8548a8w (wlCons 0x6958659ew (wlCons 0x15475693w (wlCons 0x37165d5fw (wlCons 0xcbce238bw (wlCons 0x0725be3cw (wlCons 0x51a3bdbaw (
+    wlCons 0x18da85fdw (wlCons 0x5a89e217w (wlCons 0x3f6327a1w (wlCons 0xae87713ew (wlCons 0x6975bee5w (wlCons 0x60beb53dw (wlCons 0xad1531ecw (wlCons 0x596cde11w (
+    wlCons 0x07b354aew (wlCons 0x2775074aw (wlCons 0x37dd9b59w (wlCons 0x48e6112cw (wlCons 0xb4226773w (wlCons 0x192ccb80w (wlCons 0x1bf51031w (wlCons 0x53eb3db7w (
+    wlCons 0x24d99531w (wlCons 0xc9bebf9dw (wlCons 0x2fcab42dw (wlCons 0x11fba542w (wlCons 0x302d9c6aw (wlCons 0x954a6561w (wlCons 0x9fde99d9w (wlCons 0x528071afw (
+    wlCons 0x22f3480fw (wlCons 0x13ece8d7w (wlCons 0xea43d215w (wlCons 0xa6573f20w (wlCons 0xd0f795b3w (wlCons 0x60e391b8w (wlCons 0x5ae5a77cw (wlCons 0x5c7b55c4w (
+    wlCons 0x2d07e4dew (wlCons 0xb27575fbw (wlCons 0x31ac7bb3w (wlCons 0x5a3d7611w (wlCons 0xbacf2dbcw (wlCons 0x9303e809w (wlCons 0xaa79fe2fw (wlCons 0xd46d0a03w (
+    wlCons 0x1cfe6fe2w (wlCons 0xfbaf7b98w (wlCons 0xb686e0faw (wlCons 0x02aed5ffw (wlCons 0x6d3cb279w (wlCons 0x6bd7eadbw (wlCons 0x683c2d67w (wlCons 0xb579dc21w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x14a69044w (wlCons 0xa32f3656w (wlCons 0xe440e1a9w (wlCons 0x88b5ccc4w (wlCons 0xc9597b35w (wlCons 0x3d87e6edw (wlCons 0x926f3db4w (wlCons 0x489d7335w (
+    wlCons 0x19bd0810w (wlCons 0xacd0f91fw (wlCons 0xe2d8a0b3w (wlCons 0x62b8553bw (wlCons 0x2b403daaw (wlCons 0x934b795ew (wlCons 0xcf255457w (wlCons 0xb51c3544w (
+    wlCons 0x219da0bcw (wlCons 0xa6818f55w (wlCons 0x63c47661w (wlCons 0x007d9b22w (wlCons 0x0b51874ew (wlCons 0x0c043e17w (wlCons 0x8e3d9212w (wlCons 0xe54b4141w (
+    wlCons 0x1ae80bdbw (wlCons 0xddd97d06w (wlCons 0x32319aa4w (wlCons 0xe85baadfw (wlCons 0x1f4f5a3aw (wlCons 0xf82c5179w (wlCons 0x636e07c3w (wlCons 0xac5122d6w (
+    wlCons 0x1a12b049w (wlCons 0x9a998da6w (wlCons 0x4d446d8aw (wlCons 0x9aaa51d6w (wlCons 0x358d9bf1w (wlCons 0x2b9efbf1w (wlCons 0x7ddc8485w (wlCons 0x25af254cw (
+    wlCons 0x18bc9708w (wlCons 0x1e998146w (wlCons 0x55d2923ew (wlCons 0xb7906797w (wlCons 0xbc6274c4w (wlCons 0x685515a1w (wlCons 0x77385359w (wlCons 0x2cd7512bw (
+    wlCons 0x1f7257a7w (wlCons 0x216368bdw (wlCons 0x1502f8c2w (wlCons 0xfbb6484ew (wlCons 0xf9494739w (wlCons 0x29c31fb9w (wlCons 0x1f3bd966w (wlCons 0xd76865abw (
+    wlCons 0x2c5eb404w (wlCons 0xdc54840ew (wlCons 0x8bd18890w (wlCons 0x89471bcfw (wlCons 0xddb41806w (wlCons 0x59d4579aw (wlCons 0x0625fcf3w (wlCons 0xcd838078w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x1c1e67fbw (wlCons 0x49321a81w (wlCons 0xe5746bf7w (wlCons 0xadbee8bdw (wlCons 0x640272cdw (wlCons 0x103804e8w (wlCons 0x0d2e4890w (wlCons 0xfe64ae3cw (
+    wlCons 0x064d8c4cw (wlCons 0x579490c4w (wlCons 0xaa496798w (wlCons 0x12650186w (wlCons 0xf9dc97b1w (wlCons 0xa54bfb3aw (wlCons 0x2830e50ew (wlCons 0xa3771cffw (
+    wlCons 0x2539a8ebw (wlCons 0xe3a5b735w (wlCons 0x09d58fcew (wlCons 0x627298daw (wlCons 0x819fd088w (wlCons 0x83061cb9w (wlCons 0x2f6d3f9dw (wlCons 0x8c385ba0w (
+    wlCons 0x148081ecw (wlCons 0x2f6412d8w (wlCons 0xe9bc36abw (wlCons 0xd54203e9w (wlCons 0x841b2b93w (wlCons 0x1d7d79b1w (wlCons 0x29f42d03w (wlCons 0x58f41200w (
+    wlCons 0x2b558ba9w (wlCons 0x862a5851w (wlCons 0x6f752b69w (wlCons 0xd3ec04ebw (wlCons 0x050477f8w (wlCons 0x5e970d8fw (wlCons 0xa6ebeb02w (wlCons 0xfd4f05caw (
+    wlCons 0x25a24c55w (wlCons 0x14518721w (wlCons 0xa196a599w (wlCons 0xd182dbbaw (wlCons 0xbee52051w (wlCons 0xfcf7dab0w (wlCons 0xa7a19aafw (wlCons 0x01826568w (
+    wlCons 0x0be729f7w (wlCons 0x7dcad056w (wlCons 0xe74d8312w (wlCons 0x03b83e43w (wlCons 0x9b5bce1fw (wlCons 0xa07d71d3w (wlCons 0x5fb970bdw (wlCons 0x85f24bfdw (
+    wlCons 0x00212e49w (wlCons 0x3e7821bdw (wlCons 0xc225b9e8w (wlCons 0x0346356cw (wlCons 0xdf47a139w (wlCons 0x1bafa5cew (wlCons 0x2a1c32a5w (wlCons 0x250990c7w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x20d0ed89w (wlCons 0x60e151adw (wlCons 0xf30d7288w (wlCons 0x7642a6a5w (wlCons 0x6ce685bew (wlCons 0xe7d01ffbw (wlCons 0x967e7d00w (wlCons 0x67185a7bw (
+    wlCons 0x0d0d8e65w (wlCons 0x4eac8076w (wlCons 0x08a1240bw (wlCons 0xd1afb817w (wlCons 0x709930b0w (wlCons 0x695b4048w (wlCons 0x6eef24e5w (wlCons 0x569a3e03w (
+    wlCons 0x01606c6ew (wlCons 0x52383258w (wlCons 0xebaaff67w (wlCons 0xdae4fbc8w (wlCons 0x86c81252w (wlCons 0x6bf569bfw (wlCons 0x4d547f70w (wlCons 0x32ef2e2dw (
+    wlCons 0x14dda733w (wlCons 0x764d6acbw (wlCons 0xa2ba0ae5w (wlCons 0x2fe03cccw (wlCons 0x52206e26w (wlCons 0x0f660162w (wlCons 0xbbd8c9baw (wlCons 0x83a74e00w (
+    wlCons 0x179d5952w (wlCons 0x2d330fd4w (wlCons 0x6d626addw (wlCons 0x1d94f883w (wlCons 0x9a24e88fw (wlCons 0xd2bd66d1w (wlCons 0xc8fa6cfew (wlCons 0xd0c1a6fbw (
+    wlCons 0x2c19578cw (wlCons 0x67a39cd3w (wlCons 0x5c10e025w (wlCons 0xd2357f91w (wlCons 0x0a690fc2w (wlCons 0xa52306d8w (wlCons 0x7b279739w (wlCons 0xe4f916aaw (
+    wlCons 0x157cf460w (wlCons 0x27a03839w (wlCons 0x70795899w (wlCons 0xf950619aw (wlCons 0x94e34cd0w (wlCons 0x038877e0w (wlCons 0x5a072f6aw (wlCons 0x68f28e18w (
+    wlCons 0x17ca7c60w (wlCons 0xa4213f3fw (wlCons 0xf711ca6dw (wlCons 0x5e135d81w (wlCons 0xbe16381ew (wlCons 0xff81fdbdw (wlCons 0x6cbbc432w (wlCons 0x7159912cw wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x2f21fe29w (wlCons 0x96cfbe00w (wlCons 0xcb3b3c0ew (wlCons 0x5523e106w (wlCons 0x1c90b1b7w (wlCons 0x5528fc32w (wlCons 0x7baee6c4w (wlCons 0xd0c47257w (
+    wlCons 0x1fb9e03cw (wlCons 0xb0f417b1w (wlCons 0x7178c98aw (wlCons 0xba15c35cw (wlCons 0x1bc370e8w (wlCons 0x371f3eb5w (wlCons 0x5369a3fbw (wlCons 0x9d64bc49w wlNil)))))))))))))))) wllNil)))))))))))))))))))))))))))))))))))))))))))
+def hkFbVk : WLL :=
+  wllCons (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000016w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000009w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000005w (
+    wlCons 0x08bac28dw (wlCons 0x61b7ddc1w (wlCons 0xe44aa354w (wlCons 0x3fcdb81bw (wlCons 0xb3a8b543w (wlCons 0xd546753aw (wlCons 0xe3f78c53w (wlCons 0x68ec1e38w (
+    wlCons 0x039888d3w (wlCons 0xf8087685w (wlCons 0xa0a85f7aw (wlCons 0x0997dd6fw (wlCons 0x0d54c6c4w (wlCons 0xe5daef01w (wlCons 0x8d67c629w (wlCons 0x67a4da08w (
+    wlCons 0x1df6b3c3w (wlCons 0xb3108e9aw (wlCons 0xf459b39dw (wlCons 0x11b8b042w (wlCons 0x219ab6ffw (wlCons 0x8726f0bdw (wlCons 0xcc1959efw (wlCons 0xfa721c81w (
+    wlCons 0x1c407c6aw (wlCons 0x58b318eew (wlCons 0x5b621e35w (wlCons 0xe139e78cw (wlCons 0x314eed14w (wlCons 0xc961ab07w (wlCons 0x441cd7f5w (wlCons 0x57e00adbw (
+    wlCons 0x01f0561dw (wlCons 0x73ef39b6w (wlCons 0x505c6209w (wlCons 0xa71d34ebw (wlCons 0xb50d389aw (wlCons 0x0e512122w (wlCons 0xdf074947w (wlCons 0x8bb63058w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x2368c9ddw (wlCons 0x3aa5ba4dw (wlCons 0x413b3d76w (wlCons 0x14259e93w (wlCons 0x824afa5aw (wlCons 0xb54229a5w (wlCons 0xb9251247w (wlCons 0xe038113aw (
+    wlCons 0x040b7b44w (wlCons 0xd518fcacw (wlCons 0xa709e355w (wlCons 0xf892c773w (wlCons 0xc2a10dabw (wlCons 0x9f0398faw (wlCons 0x6d3dc3b9w (wlCons 0xa74be21cw (
+    wlCons 0x05d84d87w (wlCons 0x166d3766w (wlCons 0xabead682w (wlCons 0xbdcee083w (wlCons 0x36df9626w (wlCons 0xae95cab5w (wlCons 0x260b364aw (wlCons 0xf90192bcw (
+    wlCons 0x0f8fc1a8w (wlCons 0x22c81c7bw (wlCons 0xdfd12892w (wlCons 0xbaad1d14w (wlCons 0x8364c94dw (wlCons 0x9c617c0ew (wlCons 0x12c88fdaw (wlCons 0x6b066567w (
+    wlCons 0x047c2666w (wlCons 0x0ac17adew (wlCons 0x76c1850fw (wlCons 0x1d62e5afw (wlCons 0x0a964171w (wlCons 0x974fc17bw (wlCons 0x02154c79w (wlCons 0x0d3410c0w (
+    wlCons 0x1837b4efw (wlCons 0xf940c48cw (wlCons 0xe186542ew (wlCons 0xa5f25d3fw (wlCons 0x56fb7aefw (wlCons 0xdbeee78aw (wlCons 0x25e954bbw (wlCons 0x509e2a3bw (
+    wlCons 0x116052f7w (wlCons 0x34b7c9f0w (wlCons 0x02d9e52dw (wlCons 0x7f2f7dc2w (wlCons 0xb5de2ad8w (wlCons 0xeb285129w (wlCons 0xd1a09a5dw (wlCons 0xe8324083w (
+    wlCons 0x2418a687w (wlCons 0xb9b0dc87w (wlCons 0xf3945e21w (wlCons 0xcdc52248w (wlCons 0x01fa0142w (wlCons 0x8b444a64w (wlCons 0xa8c4a727w (wlCons 0x88d456b4w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x273034a9w (wlCons 0x110a8bcfw (wlCons 0xb3fdba96w (wlCons 0x5f1be9c8w (wlCons 0x6c3eb99cw (wlCons 0xc5a494aaw (wlCons 0x3059f60fw (wlCons 0x27e4309fw (
+    wlCons 0x10134685w (wlCons 0x3d10f18dw (wlCons 0x0401b8f9w (wlCons 0xfa0d1c31w (wlCons 0xd846a759w (wlCons 0x887258d8w (wlCons 0x03959e82w (wlCons 0x2d5d7ea5w (
+    wlCons 0x24a1c2b8w (wlCons 0x4d2c119aw (wlCons 0x182cc8d3w (wlCons 0xe1107567w (wlCons 0x02293b76w (wlCons 0xfae5d18dw (wlCons 0xfd1c3609w (wlCons 0xe3aa0bdbw (
+    wlCons 0x2a56ce41w (wlCons 0xf6b0be13w (wlCons 0xb9c26747w (wlCons 0x621b821ew (wlCons 0xee81b23aw (wlCons 0x887f2990w (wlCons 0x49b14c11w (wlCons 0xe98460d6w (
+    wlCons 0x1aa98f2dw (wlCons 0xe3ddda54w (wlCons 0x7d8f6de4w (wlCons 0xe725ded5w (wlCons 0x827d6338w (wlCons 0xc78656c0w (wlCons 0xd12ca1aew (wlCons 0xa6ef2c7cw (
+    wlCons 0x0f4a9f8fw (wlCons 0x06febda6w (wlCons 0xd3ab3029w (wlCons 0x6046e06dw (wlCons 0x4e3bd88bw (wlCons 0x9b37cc48w (wlCons 0x817bf979w (wlCons 0xc606d91fw (
+    wlCons 0x0fb99a03w (wlCons 0x87c66df0w (wlCons 0xde90d1a3w (wlCons 0x914ec32fw (wlCons 0xdf11c3c6w (wlCons 0x1835ccf3w (wlCons 0x66bc25bdw (wlCons 0x1eb5e22aw (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x2614ff76w (wlCons 0x621b23b1w (wlCons 0x162424ddw (wlCons 0x7f7d40c2w (wlCons 0x5329e2e5w (wlCons 0x8e02f435w (wlCons 0xc537ec64w (wlCons 0xd1a1fdbbw (
+    wlCons 0x1b15dab8w (wlCons 0xdf0d338ew (wlCons 0x3cb74002w (wlCons 0x38095472w (wlCons 0x330c8dcew (wlCons 0x755f09fcw (wlCons 0xe9e9fef4w (wlCons 0xdf177643w (
+    wlCons 0x2a74342fw (wlCons 0xd6897d15w (wlCons 0x19bb5c9cw (wlCons 0x1b9e7b8dw (wlCons 0xf99e549dw (wlCons 0x78e83d39w (wlCons 0x0d6166f1w (wlCons 0x103f7064w (
+    wlCons 0x21eec468w (wlCons 0xa2592bbbw (wlCons 0x5e5eba59w (wlCons 0x75a36226w (wlCons 0xd16dffe5w (wlCons 0x46bcc58dw (wlCons 0xf9c30388w (wlCons 0xbfa5dd13w (
+    wlCons 0x17a0cda0w (wlCons 0x05a645dbw (wlCons 0x0dc28a43w (wlCons 0x4f757d4aw (wlCons 0xcf497c3bw (wlCons 0xefcbec2dw (wlCons 0x8883cf1dw (wlCons 0x115badb1w (
+    wlCons 0x17484453w (wlCons 0xe5416b53w (wlCons 0xd8eedd66w (wlCons 0x04ee4d35w (wlCons 0x7f35571bw (wlCons 0x3c6cc405w (wlCons 0xaec74db5w (wlCons 0xf591ccb0w (
+    wlCons 0x21aeb690w (wlCons 0xdabfa5fdw (wlCons 0x9b6b91abw (wlCons 0x6baf1552w (wlCons 0x6a0d512cw (wlCons 0xf143d262w (wlCons 0x1a840a02w (wlCons 0x89577adfw wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x1a93f713w (wlCons 0x2d4f97c0w (wlCons 0xbdba242fw (wlCons 0xb1f80479w (wlCons 0x1e07f932w (wlCons 0x5b7864eaw (wlCons 0x4aa2f467w (wlCons 0xf4b544eew (
+    wlCons 0x2a9b74cdw (wlCons 0x4696b2afw (wlCons 0xb3ca2a2bw (wlCons 0x57b89ad2w (wlCons 0x2e1cd493w (wlCons 0xa86463f6w (wlCons 0x83347249w (wlCons 0x50b16d32w (
+    wlCons 0x14ac41cbw (wlCons 0x29390677w (wlCons 0x368e1905w (wlCons 0xda742e1aw (wlCons 0xff4d7f5dw (wlCons 0x12a283d5w (wlCons 0x330c0cd1w (wlCons 0xe0bd6d56w (
+    wlCons 0x11e70678w (wlCons 0x8a2117c7w (wlCons 0x3c151565w (wlCons 0x06eff716w (wlCons 0x76c05dc7w (wlCons 0x8d3fce88w (wlCons 0xcd572c30w (wlCons 0xe5ea5a87w (
+    wlCons 0x1090a6f3w (wlCons 0x83ee3cf0w (wlCons 0xfd1fcfc2w (wlCons 0x48247740w (wlCons 0x3fef9ac1w (wlCons 0x57e7cc5cw (wlCons 0x54b9db19w (wlCons 0x6901b369w (
+    wlCons 0x1b0eda8ew (wlCons 0xd7e10474w (wlCons 0x4cb36b3cw (wlCons 0x604d8a40w (wlCons 0x4397f26cw (wlCons 0x993cbd55w (wlCons 0x1f0ce88fw (wlCons 0x92a9275ew (
+    wlCons 0x199fedd5w (wlCons 0x9f3cf27cw (wlCons 0xfe0ba0daw (wlCons 0x11c02bfaw (wlCons 0x35f2beffw (wlCons 0xbb1c16e4w (wlCons 0x4c6025a4w (wlCons 0x6643f981w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
+  wllCons (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
+    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w wlNil)))))))))))))))))))))))) wllNil)))))))
+def hkFbPub : WLL :=
+  wllCons (wlCons 0x07a87a97w (wlCons 0xdb26ebacw (wlCons 0x2f828ac5w (wlCons 0x62e14564w (wlCons 0x3fac4823w (wlCons 0xc991d4e1w (wlCons 0x6757d3c7w (wlCons 0x2002efcaw wlNil)))))))) wllNil
+def zkFbV : Word -> Nat := fun (z : Word) => hkOkD (zkVrfD (wSub 22w z) hkFbVk hkFbPub hkFbProof)
+-- zkShareRow is zkShare on the FA key and proof with the FB public inputs.
+def zkShareRow : Verdict Fe := zkShare 11w hkFaVk hkFbPub hkFaProof hkKNu
+-- zkCheckRow is zkCheck on the FA key, proof and public inputs (a full verify).
+def zkCheckRow : Verdict Fe := zkCheck 11w hkFaVk hkFaPub hkFaProof hkKNu
+-- zkCheckBadRow is zkCheck on the FA key and proof with the FB public inputs.
+def zkCheckBadRow : Verdict Fe := zkCheck 11w hkFaVk hkFbPub hkFaProof hkKNu

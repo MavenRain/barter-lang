@@ -210,10 +210,12 @@ while IFS= read -r line; do
   esac
 done <"$tmp/crypto.txt"
 echo "crypto oracle: $crypto rows, $cryptobad mismatches"
+# The crypto row count (S8c2 u10): a lost row or a new row is a FAIL.
+[ "$crypto" = "951" ] || { echo "FAIL crypto rows: want 951, got $crypto"; fail=$((fail + 1)); }
 
-# The fuel row of the pairing rows (S8c u4): prPccFuel has 14 pairs. In the
-# 40000000 steps of `langc eval`, the check of pairing.lang uses 2169939 and
-# one call of pairingCheckC can then do 12 pairs at most. On the args of the
+# The fuel row of the pairing rows (S8c u4): prPccFuel has 57 pairs. In the
+# 160000000 steps of `langc eval` (S8c2 u6), the check of pairing.lang uses
+# 2169939 and one call of pairingCheckC can then do 55 pairs at most. On the args of the
 # first prPcc0 row of build/cryptotool, `langc --kit eval` must exit 1 and
 # print `langc: EVAL_FUEL: prPccFuel: ...` on stderr.
 args=$(awk '$2 == "prPcc0" { print $3; exit }' "$tmp/crypto.txt")
@@ -222,6 +224,25 @@ build/langc --kit eval test/crypto/pairing.lang prPccFuel $args 2>"$tmp/err" >/d
 case "$status:$(head -n 1 "$tmp/err")" in
   "1:langc: EVAL_FUEL: prPccFuel: "*) echo "pairing fuel: prPccFuel exit 1, EVAL_FUEL" ;;
   *) echo "FAIL eval pairing prPccFuel $args: want exit 1 and EVAL_FUEL, got exit $status: $(head -n 1 "$tmp/err")"; fail=$((fail + 1)) ;;
+esac
+
+# The strict argument rows of the pairing rows (S8c2 u7), on the same args.
+# prF3And is `sAnd (inl unit) X`, X = the 57 pair call of prPccFuel: an
+# `sAnd` argument is a value at the call, thus `langc --kit eval` must exit 1
+# and print `langc: EVAL_FUEL: prF3And: ...` on stderr. prF3All is
+# `feAll (inl unit) (fun (u : Unit) => X)`: the `feAll` tail is a function,
+# thus `langc --kit eval` must exit 0 and print 0.
+status=0
+build/langc --kit eval test/crypto/pairing.lang prF3And $args 2>"$tmp/err" >/dev/null || status=$?
+case "$status:$(head -n 1 "$tmp/err")" in
+  "1:langc: EVAL_FUEL: prF3And: "*) echo "pairing fuel: prF3And exit 1, EVAL_FUEL" ;;
+  *) echo "FAIL eval pairing prF3And $args: want exit 1 and EVAL_FUEL, got exit $status: $(head -n 1 "$tmp/err")"; fail=$((fail + 1)) ;;
+esac
+status=0
+got=$(build/langc --kit eval test/crypto/pairing.lang prF3All $args 2>"$tmp/err") || status=$?
+case "$status|$got" in
+  "0|0") echo "pairing fuel: prF3All exit 0, value 0" ;;
+  *) echo "FAIL eval pairing prF3All $args: want 0, got exit $status: $got $(head -n 1 "$tmp/err")"; fail=$((fail + 1)) ;;
 esac
 
 # The Poseidon constants (S8b2, Q-S8b-5 (a), Q-S8b2-17 (a)): the print of
@@ -245,6 +266,19 @@ if [ "$status" -eq 0 ] && [ -s "$tmp/ps-c.txt" ] && cmp -s "$tmp/ps-c.txt" src/f
   echo "poseidon2C table: $(wc -l <"$tmp/ps-c.txt" | tr -d ' ') lines, same as src/front/poseidon_c.h"
 else
   echo "FAIL poseidon2C table: build/poseidongen c exit $status, the print is not src/front/poseidon_c.h"
+  fail=$((fail + 1))
+fi
+
+# The constants of the FA circuit (S8c2): the print of `build/poseidongen nr`
+# must be the lines of test/crypto/honk/fa/src/main.nr from `// @PSCONST@
+# begin` to `// @PSCONST@ end`.
+status=0
+build/poseidongen nr >"$tmp/ps-nr.txt" 2>"$tmp/err" || status=$?
+awk '/^\/\/ @PSCONST@ begin/,/^\/\/ @PSCONST@ end/' test/crypto/honk/fa/src/main.nr >"$tmp/ps-nr-src.txt"
+if [ "$status" -eq 0 ] && [ -s "$tmp/ps-nr.txt" ] && cmp -s "$tmp/ps-nr.txt" "$tmp/ps-nr-src.txt"; then
+  echo "FA circuit constants: $(wc -l <"$tmp/ps-nr.txt" | tr -d ' ') lines, same as test/crypto/honk/fa/src/main.nr"
+else
+  echo "FAIL FA circuit constants: build/poseidongen nr exit $status, the print is not the circuit text"
   fail=$((fail + 1))
 fi
 

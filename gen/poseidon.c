@@ -7,7 +7,11 @@
    S8b2 (Q-S8b2-30 (a)): `poseidongen c` prints src/front/poseidon_c.h, the
    table of poseidon2C in src/front/eval.c: the same 204 values as C arrays
    (limb 0 is the low Word), r, n0' (-r^-1 mod 2^32) and R^2 mod r.
-   test/gate.sh compares that print with the file. */
+   test/gate.sh compares that print with the file.
+   S8c2: `poseidongen nr` prints the constant span of
+   test/crypto/honk/fa/src/main.nr, the Noir circuit of the FA fixture: the
+   same 204 values in canonical form as the globals PS_M and PS_C.
+   test/gate.sh compares that print with the span of the file. */
 #include <stdio.h>
 #include <string.h>
 
@@ -85,6 +89,41 @@ static void put_c(const PoseidonParams *p, const Fe *r1) {
   printf("#endif\n");
 }
 
+/* The canonical value A as a Noir Field literal: 64 hex digits, the most
+   significant Word first. */
+static void put_hex(const Fe *a) {
+  uint32_t i;
+  printf("0x");
+  for (i = BN_LIMBS; i > 0u; i--)
+    printf("%08x", a->w[i - 1u]);
+}
+
+/* One row of a Noir array: the WIDTH values from V, in canonical form. */
+static void put_nr_row(const Fe *v) {
+  uint32_t j;
+  printf("    [");
+  for (j = 0; j < POSEIDON_WIDTH; j++) {
+    put_hex(&v[j]);
+    printf("%s", j + 1u < POSEIDON_WIDTH ? ", " : "],\n");
+  }
+}
+
+/* The constant span of test/crypto/honk/fa/src/main.nr: the globals PS_M
+   (row i is psMi0 to psMi2) and PS_C (row r is the 3 values of round r). */
+static void put_nr(const PoseidonParams *p) {
+  uint32_t i;
+  printf("// @PSCONST@ begin\n");
+  printf("global PS_M: [[Field; %u]; %u] = [\n", (unsigned)POSEIDON_WIDTH, (unsigned)POSEIDON_WIDTH);
+  for (i = 0; i < POSEIDON_WIDTH; i++)
+    put_nr_row(p->mds[i]);
+  printf("];\n");
+  printf("global PS_C: [[Field; %u]; %u] = [\n", (unsigned)POSEIDON_WIDTH, (unsigned)POSEIDON_ROUNDS);
+  for (i = 0; i < POSEIDON_ROUNDS; i++)
+    put_nr_row(&p->rc[i * POSEIDON_WIDTH]);
+  printf("];\n");
+  printf("// @PSCONST@ end\n");
+}
+
 int main(int argc, char **argv) {
   static PoseidonParams p;
   Fe r1;
@@ -100,6 +139,10 @@ int main(int argc, char **argv) {
     fe_add(&r1, &r1, &r1, &BN254_FR);
   if (argc == 2 && strcmp(argv[1], "c") == 0) {
     put_c(&p, &r1);
+    return 0;
+  }
+  if (argc == 2 && strcmp(argv[1], "nr") == 0) {
+    put_nr(&p);
     return 0;
   }
   for (i = 0; i < POSEIDON_WIDTH; i++)

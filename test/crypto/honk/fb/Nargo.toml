@@ -1,0 +1,6 @@
+[package]
+name = "f22m"
+type = "bin"
+authors = [""]
+
+[dependencies]

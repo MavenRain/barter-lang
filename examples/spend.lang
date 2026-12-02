@@ -41,22 +41,35 @@ def bookSpent : Book := bkSpend nfA bookA
 def bookOwner : Book := bkCredit (key fxKey7) (token 1) amt3 (book acNil spNil)
 def certA : Certificate := certificate (smFill nfA ht2) (csCons (key fxKey3) (sig fxFill3R fxFill3S) (csCons (key fxKey4) (sig fxFill4R fxFill4S) csNil))
 def certOne : Certificate := certificate (smFill nfA ht2) (csCons (key fxKey3) (sig fxFill3R fxFill3S) csNil)
+-- stmtA is the statement of intentA as a literal: the value of itStmt
+-- intentA. hkFaPub of test/crypto/honk.lang (the public input of the FA
+-- circuit) has the same 8 words, the high word first.
+def stmtA : Fe := fe 0xb5f30fd4w 0x935555e8w 0x044942ebw 0xadd5bb93w 0x34e1bc8cw 0x6df53924w 0x58ac92f7w 0x12b3a398w
 -- The nullifier 1 is spent: reject with the reason reused.
-def reusedRow : Verdict Outcome := settle paramsA bookSpent intentA quoteA certA ht2
+def reusedRow : Verdict Outcome := settle paramsA bookSpent intentA quoteA certA ht2 stmtA
 def reusedRefl : Path (Verdict Outcome) reusedRow (reject Outcome reused) := refl
 -- No nullifier is spent, the certificate checks, the quote output 3 is at
 -- the floor and both sides can pay: accept.
-def freshRow : Verdict Outcome := settle paramsA bookA intentA quoteA certA ht2
+def freshRow : Verdict Outcome := settle paramsA bookA intentA quoteA certA ht2 stmtA
 -- The quote output 2 is below the floor 3: reject with the reason
 -- belowFloor.
-def lowRow : Verdict Outcome := settle paramsA bookA intentA quoteLow certA ht2
+def lowRow : Verdict Outcome := settle paramsA bookA intentA quoteLow certA ht2 stmtA
 -- One signature is below the threshold 2: reject with the reason badCert.
-def badCertRow : Verdict Outcome := settle paramsA bookA intentA quoteA certOne ht2
+def badCertRow : Verdict Outcome := settle paramsA bookA intentA quoteA certOne ht2 stmtA
 -- The solver has no funds of the token 2: accept with unfilled.
-def poorRow : Verdict Outcome := settle paramsA bookOwner intentA quoteA certA ht2
+def poorRow : Verdict Outcome := settle paramsA bookOwner intentA quoteA certA ht2 stmtA
 -- The Params do not list the pair: reject with the reason badPair.
-def pairRow : Verdict Outcome := settle paramsB bookA intentA quoteA certA ht2
+def pairRow : Verdict Outcome := settle paramsB bookA intentA quoteA certA ht2 stmtA
 def pairRefl : Path (Verdict Outcome) pairRow (reject Outcome badPair) := refl
+-- stmtRow w is the settle of freshRow with a statement that is stmtA with
+-- the low word changed to its xor with w. The word 0 gives stmtA: accept,
+-- the value of freshRow. A word that is not 0 gives a statement that is
+-- not itStmt intentA: reject with the reason badProof.
+def stmtRow : Word -> Verdict Outcome :=
+  fun (w : Word) => settle paramsA bookA intentA quoteA certA ht2 (fe (wXor 0xb5f30fd4w w) 0x935555e8w 0x044942ebw 0xadd5bb93w 0x34e1bc8cw 0x6df53924w 0x58ac92f7w 0x12b3a398w)
+-- The two rows of stmtRow: a definition with no argument prints its value.
+def stmtSameRow : Verdict Outcome := stmtRow 0x00000000w
+def stmtFlipRow : Verdict Outcome := stmtRow 0x00000001w
 -- govStep on the fill of freshRow (settled: the book gets the two transfers and the spent nullifier) and of reusedRow (N1, reject reused).
 def stepFresh : Verdict GovState := govStep (govState paramsA paramsA htZero bookA) (enFill intentA quoteA certA ht2)
 def stepReused : Verdict GovState := govStep (govState paramsA paramsA htZero bookSpent) (enFill intentA quoteA certA ht2)

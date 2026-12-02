@@ -12,7 +12,7 @@
 #include "front/base.h"
 
 #define EVAL_DEPTH_LIMIT 2000u
-#define EVAL_FUEL_STEPS 40000000u /* 20000000u before S8c u3b (Q-S8c-12 (a)): the u3b domain load adds steps to each row; fpPtGuest row 6 stopped on EVAL_FUEL */
+#define EVAL_FUEL_STEPS 160000000u /* 80000000u before S8c2 u6: the P_0 rows of test/crypto/honk.lang stopped at 80000000 steps; 40000000u before S8c2 u4: the FA relation sum with the FA delta stopped at 40000000 steps; 20000000u before S8c u3b (Q-S8c-12 (a)): the u3b domain load adds steps to each row; fpPtGuest row 6 stopped on EVAL_FUEL */
 
 /* The core names: type formers, constructors and operations. */
 typedef enum {
