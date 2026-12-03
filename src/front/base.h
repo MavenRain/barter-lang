@@ -15,10 +15,18 @@ typedef struct {
   size_t limit_bytes;
 } Arena;
 
+typedef struct {
+  ArenaChunk *head;
+  size_t head_used;
+  size_t used_bytes;
+} ArenaMark;
+
 void arena_init(Arena *arena, size_t limit_bytes);
 /* Returns zeroed memory, or NULL when the limit is reached. */
 void *arena_alloc(Arena *arena, size_t size);
 char *arena_strndup(Arena *arena, const char *text, size_t len);
+ArenaMark arena_mark(const Arena *arena);
+void arena_rewind(Arena *arena, ArenaMark mark);
 void arena_release(Arena *arena);
 
 /* The first failure wins. Later failures do not overwrite it. */

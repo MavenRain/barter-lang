@@ -49,7 +49,7 @@ static const struct {
 
 static int usage(FILE *err) {
   fputs("usage: langc [--kit] check [--json] PROG\n"
-        "       langc [--kit] eval PROG NAME [ARGS...]\n"
+        "       langc [--kit] eval PROG NAME [ARGS...] | -\n"
         "       langc [--kit] ir PROG\n"
         "       langc [--kit] abi PROG [--text]\n"
         "       langc [--kit] build PROG -o OUT [--runtime]\n"
@@ -105,6 +105,8 @@ static int parse_options(int argc, char **argv, Options *opt, Diag *diag) {
       opt->entry = argv[3];
       opt->args = argv + 4;
       opt->arg_count = argc - 4;
+      if (strcmp(opt->entry, "-") == 0 && opt->arg_count != 0)
+        return diag_fail(diag, "USAGE", NULL, "eval - takes no extra arguments");
       return 1;
     case CMD_BUILD:
       return parse_build_options(argc, argv, opt, diag);
@@ -135,10 +137,41 @@ static int read_source(Arena *arena, const char *path, char **out, size_t *len, 
   return 1;
 }
 
+/* Emit the module before opening the destination so a refusal preserves it. */
+static int write_module(const Options *opt, const IrProgram *prog, Diag *diag) {
+  unsigned char buf[8192];
+  FILE *module = tmpfile();
+  FILE *out;
+  size_t count;
+  int ok;
+  if (module == NULL)
+    return diag_fail(diag, "IO", NULL, "cannot open a temporary module file") + 1;
+  if (!target_write(prog, opt->runtime ? TARGET_PART_RUNTIME : TARGET_PART_MAIN, module, stderr)) {
+    fclose(module);
+    return 1;
+  }
+  if (fseek(module, 0L, SEEK_SET) != 0) {
+    fclose(module);
+    return diag_fail(diag, "IO", NULL, "cannot rewind the temporary module file") + 1;
+  }
+  out = fopen(opt->out_path, "wb");
+  if (out == NULL) {
+    fclose(module);
+    return diag_fail(diag, "IO", NULL, "cannot write '%s'", opt->out_path) + 1;
+  }
+  ok = 1;
+  while (ok && (count = fread(buf, 1, sizeof buf, module)) != 0u)
+    ok = fwrite(buf, 1, count, out) == count;
+  ok = !ferror(module) && ok;
+  fclose(module);
+  if (fclose(out) != 0 || !ok)
+    return diag_fail(diag, "IO", NULL, "cannot write '%s'", opt->out_path) + 1;
+  return 0;
+}
+
 /* Lowers the entries, then runs the ir, abi or build command. */
 static int run_target(const Options *opt, Machine *machine, Diag *diag) {
   IrProgram prog;
-  FILE *out;
   size_t i;
   int ok = 1;
   if (!lower_program(machine, &prog)) return 1;
@@ -155,10 +188,7 @@ static int run_target(const Options *opt, Machine *machine, Diag *diag) {
     case CMD_FMT:
       break;
   }
-  out = fopen(opt->out_path, "wb");
-  if (out == NULL) return diag_fail(diag, "IO", NULL, "cannot write '%s'", opt->out_path) + 1;
-  ok = target_write(&prog, opt->runtime ? TARGET_PART_RUNTIME : TARGET_PART_MAIN, out, stderr);
-  return fclose(out) == 0 && ok ? 0 : 1;
+  return write_module(opt, &prog, diag);
 }
 
 /* langc [--kit] check --json PROG (S8, Q-S8-3 (a)): exit 0 or 1 with the
@@ -232,6 +262,8 @@ static int run(const Options *opt, Arena *arena, Diag *diag) {
       puts("ok");
       return 0;
     case CMD_EVAL:
+      if (strcmp(opt->entry, "-") == 0)
+        return eval_batch(&machine, stdin, stdout, stderr);
       return eval_command(&machine, opt->entry, opt->args, opt->arg_count, stdout, stderr);
     case CMD_IR:
     case CMD_ABI:
@@ -258,8 +290,8 @@ int main(int argc, char **argv) {
   arena_release(&arena);
   /* check --json puts a refusal on stdout only (S8, Q-S8-3 (a)); fmt
      --check prints its own `PROG:LINE: not canonical` line, with no diag
-     (Q-S8-4 (a)). */
+     (Q-S8-4 (a)); the Wasm writer prints its refusal line with no diag. */
   int in_json = status == 1 && opt.command == CMD_CHECK && opt.json;
-  if (status != 0 && !in_json && (opt.command != CMD_FMT || diag.set)) diag_print(&diag, stderr);
+  if (status != 0 && !in_json && diag.set) diag_print(&diag, stderr);
   return status;
 }

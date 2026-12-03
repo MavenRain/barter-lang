@@ -188,3 +188,68 @@ prints a value that is not its want.
 | m4 | `settleShare` skips the share check and calls `settleFloor b i q h` (`domain/domain.lang`) | `spend badShareRow`: exit 1, the kernel refuses the law `s1Accept` (`TYPE_MISMATCH`) |
 | m5 | `zkVrf` gives `inr unit` when `zkVrfD` rejects (`domain/domain.lang`) | `spend badShareRow`: want `reject Outcome badShare`, got `accept Outcome` with `settled` |
 | m6 | `bound_domain` drops `domain_global(m, h, "settleShare")` (`src/front/check.c`) | `test/check/bound-settle-share.lang`: exit 0 (`ok`), want exit 1 (`REFUSE_BOUND`) |
+
+## The S9a host ABI and kernel lowering (S9a)
+
+Date: 2026-12-03. S9a lowers host-form entries to fixed memory slots
+(see `docs/host/README.md`, "Host form"). The new modules and their
+measurements:
+
+| Module | Bytes | Measurements |
+| --- | --- | --- |
+| `t1.wasm` (`domain/t1.lang`) | 38070 | `sdExpandT1`: 36 Wasm locals, 80 slot bytes, 16 out words |
+| `slot.wasm` (`test/ir/slot.lang`) | 65918 | `ccBlockT1`: 38 Wasm locals; `pBkCan`: 181 Wasm locals, 164000 slot bytes, 45126 heap words, 2 `reset` loops |
+| `memnohost.wasm` (`test/ir/memnohost.lang`) | 80 | no memory export |
+
+Two builds of `t1.wasm` and of `slot.wasm` give the same bytes (`cmp
+-s` in the host rows). Against the build before local reuse, 36 of 39
+modules have the same bytes. Local reuse changes 3 modules (the
+modules of `examples/crypto.lang`, `test/ir/block.lang` and
+`test/ir/natops.lang`). The 10 IR refusals of S8d keep their codes.
+
+The 3 refused builds stop at their limits: `deepnest.lang` with
+`WASM_DEPTH`, `manylocals.lang` with `WASM_LOCALS` (50175 locals, limit
+50000) and `bigbody.lang` with `WASM_BODY` (7724906 bytes, limit
+7654321). Each exits 1 with one stderr line and leaves no `.wasm` file.
+
+The batch mode `langc eval PROG -` (Q-S9a-2 (a)) checks the domain one
+time for each module, not one time for each case. With it and with
+`node --liftoff-only --wasm-lazy-compilation` (Q-S9a-3 (a)),
+`test/gate.sh` passes in 3058 s. At S8d it took 6690 s.
+
+The full gate (`make -B build`, `make -B check-clang`, `test/gate.sh`,
+`test/review.sh`, `build/fronttool` and `build/pathtool`) passes with
+`gate: 0 failures`: 37 examples (0 failed), 19 parse refusals, 207
+check refusals, 10 kit-only refusals, 226 json refusals, 5 json lines,
+38 fmt idempotent, 184 evals, 994 crypto oracle rows (0 mismatches), 37
+example IR lowerings, 14 IR refusals (the 4 HOST-LIMIT rows and 4 S9a
+rows), 5 IR lowerings in `test/ir` and `domain/t1.lang`, 2 modules with
+no memory export (`natops`, `memnohost`), 3 refused builds, 4 notrap
+modules, 7 notrap bad rows, 10 spine evals, 43 valid Wasm modules, 1846
+differential cases (0 mismatches), `t1 rows: 5 diff, 3 golden, 1 abi, 2
+ir, 1 locals, 0 mismatches` and `slot rows: 55 diff, 11 golden, 8 abi,
+4 ir, 2 locals, 0 mismatches`. Review, domain and path regressions
+pass.
+
+The S9a review added two golden rows for the one-word `Amount` bound.
+`pAmOps` returns the full word at 2^64 - 1 and status 1 at 2^64.
+
+## The mutants of the S9a rows (S9a)
+
+Ten mutants of the S9a changes, one change at a time, each in a copy of
+the tree, are each killed by a row of the gate. A row kills a mutant
+when it exits with the wrong code, prints a value that is not its want,
+or gives a module that is not its want.
+
+| Mutant | Change | Killed by |
+| --- | --- | --- |
+| m1 | `slot_over` compares with `LT` in place of `LE` (`src/front/lower.c`) | `pSpent` with 1024 cells: want `0 1`, got `1` |
+| m2 | no `slot_test` guard (`src/front/lower.c`) | `pVerdict` with `Height` = 2^32: want `1`, got `2 6`; `pStmt(3)`: want `1`, got `0 1` |
+| m3 | no `0xffffffffu` mask in `slot_word32` (`src/front/lower.c`) | `sdExpandT1` with a `Seed` word of 0x100000000 or more: out words are not the want |
+| m4 | `Verdict` reject status `2` to `0` (`src/front/lower.c`) | `pVerdict` reject: want `2 6`, got `0 6` |
+| m5 | `Sum Unit R` `inl` status `2` to `0` (`src/front/lower.c`) | `pSum` `inl`: want `2`, got `0 0 0 0` |
+| m6 | no `memory_clash` check (`src/front/lower.c`) | `test/ir/memclash.lang`: want exit 1, got exit 0 |
+| m7 | no `reset` in `elim_walk` (`src/front/lower.c`) | `pBkCan`: the IR has no `reset l[0-9]+`, and the heap goes from 45126 to 114794 words |
+| m8 | no `remove(opt->out_path)` (`src/main.c`) | the refused `deepnest` build leaves `deepnest.wasm` |
+| m9 | no freelist pop in `Live` (`src/wasm.c`) | `bigbody.lang` stops with `WASM_LOCALS` in place of `WASM_BODY`; `ccBlockT1` locals go from 38 to 1993 |
+| m10 | no carry `c` in `add128` (`src/front/lower.c`) | `pDecay` with `2^64` and `2^64 - 1`: want `0 0`, got `0 1` |

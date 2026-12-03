@@ -1,0 +1,5 @@
+-- S9a (Q-S9-4 (a)): the T1 wrapper entries of barter-lang.
+-- sdExpandT1 takes the Seed first at byte 192, then the block index ix and
+-- the stream tag tg, and writes the 16 Words of CcSt to bytes 0-127.
+def sdExpandT1 : Seed -> Word -> Word -> CcSt :=
+  fun (sd : Seed) (ix : Word) (tg : Word) => sdExpand sd tg ix

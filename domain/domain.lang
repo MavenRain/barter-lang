@@ -312,25 +312,25 @@ law def openBind : (A : Type 0) -> (B : Type 0) -> (m : Sealed A) -> (f : A -> S
 family Amount := amZero | amSucc (amPred : Amount)
 family Height := htZero | htSucc (htPred : Height)
 def amLe : Amount -> Amount -> Sum Unit Unit :=
-  fun (x : Amount) => elim (fun (a : Amount) => Amount -> Sum Unit Unit)
+  fun (x : Amount) (y : Amount) => (elim (fun (a : Amount) => Amount -> Sum Unit Unit)
     (fun (y : Amount) => inr unit)
     (fun (a : Amount) (ih : Amount -> Sum Unit Unit) => fun (y : Amount) =>
-      elim (fun (b : Amount) => Sum Unit Unit) (inl unit) (fun (b : Amount) (ihb : Sum Unit Unit) => ih b) y) x
+      elim (fun (b : Amount) => Sum Unit Unit) (inl unit) (fun (b : Amount) (ihb : Sum Unit Unit) => ih b) y) x) y
 def amSelect : (A : Type 0) -> Amount -> Amount -> A -> A -> A :=
-  fun (A : Type 0) (x : Amount) => elim (fun (a : Amount) => Amount -> A -> A -> A)
+  fun (A : Type 0) (x : Amount) (y : Amount) (p : A) (q : A) => (elim (fun (a : Amount) => Amount -> A -> A -> A)
     (fun (y : Amount) (p : A) (q : A) => p)
     (fun (a : Amount) (ih : Amount -> A -> A -> A) => fun (y : Amount) =>
-      elim (fun (b : Amount) => A -> A -> A) (fun (p : A) (q : A) => q) (fun (b : Amount) (ihb : A -> A -> A) => ih b) y) x
+      elim (fun (b : Amount) => A -> A -> A) (fun (p : A) (q : A) => q) (fun (b : Amount) (ihb : A -> A -> A) => ih b) y) x) y p q
 def amMax : Amount -> Amount -> Amount :=
-  fun (x : Amount) => elim (fun (a : Amount) => Amount -> Amount)
+  fun (x : Amount) (y : Amount) => (elim (fun (a : Amount) => Amount -> Amount)
     (fun (y : Amount) => y)
     (fun (a : Amount) (ih : Amount -> Amount) => fun (y : Amount) =>
-      elim (fun (b : Amount) => Amount) (amSucc a) (fun (b : Amount) (ihb : Amount) => amSucc (ih b)) y) x
+      elim (fun (b : Amount) => Amount) (amSucc a) (fun (b : Amount) (ihb : Amount) => amSucc (ih b)) y) x) y
 def amMin : Amount -> Amount -> Amount :=
-  fun (x : Amount) => elim (fun (a : Amount) => Amount -> Amount)
+  fun (x : Amount) (y : Amount) => (elim (fun (a : Amount) => Amount -> Amount)
     (fun (y : Amount) => amZero)
     (fun (a : Amount) (ih : Amount -> Amount) => fun (y : Amount) =>
-      elim (fun (b : Amount) => Amount) amZero (fun (b : Amount) (ihb : Amount) => amSucc (ih b)) y) x
+      elim (fun (b : Amount) => Amount) amZero (fun (b : Amount) (ihb : Amount) => amSucc (ih b)) y) x) y
 -- amAdd x y is the sum. amScale k x is the product of x by the public
 -- scalar k (Q-S5-2 (a)): k copies of x.
 def amAdd : Amount -> Amount -> Amount :=
@@ -436,15 +436,15 @@ def scaleOne : (x : Amount) -> Path Amount (amScale (htSucc htZero) x) x :=
 -- htSelect (select), htAdd (sum) and htScale (product by a public scalar,
 -- Q-S5-2 (a)).
 def htLe : Height -> Height -> Sum Unit Unit :=
-  fun (x : Height) => elim (fun (a : Height) => Height -> Sum Unit Unit)
+  fun (x : Height) (y : Height) => (elim (fun (a : Height) => Height -> Sum Unit Unit)
     (fun (y : Height) => inr unit)
     (fun (a : Height) (ih : Height -> Sum Unit Unit) => fun (y : Height) =>
-      elim (fun (b : Height) => Sum Unit Unit) (inl unit) (fun (b : Height) (ihb : Sum Unit Unit) => ih b) y) x
+      elim (fun (b : Height) => Sum Unit Unit) (inl unit) (fun (b : Height) (ihb : Sum Unit Unit) => ih b) y) x) y
 def htSelect : (A : Type 0) -> Height -> Height -> A -> A -> A :=
-  fun (A : Type 0) (x : Height) => elim (fun (a : Height) => Height -> A -> A -> A)
+  fun (A : Type 0) (x : Height) (y : Height) (p : A) (q : A) => (elim (fun (a : Height) => Height -> A -> A -> A)
     (fun (y : Height) (p : A) (q : A) => p)
     (fun (a : Height) (ih : Height -> A -> A -> A) => fun (y : Height) =>
-      elim (fun (b : Height) => A -> A -> A) (fun (p : A) (q : A) => q) (fun (b : Height) (ihb : A -> A -> A) => ih b) y) x
+      elim (fun (b : Height) => A -> A -> A) (fun (p : A) (q : A) => q) (fun (b : Height) (ihb : A -> A -> A) => ih b) y) x) y p q
 def htAdd : Height -> Height -> Height :=
   fun (x : Height) (y : Height) => elim (fun (a : Height) => Height) y (fun (a : Height) (ih : Height) => htSucc ih) x
 def htScale : Height -> Height -> Height :=
@@ -1950,10 +1950,10 @@ def pcMax : Amount :=
 def amCase : Amount -> Sum Unit Amount :=
   fun (x : Amount) => elim (fun (a : Amount) => Sum Unit Amount) (inl unit) (fun (a : Amount) (ih : Sum Unit Amount) => inr a) x
 def amLeLin : Amount -> Amount -> Sum Unit Unit :=
-  fun (x : Amount) => elim (fun (a : Amount) => Amount -> Sum Unit Unit)
+  fun (x : Amount) (y : Amount) => (elim (fun (a : Amount) => Amount -> Sum Unit Unit)
     (fun (y : Amount) => inr unit)
     (fun (a : Amount) (ih : Amount -> Sum Unit Unit) => fun (y : Amount) =>
-      elim (fun (s : Sum Unit Amount) => Sum Unit Unit) (fun (u : Unit) => inl unit) (fun (b : Amount) => ih b) (amCase y)) x
+      elim (fun (s : Sum Unit Amount) => Sum Unit Unit) (fun (u : Unit) => inl unit) (fun (b : Amount) => ih b) (amCase y)) x) y
 def pcTier : Amount -> Sum Unit Unit :=
   fun (x : Amount) => sAnd (amLeLin (amSucc amZero) x) (amLeLin x pcMax)
 def pcIn : Prices -> Sum Unit Unit :=

@@ -1,0 +1,4 @@
+-- S9a: the host form exports linear memory as "memory". A module with a
+-- host-form entry cannot also export an entry named "memory".
+def memory : Nat -> Nat := fun (n : Nat) => n
+def hostEntry : Token -> Sum Unit Unit := fun (a : Token) => tkEq a a

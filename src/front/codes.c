@@ -12,6 +12,7 @@ static const struct {
 } HINTS[] = {
   {"CHECK_DEPTH", "Make the term less deep. Use a def for each part."},
   {"DOMAIN_FAMILY", "Use a family that domain/domain.lang declares."},
+  {"ENTRY_PARAMS", "Use a record or list parameter. An entry takes at most 512 parameters."},
   {"EVAL_ARGS", "Give one argument for each parameter of the definition."},
   {"EVAL_DEPTH", "Make the evaluation less deep, or give smaller arguments."},
   {"EVAL_ENTRY", "Give the name of a definition in the program."},

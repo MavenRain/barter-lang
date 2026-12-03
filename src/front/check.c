@@ -9,6 +9,7 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define CHECK_DEPTH_LIMIT 2000u
@@ -5549,22 +5550,312 @@ int check_program_progress(Arena *arena, const DeclList *decls, Machine *m, Diag
   return ok;
 }
 
+/* S9a (Q-S9a-4 (a)): per-family bounds for bounded host lists. */
+static const struct {
+  const char *family;
+  uint32_t bound;
+} LIST_BOUNDS[] = {
+  {"Members", 16u},
+  {"Sigs", 16u},
+  {"Spent", 1024u},
+  {"Pairs", 1024u},
+  {"Accts", 1024u},
+};
+
+uint32_t family_bound(const Machine *m, uint32_t family) {
+  size_t i;
+  if (family >= m->family_count || m->families[family].name == NULL)
+    return 0u;
+  for (i = 0; i < sizeof LIST_BOUNDS / sizeof LIST_BOUNDS[0]; i++)
+    if (strcmp(m->families[family].name, LIST_BOUNDS[i].family) == 0)
+      return LIST_BOUNDS[i].bound;
+  return 0u;
+}
+
+static int is_sum_unit_unit_core(const Core *t) {
+  return t != NULL && t->kind == CORE_OP && t->op == OP_SUM && t->argc == 2u &&
+         t->args[0]->kind == CORE_OP && t->args[0]->op == OP_UNIT &&
+         t->args[1]->kind == CORE_OP && t->args[1]->op == OP_UNIT;
+}
+
+static int is_sum_unit_unit_val(const Value *t) {
+  return val_is(t, OP_SUM) && t->argc == 2u && val_is(t->args[0], OP_UNIT) && val_is(t->args[1], OP_UNIT);
+}
+
+static int is_sealed_fam(const Machine *m, uint32_t family) {
+  const FamilyInfo *fam;
+  if (family >= m->family_count)
+    return 0;
+  fam = &m->families[family];
+  return fam->origin != ORIGIN_PROGRAM && fam->name != NULL &&
+         strcmp(fam->name, "Sealed") == 0 && fam->param_count == 1u && fam->ctor_count == 1u;
+}
+
+static int is_verdict_fam(const Machine *m, uint32_t family) {
+  const FamilyInfo *fam;
+  if (family >= m->family_count)
+    return 0;
+  fam = &m->families[family];
+  return fam->origin != ORIGIN_PROGRAM && fam->name != NULL &&
+         strcmp(fam->name, "Verdict") == 0 && fam->param_count == 1u && fam->ctor_count == 2u;
+}
+
+static int slot_family(const Machine *m, uint32_t family, uint32_t depth, int cell, uint64_t *words);
+
+static int slot_add(uint64_t *words, uint64_t n) {
+  if (n > ENTRY_SLOT_WORDS_MAX || *words > ENTRY_SLOT_WORDS_MAX - n)
+    return 0;
+  *words += n;
+  return 1;
+}
+
+static const Core *unfold_core(const Machine *m, const Core *t) {
+  uint32_t steps = 0u;
+  while (t != NULL && t->kind == CORE_GLOBAL && t->index < m->def_count && steps < SLOT_DEPTH_MAX) {
+    t = m->defs[t->index].body;
+    steps++;
+  }
+  return t;
+}
+
+static int slot_core(const Machine *m, const Core *t, uint32_t depth, int cell, uint64_t *words) {
+  t = unfold_core(m, t);
+  if (t != NULL && t->kind == CORE_PATHP)
+    return 1;
+  if (t == NULL || t->kind != CORE_OP || depth > SLOT_DEPTH_MAX)
+    return 0;
+  if (t->op == OP_NAT || t->op == OP_FLAG || t->op == OP_WORD)
+    return slot_add(words, 1u);
+  if (t->op == OP_SUM)
+    return is_sum_unit_unit_core(t) && slot_add(words, 1u);
+  if (t->op != OP_FAMILY)
+    return 0;
+  if (is_sealed_fam(m, t->inst))
+    return t->argc == 1u && slot_core(m, t->args[0], depth + 1u, cell, words);
+  return t->argc == 0u && slot_family(m, t->inst, depth + 1u, cell, words);
+}
+
+static int slot_fields(const Machine *m, const CtorInfo *c, uint32_t count, uint32_t depth, int cell,
+                       uint64_t *words) {
+  uint32_t k;
+  int ok = 1;
+  for (k = 0; ok && k < count; k++) {
+    const FieldInfo *f = &c->fields[k];
+    ok = !f->recursive && !f->over_recursive && !f->path && !f->history &&
+         slot_core(m, f->type, depth, cell, words);
+  }
+  return ok;
+}
+
+/* S9a (Q-S9-3 (a), Q-S9a-4 (a)): fixed slot width for a domain family:
+   word families (1), enums (1), 1-ctor records (sum of fields, no tag),
+   bounded lists (1 + B * elem_words), or fixed-width tagged sums (1 + max arm). */
+static int slot_family(const Machine *m, uint32_t family, uint32_t depth, int cell, uint64_t *words) {
+  const FamilyInfo *fam;
+  const CtorInfo *c;
+  uint32_t bound;
+  uint64_t in = 0;
+  uint64_t widest = 0;
+  uint32_t fields = 0;
+  uint32_t i;
+  int ok = 1;
+  if (depth > SLOT_DEPTH_MAX || family >= m->family_count)
+    return 0;
+  if (word_family(m, family) != WORD_FAMILY_NONE)
+    return slot_add(words, 1u);
+  fam = &m->families[family];
+  if (fam->origin == ORIGIN_PROGRAM || fam->param_count != 0u || fam->index_count != 0u || fam->ctor_count == 0u)
+    return 0;
+  c = &m->ctors[fam->first_ctor];
+  for (i = 0; i < fam->ctor_count; i++) {
+    ok = ok && c[i].interval_count == 0u;
+    fields += c[i].field_count;
+  }
+  if (!ok)
+    return 0;
+  if (fields == 0u)
+    return slot_add(words, 1u);
+  if (fam->ctor_count == 1u)
+    return slot_fields(m, c, c->field_count, depth, cell, words);
+  bound = family_bound(m, family);
+  if (bound != 0u && !cell && fam->ctor_count == 2u && c[0].field_count == 0u && c[1].field_count >= 2u &&
+      c[1].fields[c[1].field_count - 1u].recursive) {
+    if (!slot_fields(m, &c[1], c[1].field_count - 1u, depth, 1, &in))
+      return 0;
+    if (in > 0u && (uint64_t)bound > ENTRY_SLOT_WORDS_MAX / in)
+      return 0;
+    return slot_add(words, 1u + (uint64_t)bound * in);
+  }
+  for (i = 0; i < fam->ctor_count; i++) {
+    uint64_t arm = 0;
+    if (!slot_fields(m, &c[i], c[i].field_count, depth, cell, &arm))
+      return 0;
+    if (arm > widest)
+      widest = arm;
+  }
+  return slot_add(words, 1u + widest);
+}
+
+static int slot_value(const Machine *m, const Value *t, uint64_t *words) {
+  if (val_is(t, OP_NAT) || val_is(t, OP_FLAG) || val_is(t, OP_WORD))
+    return slot_add(words, 1u);
+  if (val_is(t, OP_SUM))
+    return is_sum_unit_unit_val(t) && slot_add(words, 1u);
+  if (!val_is(t, OP_FAMILY))
+    return 0;
+  if (is_sealed_fam(m, t->inst))
+    return t->argc == 1u && slot_value(m, t->args[0], words);
+  return t->argc == 0u && slot_family(m, t->inst, 0u, 0, words);
+}
+
+static uint32_t out_family_words(const Machine *m, uint32_t family, uint32_t depth);
+
+static int out_core_words(const Machine *m, const Core *t, uint32_t depth, uint32_t *out) {
+  t = unfold_core(m, t);
+  if (t != NULL && t->kind == CORE_PATHP) {
+    *out = 0u;
+    return 1;
+  }
+  if (t == NULL || t->kind != CORE_OP || depth > SLOT_DEPTH_MAX)
+    return 0;
+  if (t->op == OP_NAT || t->op == OP_FLAG || t->op == OP_WORD || is_sum_unit_unit_core(t)) {
+    *out = 1u;
+    return 1;
+  }
+  if (t->op != OP_FAMILY)
+    return 0;
+  if (is_sealed_fam(m, t->inst))
+    return t->argc == 1u && out_core_words(m, t->args[0], depth + 1u, out);
+  if (t->argc != 0u)
+    return 0;
+  *out = out_family_words(m, t->inst, depth + 1u);
+  return *out != 0u;
+}
+
+static int out_fields_words(const Machine *m, const CtorInfo *c, uint32_t depth, uint32_t *out) {
+  uint32_t sum = 0u;
+  uint32_t k;
+  for (k = 0; k < c->field_count; k++) {
+    const FieldInfo *f = &c->fields[k];
+    uint32_t fw = 0u;
+    if (f->recursive || f->over_recursive || f->path || f->history)
+      return 0;
+    if (!out_core_words(m, f->type, depth, &fw) || sum + fw > ENTRY_OUT_WORDS_MAX)
+      return 0;
+    sum += fw;
+  }
+  *out = sum;
+  return 1;
+}
+
+/* S9a (Q-S9a-4 (a)): out word count of a domain family (<= 24). 1-ctor records
+   omit the redundant 0 tag word; enums are 1 word; multi-ctor non-recursive
+   sums are 1 + max arm words. */
+static uint32_t out_family_words(const Machine *m, uint32_t family, uint32_t depth) {
+  const FamilyInfo *fam;
+  const CtorInfo *c;
+  uint32_t fields = 0u;
+  uint32_t widest = 0u;
+  uint32_t sum = 0u;
+  uint32_t i;
+  if (depth > SLOT_DEPTH_MAX || family >= m->family_count)
+    return 0u;
+  if (word_family(m, family) != WORD_FAMILY_NONE)
+    return 1u;
+  fam = &m->families[family];
+  if (fam->origin == ORIGIN_PROGRAM || fam->param_count != 0u || fam->index_count != 0u || fam->ctor_count == 0u)
+    return 0u;
+  c = &m->ctors[fam->first_ctor];
+  for (i = 0; i < fam->ctor_count; i++) {
+    if (c[i].interval_count != 0u)
+      return 0u;
+    fields += c[i].field_count;
+  }
+  if (fields == 0u)
+    return 1u;
+  if (fam->ctor_count == 1u)
+    return out_fields_words(m, c, depth, &sum) && sum > 0u && sum <= ENTRY_OUT_WORDS_MAX ? sum : 0u;
+  for (i = 0; i < fam->ctor_count; i++) {
+    if (!out_fields_words(m, &c[i], depth, &sum))
+      return 0u;
+    if (sum > widest)
+      widest = sum;
+  }
+  return widest + 1u <= ENTRY_OUT_WORDS_MAX ? widest + 1u : 0u;
+}
+
+static uint32_t out_value_words(const Machine *m, const Value *t, int allow_word_fam) {
+  if (val_is(t, OP_NAT) || val_is(t, OP_FLAG) || val_is(t, OP_WORD) || is_sum_unit_unit_val(t))
+    return 1u;
+  if (!val_is(t, OP_FAMILY) || t->argc != 0u)
+    return 0u;
+  if (word_family(m, t->inst) != WORD_FAMILY_NONE)
+    return allow_word_fam ? 1u : 0u;
+  return out_family_words(m, t->inst, 0u);
+}
+
 int entry_of(Machine *m, const Value *type, Entry *out) {
   const Value *t = type;
+  uint64_t slots = 0;
+  int old = 1;
+  int all = 1;
+  int fam = 0;
+  int wrap = 0;
   memset(out, 0, sizeof *out);
-  while (t != NULL && t->kind == VAL_PI && out->param_count < ENTRY_PARAMS_MAX) {
-    if (!val_is(t->dom, OP_NAT) && !val_is(t->dom, OP_FLAG) && !val_is(t->dom, OP_WORD))
+  while (t != NULL && t->kind == VAL_PI) {
+    uint64_t words = 0;
+    int scalar = val_is(t->dom, OP_NAT) || val_is(t->dom, OP_FLAG) || val_is(t->dom, OP_WORD);
+    old = old && scalar;
+    all = all && slot_value(m, t->dom, &words) && slots + words <= ENTRY_SLOT_WORDS_MAX;
+    if (!old && !all)
       return 0;
+    if (out->param_count >= ENTRY_PARAMS_MAX)
+      return -1;
+    slots += all ? words : 0u;
+    out->param_slots[out->param_count] = all ? (uint32_t)words : 0u;
     out->param_flag[out->param_count] = val_is(t->dom, OP_FLAG);
     out->param_word[out->param_count] = val_is(t->dom, OP_WORD);
+    fam = fam || (val_is(t->dom, OP_FAMILY) && word_family(m, t->dom->inst) == WORD_FAMILY_NONE);
     t = closure_apply(m, t, val_var(m, out->param_count));
     out->param_count++;
   }
-  /* An Option result prints its payload or none (S3). */
-  out->result_option = val_is(t, OP_OPTION);
-  t = out->result_option ? t->args[0] : t;
+  if (t == NULL)
+    return 0;
+  /* Old scalar form: Nat/Flag/Word params -> Nat/Flag/Word or Option of one. */
+  if (old) {
+    const Value *r = val_is(t, OP_OPTION) ? t->args[0] : t;
+    if (val_is(r, OP_NAT) || val_is(r, OP_FLAG) || val_is(r, OP_WORD)) {
+      out->result_option = val_is(t, OP_OPTION);
+      out->result_flag = val_is(r, OP_FLAG);
+      memset(out->param_slots, 0, sizeof out->param_slots);
+      return 1;
+    }
+  }
+  /* Unified fixed-slot host form (S9a, Q-S9-3 (a), Q-S9a-1 (a), Q-S9a-4 (a)). */
+  if (!all || out->param_count == 0u || val_is(t, OP_OPTION))
+    return 0;
+  if (val_is(t, OP_FAMILY) && is_verdict_fam(m, t->inst) && t->argc == 1u) {
+    out->result_verdict = 1;
+    out->err_words = 1u;
+    t = t->args[0];
+    wrap = 1;
+  } else if (val_is(t, OP_SUM) && t->argc == 2u && val_is(t->args[0], OP_UNIT) && !val_is(t->args[1], OP_UNIT)) {
+    out->result_status2 = 1;
+    t = t->args[1];
+    wrap = 1;
+  }
+  out->out_words = out_value_words(m, t, wrap);
+  if (out->out_words == 0u)
+    return 0;
+  if (!fam && !out->result_verdict && !(val_is(t, OP_FAMILY) && word_family(m, t->inst) == WORD_FAMILY_NONE))
+    return 0;
+  out->slot = 1;
+  out->slot_words = (uint32_t)slots;
+  out->result_type = t;
+  out->result_sum = is_sum_unit_unit_val(t);
   out->result_flag = val_is(t, OP_FLAG);
-  return val_is(t, OP_NAT) || val_is(t, OP_FLAG) || val_is(t, OP_WORD);
+  out->result_family = val_is(t, OP_FAMILY) ? t->inst : 0u;
+  return 1;
 }
 
 static int parse_u64(const char *s, uint64_t *out) {
@@ -5676,12 +5967,425 @@ static int print_result(Machine *m, const char *name, const Value *v, FILE *out,
   return 1;
 }
 
+/* S9a: maximum unary word value constructed in langc eval for Amount/Height. */
+#define EVAL_WORD_MAX 256u
+
+typedef struct {
+  char *const *args;
+  uint32_t count;
+  uint32_t at;
+  int over;
+} SlotArgs;
+
+static const Value *slot_fail(Machine *m, const char *code, const char *text) {
+  if (m->diag->code == NULL)
+    diag_fail(m->diag, code, m->def, "%s", text);
+  return NULL;
+}
+
+static int parse_slot_u64(const char *s, uint64_t *out) {
+  int hex = s[0] == '0' && (s[1] == 'x' || s[1] == 'X');
+  size_t first = hex ? 2u : 0u;
+  uint64_t n = 0;
+  size_t i;
+  if (s[first] == '\0')
+    return 0;
+  for (i = first; s[i] != '\0' && s[i] != 'w'; i++) {
+    unsigned d;
+    if (hex) {
+      char ch = s[i];
+      if (ch >= '0' && ch <= '9')
+        d = (unsigned)(ch - '0');
+      else if (ch >= 'a' && ch <= 'f')
+        d = (unsigned)(ch - 'a') + 10u;
+      else if (ch >= 'A' && ch <= 'F')
+        d = (unsigned)(ch - 'A') + 10u;
+      else
+        return 0;
+      if (n > (UINT64_MAX - d) / 16u)
+        return 0;
+      n = n * 16u + d;
+    } else {
+      d = (unsigned)(unsigned char)s[i] - (unsigned)'0';
+      if (d > 9u || n > (UINT64_MAX - d) / 10u)
+        return 0;
+      n = n * 10u + d;
+    }
+  }
+  if (i == first || (s[i] != '\0' && !(s[i] == 'w' && s[i + 1u] == '\0')))
+    return 0;
+  *out = n;
+  return 1;
+}
+
+static int slot_arg_word(Machine *m, SlotArgs *a, uint64_t *n) {
+  if (a->at >= a->count) {
+    slot_fail(m, "EVAL_ARGS", "the arguments do not match the slot words of the entry");
+    return 0;
+  }
+  if (!parse_slot_u64(a->args[a->at], n)) {
+    entry_arg(m, a->args[a->at], ARG_TYPE_NAT);
+    return 0;
+  }
+  a->at += 1u;
+  return 1;
+}
+
+static const Value *slot_arg_leaf(Machine *m, SlotArgs *a, Op op) {
+  uint64_t n = 0;
+  const Value *unit;
+  if (!slot_arg_word(m, a, &n))
+    return NULL;
+  a->over = a->over || ((op == OP_FLAG || op == OP_SUM) && n > 1u);
+  if (op == OP_NAT)
+    return val_nat(m, n);
+  if (op == OP_WORD)
+    return val_word(m, (uint32_t)n);
+  if (op == OP_FLAG)
+    return val_make(m, n == 1u ? OP_FLAG_YES : OP_FLAG_NO, 0, 0, NULL, NULL, NULL);
+  unit = val_make(m, OP_UNIT_VAL, 0, 0, NULL, NULL, NULL);
+  return unit == NULL ? NULL : val_make(m, n == 1u ? OP_INR : OP_INL, 0, 1, unit, NULL, NULL);
+}
+
+static const Value *slot_seal(Machine *m, uint32_t family, const Value *a, const Value *x) {
+  const Value *pair[2];
+  pair[0] = a;
+  pair[1] = x;
+  return a == NULL || x == NULL ? NULL : val_ctor(m, m->families[family].first_ctor, pair, 2);
+}
+
+static const Value *slot_path(Machine *m, const SlotArgs *a, const Core *t, const Env *env) {
+  const Value *end;
+  const Core *body;
+  if (a->over)
+    return val_nat(m, 0);
+  end = t->argc == 2u ? eval_core(m, env, t->args[1]) : NULL;
+  body = end == NULL ? NULL : quote_value(m, 1u, end);
+  return body == NULL ? slot_fail(m, "EVAL_ENTRY", "a slot path field with no end")
+                      : val_closure(m, VAL_PLAM, "_", NULL, NULL, body);
+}
+
+static const Value *slot_arg_family(Machine *m, SlotArgs *a, uint32_t family);
+
+static const Value *slot_arg_core(Machine *m, SlotArgs *a, const Core *t, const Env *env) {
+  const Value *in;
+  t = unfold_core(m, t);
+  if (t != NULL && t->kind == CORE_PATHP)
+    return slot_path(m, a, t, env);
+  if (t == NULL || t->kind != CORE_OP)
+    return slot_fail(m, "EVAL_ENTRY", "a slot parameter has no slot form");
+  if (t->op == OP_NAT || t->op == OP_FLAG || t->op == OP_WORD || t->op == OP_SUM)
+    return slot_arg_leaf(m, a, t->op);
+  if (t->op != OP_FAMILY)
+    return slot_fail(m, "EVAL_ENTRY", "a slot parameter has no slot form");
+  if (!is_sealed_fam(m, t->inst))
+    return slot_arg_family(m, a, t->inst);
+  in = t->argc == 1u ? eval_core(m, env, t->args[0]) : NULL;
+  return in == NULL ? slot_fail(m, "EVAL_ENTRY", "a slot parameter has no slot form")
+                    : slot_seal(m, t->inst, in, slot_arg_core(m, a, t->args[0], env));
+}
+
+static const Value **slot_vals(Machine *m, size_t n) {
+  const Value **vals = arena_alloc(m->arena, (n == 0u ? 1u : n) * sizeof *vals);
+  if (vals == NULL)
+    diag_fail(m->diag, "OOM", m->def, "out of memory");
+  return vals;
+}
+
+static int slot_arg_fields(Machine *m, SlotArgs *a, uint32_t inst, uint32_t n, const Value **vals) {
+  const Env *env = NULL;
+  uint32_t k;
+  int ok = 1;
+  for (k = 0; ok && k < n; k++) {
+    vals[k] = slot_arg_core(m, a, m->ctors[inst].fields[k].type, env);
+    env = vals[k] == NULL ? NULL : env_push(m, env, vals[k]);
+    ok = env != NULL;
+  }
+  return ok;
+}
+
+static const Value *slot_arg_list(Machine *m, SlotArgs *a, uint32_t family) {
+  uint32_t nil = m->families[family].first_ctor;
+  uint32_t width = m->ctors[nil + 1u].field_count;
+  const Value *v = val_make(m, OP_CTOR, nil, 0, NULL, NULL, NULL);
+  const Value **cells;
+  uint64_t n = 0;
+  size_t j;
+  int ok = 1;
+  if (!slot_arg_word(m, a, &n))
+    return NULL;
+  if (n > family_bound(m, family)) {
+    a->over = 1;
+    return v;
+  }
+  cells = slot_vals(m, (size_t)n * width);
+  for (j = 0; cells != NULL && ok && j < (size_t)n; j++)
+    ok = slot_arg_fields(m, a, nil + 1u, width - 1u, &cells[j * width]);
+  for (j = (size_t)n; cells != NULL && ok && j > 0u && v != NULL; j--) {
+    cells[(j - 1u) * width + width - 1u] = v;
+    v = val_ctor(m, nil + 1u, &cells[(j - 1u) * width], width);
+  }
+  return cells != NULL && ok ? v : NULL;
+}
+
+static const Value *slot_arg_family(Machine *m, SlotArgs *a, uint32_t family) {
+  const FamilyInfo *fam = &m->families[family];
+  const CtorInfo *c = &m->ctors[fam->first_ctor];
+  const Value **vals;
+  WordFamily wf = word_family(m, family);
+  uint64_t n = 0;
+  uint32_t fields = 0;
+  uint32_t i;
+  if (wf != WORD_FAMILY_NONE) {
+    if (!slot_arg_word(m, a, &n))
+      return NULL;
+    if (wf == WORD_FAMILY_HEIGHT && n > 0xffffffffu) {
+      a->over = 1;
+      return word_value(m, family, 0u);
+    }
+    return n <= EVAL_WORD_MAX ? word_value(m, family, n)
+                              : slot_fail(m, "EVAL_ARGS", "an Amount or Height slot is above 256");
+  }
+  for (i = 0; i < fam->ctor_count; i++)
+    fields += c[i].field_count;
+  if (fields == 0u) {
+    if (!slot_arg_word(m, a, &n))
+      return NULL;
+    a->over = a->over || n >= fam->ctor_count;
+    return val_make(m, OP_CTOR, fam->first_ctor + (n < fam->ctor_count ? (uint32_t)n : 0u), 0, NULL, NULL, NULL);
+  }
+  if (fam->ctor_count == 1u) {
+    vals = slot_vals(m, fields);
+    return vals != NULL && slot_arg_fields(m, a, fam->first_ctor, fields, vals)
+               ? val_ctor(m, fam->first_ctor, vals, fields)
+               : NULL;
+  }
+  if (family_bound(m, family) != 0u && fam->ctor_count == 2u && c[0].field_count == 0u &&
+      c[1].field_count >= 2u && c[1].fields[c[1].field_count - 1u].recursive)
+    return slot_arg_list(m, a, family);
+  /* Multi-ctor non-recursive tagged sum (e.g. Statement): tag then active arm fields. */
+  if (!slot_arg_word(m, a, &n))
+    return NULL;
+  if (n >= fam->ctor_count) {
+    a->over = 1;
+    return val_nat(m, 0);
+  }
+  {
+    uint32_t ctor = fam->first_ctor + (uint32_t)n;
+    uint32_t fc = m->ctors[ctor].field_count;
+    if (fc == 0u)
+      return val_make(m, OP_CTOR, ctor, 0, NULL, NULL, NULL);
+    vals = slot_vals(m, fc);
+    return vals != NULL && slot_arg_fields(m, a, ctor, fc, vals) ? val_ctor(m, ctor, vals, fc) : NULL;
+  }
+}
+
+static const Value *slot_arg_value(Machine *m, SlotArgs *a, const Value *t) {
+  if (val_is(t, OP_NAT) || val_is(t, OP_FLAG) || val_is(t, OP_WORD) || val_is(t, OP_SUM))
+    return slot_arg_leaf(m, a, t->op);
+  if (!val_is(t, OP_FAMILY))
+    return slot_fail(m, "EVAL_ENTRY", "a slot parameter has no slot form");
+  if (is_sealed_fam(m, t->inst))
+    return t->argc == 1u ? slot_seal(m, t->inst, t->args[0], slot_arg_value(m, a, t->args[0]))
+                         : slot_fail(m, "EVAL_ENTRY", "a slot parameter has no slot form");
+  return t->argc == 0u ? slot_arg_family(m, a, t->inst)
+                       : slot_fail(m, "EVAL_ENTRY", "a slot parameter has no slot form");
+}
+
+static int slot_out_put_family(Machine *m, uint32_t family, const Value *v, uint32_t depth,
+                               uint64_t *words, uint32_t *w);
+
+static int slot_out_put_core(Machine *m, const Core *t, const Value *v, uint32_t depth,
+                             uint64_t *words, uint32_t *w) {
+  t = unfold_core(m, t);
+  if (t != NULL && t->kind == CORE_PATHP)
+    return 1;
+  if (t == NULL || t->kind != CORE_OP || v == NULL || depth > SLOT_DEPTH_MAX)
+    return 0;
+  if (t->op == OP_NAT || t->op == OP_WORD) {
+    if (*w >= ENTRY_OUT_WORDS_MAX || (v->kind != VAL_NAT && v->kind != VAL_WORD))
+      return 0;
+    words[(*w)++] = v->nat;
+    return 1;
+  }
+  if (t->op == OP_FLAG) {
+    if (*w >= ENTRY_OUT_WORDS_MAX || (!val_is(v, OP_FLAG_YES) && !val_is(v, OP_FLAG_NO)))
+      return 0;
+    words[(*w)++] = val_is(v, OP_FLAG_YES) ? 1u : 0u;
+    return 1;
+  }
+  if (is_sum_unit_unit_core(t)) {
+    if (*w >= ENTRY_OUT_WORDS_MAX || (!val_is(v, OP_INL) && !val_is(v, OP_INR)))
+      return 0;
+    words[(*w)++] = val_is(v, OP_INR) ? 1u : 0u;
+    return 1;
+  }
+  if (t->op != OP_FAMILY)
+    return 0;
+  if (is_sealed_fam(m, t->inst)) {
+    if (t->argc != 1u || !val_is(v, OP_CTOR) || v->inst != m->families[t->inst].first_ctor || v->argc != 2u)
+      return 0;
+    return slot_out_put_core(m, t->args[0], v->args[1], depth + 1u, words, w);
+  }
+  return t->argc == 0u && slot_out_put_family(m, t->inst, v, depth + 1u, words, w);
+}
+
+static int slot_out_put_family(Machine *m, uint32_t family, const Value *v, uint32_t depth,
+                               uint64_t *words, uint32_t *w) {
+  const FamilyInfo *fam = &m->families[family];
+  const CtorInfo *c;
+  const Value *rest = NULL;
+  uint64_t n = 0;
+  uint32_t fields = 0u;
+  uint32_t start;
+  uint32_t width;
+  uint32_t k;
+  if (depth > SLOT_DEPTH_MAX || v == NULL)
+    return 0;
+  if (word_family(m, family) != WORD_FAMILY_NONE) {
+    if (*w >= ENTRY_OUT_WORDS_MAX || !word_chain(m, family, v, &n, &rest) || rest != NULL)
+      return 0;
+    words[(*w)++] = n;
+    return 1;
+  }
+  for (k = 0; k < fam->ctor_count; k++)
+    fields += m->ctors[fam->first_ctor + k].field_count;
+  if (!val_is(v, OP_CTOR) || v->inst < fam->first_ctor || v->inst >= fam->first_ctor + fam->ctor_count)
+    return 0;
+  c = &m->ctors[v->inst];
+  if (v->argc != c->field_count)
+    return 0;
+  if (fields == 0u) {
+    if (*w >= ENTRY_OUT_WORDS_MAX)
+      return 0;
+    words[(*w)++] = v->inst - fam->first_ctor;
+    return 1;
+  }
+  if (fam->ctor_count == 1u) {
+    for (k = 0; k < c->field_count; k++)
+      if (!slot_out_put_core(m, c->fields[k].type, v->args[k], depth, words, w))
+        return 0;
+    return 1;
+  }
+  width = out_family_words(m, family, depth);
+  start = *w;
+  if (width == 0u || start + width > ENTRY_OUT_WORDS_MAX)
+    return 0;
+  words[(*w)++] = v->inst - fam->first_ctor;
+  for (k = 0; k < c->field_count; k++)
+    if (!slot_out_put_core(m, c->fields[k].type, v->args[k], depth, words, w))
+      return 0;
+  *w = start + width;
+  return 1;
+}
+
+static int slot_out_put_value(Machine *m, const Value *t, const Value *v, uint64_t *words, uint32_t *w) {
+  if (t == NULL || v == NULL)
+    return 0;
+  if (val_is(t, OP_NAT) || val_is(t, OP_WORD)) {
+    if (*w >= ENTRY_OUT_WORDS_MAX || (v->kind != VAL_NAT && v->kind != VAL_WORD))
+      return 0;
+    words[(*w)++] = v->nat;
+    return 1;
+  }
+  if (val_is(t, OP_FLAG)) {
+    if (*w >= ENTRY_OUT_WORDS_MAX || (!val_is(v, OP_FLAG_YES) && !val_is(v, OP_FLAG_NO)))
+      return 0;
+    words[(*w)++] = val_is(v, OP_FLAG_YES) ? 1u : 0u;
+    return 1;
+  }
+  if (is_sum_unit_unit_val(t)) {
+    if (*w >= ENTRY_OUT_WORDS_MAX || (!val_is(v, OP_INL) && !val_is(v, OP_INR)))
+      return 0;
+    words[(*w)++] = val_is(v, OP_INR) ? 1u : 0u;
+    return 1;
+  }
+  return val_is(t, OP_FAMILY) && t->argc == 0u && slot_out_put_family(m, t->inst, v, 0u, words, w);
+}
+
+/* S9a (Q-S9a-1 (a), Q-S9a-4 (a)): print host-form status and out words. */
+static int slot_print(Machine *m, const char *name, const Entry *e, const Value *v, FILE *out) {
+  uint64_t words[ENTRY_OUT_WORDS_MAX] = {0};
+  uint32_t w = 0u;
+  uint32_t k;
+  if (e->result_verdict) {
+    uint32_t vf = find_family(m, "Verdict");
+    uint32_t rf = find_family(m, "Reason");
+    if (vf == NO_FAMILY || rf == NO_FAMILY || !val_is(v, OP_CTOR) || v->argc != 2u) {
+      diag_fail(m->diag, "EVAL_ENTRY", name, "the entry did not compute a Verdict");
+      return 1;
+    }
+    if (v->inst == m->families[vf].first_ctor + 1u) {
+      const Value *why = v->args[1];
+      const FamilyInfo *rfam = &m->families[rf];
+      if (!val_is(why, OP_CTOR) || why->inst < rfam->first_ctor || why->inst >= rfam->first_ctor + rfam->ctor_count) {
+        diag_fail(m->diag, "EVAL_ENTRY", name, "the Verdict reject has no Reason");
+        return 1;
+      }
+      fprintf(out, "2 %u\n", (unsigned)(why->inst - rfam->first_ctor));
+      return 0;
+    }
+    if (v->inst != m->families[vf].first_ctor) {
+      diag_fail(m->diag, "EVAL_ENTRY", name, "the entry did not compute a Verdict");
+      return 1;
+    }
+    v = v->args[1];
+  } else if (e->result_status2) {
+    if (val_is(v, OP_INL)) {
+      fputs("2\n", out);
+      return 0;
+    }
+    if (!val_is(v, OP_INR) || v->argc != 1u) {
+      diag_fail(m->diag, "EVAL_ENTRY", name, "the entry did not compute a Sum");
+      return 1;
+    }
+    v = v->args[0];
+  }
+  if (!slot_out_put_value(m, e->result_type, v, words, &w) || w != e->out_words) {
+    diag_fail(m->diag, "EVAL_ENTRY", name, "the entry did not compute an out value");
+    return 1;
+  }
+  fputs("0", out);
+  for (k = 0; k < e->out_words; k++)
+    fprintf(out, " %llu", (unsigned long long)words[k]);
+  fputs("\n", out);
+  return 0;
+}
+
+static int eval_slots(Machine *m, const char *name, const Entry *e, const Value *type, const Value *v,
+                      char *const *args, uint32_t arg_count, FILE *out) {
+  SlotArgs a;
+  const Value *t = type;
+  const Value *x;
+  uint32_t i;
+  a.args = args;
+  a.count = arg_count;
+  a.at = 0u;
+  a.over = 0;
+  for (i = 0; i < e->param_count && v != NULL; i++) {
+    x = t != NULL && t->kind == VAL_PI ? slot_arg_value(m, &a, t->dom) : slot_fail(m, "EVAL_ENTRY", "no parameter");
+    t = x == NULL ? NULL : closure_apply(m, t, x);
+    v = x == NULL || t == NULL ? NULL : a.over ? v : apply_value(m, v, x);
+  }
+  v = v != NULL && a.at != arg_count
+          ? slot_fail(m, "EVAL_ARGS", "the arguments do not match the slot words of the entry")
+          : v;
+  if (v == NULL)
+    return strcmp(m->diag->code != NULL ? m->diag->code : "", "EVAL_ARGS") == 0 ? 2 : 1;
+  if (a.over) {
+    fputs("1\n", out);
+    return 0;
+  }
+  return slot_print(m, name, e, v, out);
+}
+
 int eval_command(Machine *m, const char *name, char *const *args, int arg_count, FILE *out, FILE *err) {
   uint32_t d = find_def(m, name);
   Entry entry;
   const Value *v;
   char *buf;
   uint32_t i;
+  int er;
   m->def = name;
   if (d == NO_DEF) {
     diag_fail(m->diag, "EVAL_ENTRY", name, "no definition has this name");
@@ -5690,11 +6394,12 @@ int eval_command(Machine *m, const char *name, char *const *args, int arg_count,
   v = def_value(m, d);
   if (v == NULL)
     return 1;
-  if (!entry_of(m, m->defs[d].type, &entry) && arg_count != 0) {
+  er = entry_of(m, m->defs[d].type, &entry);
+  if (er != 1 && arg_count != 0) {
     diag_fail(m->diag, "EVAL_ARGS", name, "the definition is not an entry, so it takes no arguments");
     return 2;
   }
-  if (!entry_of(m, m->defs[d].type, &entry)) {
+  if (er != 1 || (entry.slot && arg_count == 0)) {
     buf = arena_alloc(m->arena, PRINT_MAX);
     if (buf == NULL)
       return diag_fail(m->diag, "OOM", name, "out of memory") + 1;
@@ -5705,6 +6410,8 @@ int eval_command(Machine *m, const char *name, char *const *args, int arg_count,
     fprintf(out, "%s\n", buf);
     return 0;
   }
+  if (entry.slot)
+    return eval_slots(m, name, &entry, m->defs[d].type, v, args, (uint32_t)arg_count, out);
   if ((uint32_t)arg_count != entry.param_count) {
     diag_fail(m->diag, "EVAL_ARGS", name, "the entry takes %u arguments, found %d", entry.param_count, arg_count);
     return 2;
@@ -5716,6 +6423,106 @@ int eval_command(Machine *m, const char *name, char *const *args, int arg_count,
   if (v == NULL)
     return strcmp(m->diag->code != NULL ? m->diag->code : "", "EVAL_ARGS") == 0 ? 2 : 1;
   return print_result(m, name, v, out, err);
+}
+
+/* S9a (Q-S9a-2 (a)): batch eval reading `NAME [ARGS...]` lines from IN.
+   Rewinds the arena and drops per-line def value caches between lines so
+   heavy rows (e.g. Honk proofs) never accumulate memory across a batch. */
+int eval_batch(Machine *m, FILE *in, FILE *out, FILE *err) {
+  size_t cap = 4096u;
+  char *line = malloc(cap);
+  size_t tok_cap = 64u;
+  char **toks = malloc(tok_cap * sizeof *toks);
+  ArenaMark mark;
+  const struct GlueRec *saved_glue;
+  uint32_t saved_fresh;
+  uint32_t di;
+  int st = 0;
+  if (line == NULL || toks == NULL) {
+    free(line);
+    free(toks);
+    diag_fail(m->diag, "OOM", NULL, "out of memory");
+    return 2;
+  }
+  for (di = 0; di < m->def_count; di++)
+    m->defs[di].value = NULL;
+  mark = arena_mark(m->arena);
+  saved_glue = m->glue_recs;
+  saved_fresh = m->fresh;
+  while (st == 0) {
+    size_t len = 0u;
+    int ch = 0;
+    size_t ntoks = 0u;
+    size_t i = 0u;
+    while ((ch = fgetc(in)) != EOF) {
+      if (len + 2u >= cap) {
+        size_t ncap = cap * 2u;
+        char *nline = realloc(line, ncap);
+        if (nline == NULL) {
+          free(line);
+          free(toks);
+          diag_fail(m->diag, "OOM", NULL, "out of memory");
+          return 2;
+        }
+        line = nline;
+        cap = ncap;
+      }
+      line[len++] = (char)ch;
+      if (ch == '\n')
+        break;
+    }
+    if (ch == EOF && len == 0u)
+      break;
+    line[len] = '\0';
+    while (i < len) {
+      while (i < len && (line[i] == ' ' || line[i] == '\t' || line[i] == '\r' || line[i] == '\n'))
+        i++;
+      if (i >= len)
+        break;
+      if (ntoks >= tok_cap) {
+        size_t ncap = tok_cap * 2u;
+        char **ntoks_buf = realloc(toks, ncap * sizeof *ntoks_buf);
+        if (ntoks_buf == NULL) {
+          free(line);
+          free(toks);
+          diag_fail(m->diag, "OOM", NULL, "out of memory");
+          return 2;
+        }
+        toks = ntoks_buf;
+        tok_cap = ncap;
+      }
+      toks[ntoks++] = &line[i];
+      while (i < len && line[i] != ' ' && line[i] != '\t' && line[i] != '\r' && line[i] != '\n')
+        i++;
+      if (i < len)
+        line[i++] = '\0';
+    }
+    if (ntoks == 0u)
+      continue;
+    m->fuel = EVAL_FUEL_STEPS;
+    m->depth = 0u;
+    m->def = NULL;
+    diag_init(m->diag);
+    st = eval_command(m, toks[0], toks + 1, (int)(ntoks - 1u), out, err);
+    if (st == 0) {
+      for (di = 0; di < m->def_count; di++)
+        m->defs[di].value = NULL;
+      m->glue_recs = saved_glue;
+      m->fresh = saved_fresh;
+      arena_rewind(m->arena, mark);
+    }
+  }
+  if (st == 0 && ferror(in)) {
+    diag_fail(m->diag, "IO", NULL, "cannot read eval batch");
+    st = 2;
+  }
+  if (st == 0 && (ferror(out) || fflush(out) == EOF)) {
+    diag_fail(m->diag, "IO", NULL, "cannot write eval batch results");
+    st = 2;
+  }
+  free(line);
+  free(toks);
+  return st;
 }
 
 static uint32_t find_family(const Machine *m, const char *name) {

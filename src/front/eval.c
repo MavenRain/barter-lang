@@ -34,7 +34,7 @@ static const char *const OP_NAMES[] = {
   [OP_NONZERO] = "NonZero", [OP_NONZERO_OF] = "nonZero", [OP_NONZERO_VALUE] = "nonZeroValue",
   [OP_WORD] = "Word",
   [OP_W_ADD] = "wAdd", [OP_W_SUB] = "wSub", [OP_W_MUL] = "wMul", [OP_W_MULHI] = "wMulHi", [OP_W_AND] = "wAnd", [OP_W_OR] = "wOr", [OP_W_XOR] = "wXor",
-  [OP_W_NOT] = "wNot", [OP_W_SHL] = "wShl", [OP_W_SHR] = "wShr", [OP_W_ROTL] = "wRotl", [OP_W_ROTR] = "wRotr", [OP_W_LT] = "wLt", [OP_W_EQ] = "wEq", [OP_FE_MULC] = "feMulC", [OP_PT_MULC] = "ptMulC", [OP_POSEIDON2C] = "poseidon2C", [OP_SCHNORRCHECKC] = "schnorrCheckC", [OP_PAIRINGCHECKC] = "pairingCheckC", [OP_OPAQUE] = "opaque"
+  [OP_W_NOT] = "wNot", [OP_W_SHL] = "wShl", [OP_W_SHR] = "wShr", [OP_W_ROTL] = "wRotl", [OP_W_ROTR] = "wRotr", [OP_W_LT] = "wLt", [OP_W_EQ] = "wEq", [OP_FE_MULC] = "feMulC", [OP_PT_MULC] = "ptMulC", [OP_POSEIDON2C] = "poseidon2C", [OP_SCHNORRCHECKC] = "schnorrCheckC", [OP_PAIRINGCHECKC] = "pairingCheckC", [OP_OPAQUE] = "opaque", [OP_DEF_APP] = "?"
 };
 
 /* The number of arguments of each operation. VARIES: it comes from the
@@ -52,7 +52,7 @@ static const unsigned char OP_ARITY[] = {
   [OP_NAT_EQ] = 2, [OP_NAT_LE] = 2, [OP_FLAG_IF] = 3,
   [OP_NAT_DIV] = 2, [OP_NAT_MOD] = 2, [OP_FM_LEN] = 2,
   [OP_WORD] = 0, [OP_W_ADD] = 2, [OP_W_SUB] = 2, [OP_W_MUL] = 2, [OP_W_MULHI] = 2, [OP_W_AND] = 2, [OP_W_OR] = 2, [OP_W_XOR] = 2,
-  [OP_W_NOT] = 1, [OP_W_SHL] = 2, [OP_W_SHR] = 2, [OP_W_ROTL] = 2, [OP_W_ROTR] = 2, [OP_W_LT] = 2, [OP_W_EQ] = 2, [OP_FE_MULC] = 3, [OP_PT_MULC] = 3, [OP_POSEIDON2C] = 2, [OP_SCHNORRCHECKC] = 4, [OP_PAIRINGCHECKC] = 1, [OP_OPAQUE] = 0,
+  [OP_W_NOT] = 1, [OP_W_SHL] = 2, [OP_W_SHR] = 2, [OP_W_ROTL] = 2, [OP_W_ROTR] = 2, [OP_W_LT] = 2, [OP_W_EQ] = 2, [OP_FE_MULC] = 3, [OP_PT_MULC] = 3, [OP_POSEIDON2C] = 2, [OP_SCHNORRCHECKC] = 4, [OP_PAIRINGCHECKC] = 1, [OP_OPAQUE] = 0, [OP_DEF_APP] = VARIES,
   [OP_PROJ] = 1, [OP_KMAP] = 2, [OP_KMAP_OF] = VARIES, [OP_KMAP_GET] = 3, [OP_KMAP_SET] = 4,
   [OP_INTERVAL] = 0, [OP_TRANSP] = 3,
   [OP_SYSTEM] = VARIES, [OP_HCOMP] = 4, [OP_FIN] = 1, [OP_FIN_ADD] = 3,
@@ -507,6 +507,224 @@ static const Value *env_lookup(Machine *m, const Env *env, uint32_t index) {
   return env->value;
 }
 
+#define CLOSED_NODES 65536u
+
+int val_closed(const Value *v, uint32_t *nodes) {
+  const Env *e;
+  uint32_t i;
+  while (v != NULL) {
+    (*nodes)++;
+    if (*nodes > CLOSED_NODES)
+      return 1;
+    switch (v->kind) {
+    case VAL_NAT:
+    case VAL_WORD:
+    case VAL_UNIV:
+      return 1;
+    case VAL_VAR:
+    case VAL_APP:
+    case VAL_STUCK:
+    case VAL_PAPP:
+      return 0;
+    case VAL_IVAL:
+      for (i = 0; i < v->conj_count; i++)
+        if (v->conj[i].count != 0u)
+          return 0;
+      return 1;
+    case VAL_OP:
+      if (v->argc == 0u)
+        return 1;
+      for (i = 0; i + 1u < v->argc; i++)
+        if (!val_closed(v->args[i], nodes))
+          return 0;
+      v = v->args[v->argc - 1u];
+      break;
+    case VAL_LAM:
+    case VAL_PI:
+    case VAL_SIGMA:
+    case VAL_PLAM:
+    case VAL_PATHP:
+      if (v->dom != NULL && !val_closed(v->dom, nodes))
+        return 0;
+      if (v->arg != NULL && !val_closed(v->arg, nodes))
+        return 0;
+      for (i = 0; i < v->argc; i++)
+        if (!val_closed(v->args[i], nodes))
+          return 0;
+      if (v->tag == CLOS_CORE) {
+        for (e = v->env; e != NULL; e = e->next)
+          if (!val_closed(e->value, nodes))
+            return 0;
+      }
+      return 1;
+    }
+  }
+  return 1;
+}
+
+/* S9a: record the def INDEX when its name matches NAMES. Its arity is the
+   count of its outer CORE_LAM binders, and seal_apply identifies its final
+   closure by the body pointer under them. */
+static void seal_add(Machine *m, uint32_t index, const char *const *names, size_t count) {
+  const DefInfo *d = &m->defs[index];
+  const Core *body = d->body;
+  uint32_t arity = 0u;
+  size_t i;
+  int sealed = 0;
+  for (i = 0; i < count; i++)
+    sealed = sealed || (d->name != NULL && strcmp(d->name, names[i]) == 0);
+  if (!sealed || m->seal_count >= SEAL_MAX)
+    return;
+  while (body != NULL && body->kind == CORE_LAM) {
+    arity++;
+    body = body->b;
+  }
+  if (arity == 0u || body == NULL)
+    return;
+  m->seals[m->seal_count].def = index;
+  m->seals[m->seal_count].arity = arity;
+  m->seals[m->seal_count].body = body;
+  m->seal_count++;
+}
+
+/* S9a: word-family operations sealed during lowering so open calls stay as
+   OP_DEF_APP and lower directly to word operations. */
+static const char *const LOWER_SEALED_DEFS[] = {
+  "amLe", "amLeLin", "amSelect", "amMax", "amMin", "amAdd",
+  "htLe", "htSelect", "htAdd", "htScale", "decayTest"
+};
+
+void seal_lowering(Machine *m) {
+  uint32_t i;
+  uint32_t k;
+  int skip;
+  for (i = 0; i < m->def_count; i++) {
+    skip = m->defs[i].origin == ORIGIN_PROGRAM;
+    for (k = 0; k < m->seal_count; k++)
+      skip = skip || m->seals[k].def == i;
+    if (!skip)
+      seal_add(m, i, LOWER_SEALED_DEFS, sizeof LOWER_SEALED_DEFS / sizeof LOWER_SEALED_DEFS[0]);
+  }
+}
+
+/* S9a: if FN is the final closure of a sealed def and any argument is open,
+   keep the application neutral as VAL_STUCK(OP_DEF_APP). */
+static const Value *seal_apply(Machine *m, const Value *fn, const Value *arg) {
+  uint32_t k;
+  uint32_t i;
+  const Seal *s = NULL;
+  const Env *e;
+  const Value **args;
+  uint32_t nodes = 0u;
+  int closed = 1;
+  if (m->seal_count == 0u || fn->tag != CLOS_CORE || fn->body == NULL)
+    return NULL;
+  for (k = 0; k < m->seal_count; k++) {
+    if (m->seals[k].body == fn->body) {
+      s = &m->seals[k];
+      break;
+    }
+  }
+  if (s == NULL)
+    return NULL;
+  e = fn->env;
+  for (i = 1u; i < s->arity; i++) {
+    if (e == NULL)
+      return NULL;
+    e = e->next;
+  }
+  if (e != NULL)
+    return NULL;
+  closed = val_closed(arg, &nodes);
+  for (e = fn->env; closed && e != NULL; e = e->next)
+    closed = val_closed(e->value, &nodes);
+  if (closed)
+    return NULL;
+  args = arena_alloc(m->arena, (size_t)s->arity * sizeof *args);
+  if (args == NULL)
+    return oom(m);
+  args[s->arity - 1u] = arg;
+  e = fn->env;
+  for (i = s->arity - 1u; i > 0u; i--) {
+    args[i - 1u] = e->value;
+    e = e->next;
+  }
+  return val_op(m, VAL_STUCK, OP_DEF_APP, s->def, 0, args, s->arity);
+}
+
+const Value *seal_unfold(Machine *m, const Value *v) {
+  const Core *body;
+  const Env *env = NULL;
+  uint32_t i;
+  if (v == NULL || v->kind != VAL_STUCK || v->op != OP_DEF_APP || v->inst >= m->def_count)
+    return internal(m, "seal_unfold on a value that is not a sealed def");
+  body = m->defs[v->inst].body;
+  for (i = 0; i < v->argc; i++) {
+    if (body == NULL || body->kind != CORE_LAM)
+      return internal(m, "a sealed def with fewer binders than arguments");
+    body = body->b;
+    env = env_push(m, env, v->args[i]);
+    if (env == NULL)
+      return NULL;
+  }
+  return eval_core(m, env, body);
+}
+
+/* S9a: word families (Amount, Height) are unary domain families lowered to
+   one i64 word. */
+static const char *const WORD_FAMILIES[2][3] = {
+  {"Amount", "amZero", "amSucc"},
+  {"Height", "htZero", "htSucc"}
+};
+
+WordFamily word_family(const Machine *m, uint32_t family) {
+  const FamilyInfo *fam;
+  const CtorInfo *zero;
+  const CtorInfo *succ;
+  size_t i;
+  if (family >= m->family_count)
+    return WORD_FAMILY_NONE;
+  fam = &m->families[family];
+  if (fam->origin == ORIGIN_PROGRAM || fam->name == NULL || fam->param_count != 0u ||
+      fam->index_count != 0u || fam->ctor_count != 2u)
+    return WORD_FAMILY_NONE;
+  zero = &m->ctors[fam->first_ctor];
+  succ = zero + 1;
+  if (zero->name == NULL || succ->name == NULL || zero->field_count != 0u || zero->interval_count != 0u ||
+      succ->field_count != 1u || succ->interval_count != 0u || !succ->fields[0].recursive)
+    return WORD_FAMILY_NONE;
+  for (i = 0; i < 2u; i++)
+    if (strcmp(fam->name, WORD_FAMILIES[i][0]) == 0 && strcmp(zero->name, WORD_FAMILIES[i][1]) == 0 &&
+        strcmp(succ->name, WORD_FAMILIES[i][2]) == 0)
+      return i == 0u ? WORD_FAMILY_AMOUNT : WORD_FAMILY_HEIGHT;
+  return WORD_FAMILY_NONE;
+}
+
+int word_chain(const Machine *m, uint32_t family, const Value *v, uint64_t *n, const Value **rest) {
+  uint32_t zero = m->families[family].first_ctor;
+  *n = 0;
+  *rest = NULL;
+  while (val_is(v, OP_CTOR) && v->inst == zero + 1u) {
+    if (v->argc != 1u)
+      return 0;
+    v = v->args[0];
+    (*n)++;
+  }
+  if (val_is(v, OP_CTOR) && v->inst == zero)
+    return v->argc == 0u;
+  *rest = v;
+  return 1;
+}
+
+const Value *word_value(Machine *m, uint32_t family, uint64_t n) {
+  uint32_t zero = m->families[family].first_ctor;
+  const Value *v = val_make(m, OP_CTOR, zero, 0, NULL, NULL, NULL);
+  uint64_t i;
+  for (i = 0; i < n && v != NULL; i++)
+    v = val_make(m, OP_CTOR, zero + 1u, 1, v, NULL, NULL);
+  return v;
+}
+
 const Value *def_value(Machine *m, uint32_t index) {
   DefInfo *d;
   if (index >= m->def_count)
@@ -639,8 +857,12 @@ const Value *apply_value(Machine *m, const Value *fn, const Value *arg) {
   if (fn == NULL || arg == NULL)
     return NULL;
   switch (fn->kind) {
-  case VAL_LAM:
+  case VAL_LAM: {
+    const Value *sealed = seal_apply(m, fn, arg);
+    if (sealed != NULL || m->diag->set)
+      return sealed;
     return closure_apply(m, fn, arg);
+  }
   case VAL_VAR:
   case VAL_APP:
   case VAL_STUCK:
@@ -923,6 +1145,29 @@ static const Value *fold_path_field(Machine *m, uint32_t family, const Value *co
 static const Value *fold_square(Machine *m, uint32_t family, const Value *const *cases, uint32_t ncases, const Value *x, const Value *s);
 static const Value *kan_closure4(Machine *m, ValKind kind, ClosTag tag, uint32_t field, uint32_t argc, const Value *x, const Value *y, const Value *z, const Value *w);
 
+/* S9a: 1 when the de Bruijn variable K occurs free in T. */
+static int core_uses(const Core *t, uint32_t k) {
+  uint32_t i;
+  int binder;
+  if (t == NULL)
+    return 0;
+  if (t->kind == CORE_VAR)
+    return t->index == k;
+  binder = t->kind == CORE_PI || t->kind == CORE_SIGMA || t->kind == CORE_LAM || t->kind == CORE_PLAM || t->kind == CORE_PATHP;
+  if (core_uses(t->a, k) || core_uses(t->b, k + (uint32_t)binder))
+    return 1;
+  for (i = 0; i < t->argc; i++)
+    if (core_uses(t->args[i], k))
+      return 1;
+  return 0;
+}
+
+/* S9a: 1 when the step closure ACC does not use its binder (the ih of a
+   recursive field), so elim_family and fold_family skip computing the ih. */
+static int ih_unused(const Value *acc) {
+  return acc != NULL && acc->kind == VAL_LAM && acc->tag == CLOS_CORE && acc->body != NULL && !core_uses(acc->body, 0);
+}
+
 /* fold case... x over a domain family: the case of the constructor of X,
    applied to its fields. A recursive field and a path field (S4 item 14)
    arrive folded. CASES holds
@@ -960,7 +1205,7 @@ static const Value *fold_family(Machine *m, uint32_t family, const Value *const 
   acc = cases[x->inst - base];
   for (i = 0; i < ctor->field_count && acc != NULL; i++) {
     field = x->args[fam->param_count + i];
-    acc = apply_value(m, acc, ctor->fields[i].recursive ? fold_family(m, field_sort(&ctor->fields[i], family), cases, ncases, field) : ctor->fields[i].path ? fold_path_field(m, family, cases, ncases, x, i) : field);
+    acc = apply_value(m, acc, ctor->fields[i].recursive ? (ih_unused(acc) ? field : fold_family(m, field_sort(&ctor->fields[i], family), cases, ncases, field)) : ctor->fields[i].path ? fold_path_field(m, family, cases, ncases, x, i) : field);
   }
   if (ctor->interval_count == 1u && acc != NULL)
     acc = fold_path(m, family, cases, ncases, x, acc);
@@ -1118,7 +1363,7 @@ static const Value *elim_family(Machine *m, uint32_t family, const Value *const 
     f = &ctor->fields[i];
     acc = apply_value(m, acc, x->args[p + i]);
     if (f->recursive && acc != NULL)
-      acc = apply_value(m, acc, elim_at(m, family, a, n, x->args[p + i]));
+      acc = apply_value(m, acc, ih_unused(acc) ? x->args[p + i] : elim_at(m, family, a, n, x->args[p + i]));
     if (f->path && acc != NULL)
       acc = apply_value(m, acc, kan_closure4(m, VAL_PLAM, CLOS_FOLD_PATH, family, 4u, x->args[p + i], x->args[p + f->ends[0]], x->args[p + f->ends[1]], stuck_elim(m, family, a, n)));
   }
@@ -3929,6 +4174,7 @@ static const Value *transp_data(Machine *m, const Value *head, const Value *line
   case OP_SCHNORRCHECKC:
   case OP_PAIRINGCHECKC:
   case OP_OPAQUE:
+  case OP_DEF_APP:
   case OP_W_EQ:
   case OP_NAT_SUB:
   case OP_NAT_EQ:
@@ -4925,6 +5171,8 @@ static const Value *reduce_op(Machine *m, Op op, uint32_t inst, uint32_t field, 
     return pt_mulc(m, op, a, n);
   case OP_OPAQUE:
     return internal(m, "an opaque head in a core");
+  case OP_DEF_APP:
+    return internal(m, "a sealed def head in a core");
   case OP_POSEIDON2C:
     return poseidon2c(m, op, a, n);
   case OP_SCHNORRCHECKC:
@@ -5352,6 +5600,23 @@ static const Core *quote_inner(Machine *m, uint32_t level, const Value *v) {
         g->index = v->inst;
       return g;
     }
+    if (v->kind == VAL_STUCK && v->op == OP_DEF_APP) {
+      Core *acc = new_core(m, CORE_GLOBAL);
+      uint32_t i;
+      if (acc == NULL)
+        return NULL;
+      acc->index = v->inst;
+      for (i = 0; i < v->argc; i++) {
+        Core *app = new_core(m, CORE_APP);
+        const Core *arg = quote_value(m, level, v->args[i]);
+        if (app == NULL || arg == NULL)
+          return NULL;
+        app->a = acc;
+        app->b = arg;
+        acc = app;
+      }
+      return acc;
+    }
     return quote_op(m, level, v);
   case VAL_PLAM:
     return quote_binder(m, level, v, CORE_PLAM);
@@ -5376,6 +5641,8 @@ const Core *quote_value(Machine *m, uint32_t level, const Value *v) {
 }
 
 const char *op_name(const Machine *m, Op op, uint32_t inst, uint32_t field) {
+  if (op == OP_DEF_APP)
+    return inst < m->def_count ? m->defs[inst].name : "?";
   if (op == OP_FAMILY)
     return inst < m->family_count ? m->families[inst].name : "?";
   if (op == OP_CTOR)

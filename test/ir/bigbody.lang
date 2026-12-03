@@ -1,0 +1,21 @@
+-- S9a: a refusal of the Wasm writer. h K is a natSub tree of 2^K leaves.
+-- The body of main has 83968 leaves: it is larger than 7654321 bytes
+-- (WASM_BODY_BYTES_MAX).
+def h0 : (a : Nat) -> (k : Nat -> Nat) -> Nat := fun (a : Nat) (k : Nat -> Nat) => k (natSub a 1)
+def h1 : (a : Nat) -> (k : Nat -> Nat) -> Nat := fun (a : Nat) (k : Nat -> Nat) => natSub (h0 (natSub a 1) k) (h0 (natSub a 2) k)
+def h2 : (a : Nat) -> (k : Nat -> Nat) -> Nat := fun (a : Nat) (k : Nat -> Nat) => natSub (h1 (natSub a 1) k) (h1 (natSub a 2) k)
+def h3 : (a : Nat) -> (k : Nat -> Nat) -> Nat := fun (a : Nat) (k : Nat -> Nat) => natSub (h2 (natSub a 1) k) (h2 (natSub a 2) k)
+def h4 : (a : Nat) -> (k : Nat -> Nat) -> Nat := fun (a : Nat) (k : Nat -> Nat) => natSub (h3 (natSub a 1) k) (h3 (natSub a 2) k)
+def h5 : (a : Nat) -> (k : Nat -> Nat) -> Nat := fun (a : Nat) (k : Nat -> Nat) => natSub (h4 (natSub a 1) k) (h4 (natSub a 2) k)
+def h6 : (a : Nat) -> (k : Nat -> Nat) -> Nat := fun (a : Nat) (k : Nat -> Nat) => natSub (h5 (natSub a 1) k) (h5 (natSub a 2) k)
+def h7 : (a : Nat) -> (k : Nat -> Nat) -> Nat := fun (a : Nat) (k : Nat -> Nat) => natSub (h6 (natSub a 1) k) (h6 (natSub a 2) k)
+def h8 : (a : Nat) -> (k : Nat -> Nat) -> Nat := fun (a : Nat) (k : Nat -> Nat) => natSub (h7 (natSub a 1) k) (h7 (natSub a 2) k)
+def h9 : (a : Nat) -> (k : Nat -> Nat) -> Nat := fun (a : Nat) (k : Nat -> Nat) => natSub (h8 (natSub a 1) k) (h8 (natSub a 2) k)
+def h10 : (a : Nat) -> (k : Nat -> Nat) -> Nat := fun (a : Nat) (k : Nat -> Nat) => natSub (h9 (natSub a 1) k) (h9 (natSub a 2) k)
+def h11 : (a : Nat) -> (k : Nat -> Nat) -> Nat := fun (a : Nat) (k : Nat -> Nat) => natSub (h10 (natSub a 1) k) (h10 (natSub a 2) k)
+def h12 : (a : Nat) -> (k : Nat -> Nat) -> Nat := fun (a : Nat) (k : Nat -> Nat) => natSub (h11 (natSub a 1) k) (h11 (natSub a 2) k)
+def h13 : (a : Nat) -> (k : Nat -> Nat) -> Nat := fun (a : Nat) (k : Nat -> Nat) => natSub (h12 (natSub a 1) k) (h12 (natSub a 2) k)
+def h14 : (a : Nat) -> (k : Nat -> Nat) -> Nat := fun (a : Nat) (k : Nat -> Nat) => natSub (h13 (natSub a 1) k) (h13 (natSub a 2) k)
+def h15 : (a : Nat) -> (k : Nat -> Nat) -> Nat := fun (a : Nat) (k : Nat -> Nat) => natSub (h14 (natSub a 1) k) (h14 (natSub a 2) k)
+def h16 : (a : Nat) -> (k : Nat -> Nat) -> Nat := fun (a : Nat) (k : Nat -> Nat) => natSub (h15 (natSub a 1) k) (h15 (natSub a 2) k)
+def main : (a : Nat) -> Nat := fun (a : Nat) => natSub (h16 (a) (fun (s : Nat) => s)) (natSub (h14 (a) (fun (s : Nat) => s)) (h11 (a) (fun (s : Nat) => s)))

@@ -105,7 +105,8 @@ typedef enum {
   OP_POSEIDON2C, /* S8b2 (Q-S8b2-30 (a)): poseidon2C a b, a C builtin of the Word set */
   OP_SCHNORRCHECKC, /* S8b2 (Q-S8b2-36 (a)): schnorrCheckC p r s m, a C builtin of the Word set */
   OP_PAIRINGCHECKC, /* pairingCheckC l, a C builtin of the Word set: the guest pairingCheck in C */
-  OP_OPAQUE /* S8b2 (Q-S8b2-38 (a), Q-S8b2-40 (a)): the stuck head of an opaque def in the check; inst = the def index; a core does not hold it */
+  OP_OPAQUE, /* S8b2 (Q-S8b2-38 (a), Q-S8b2-40 (a)): the stuck head of an opaque def in the check; inst = the def index; a core does not hold it */
+  OP_DEF_APP /* S9a: a sealed def applied to arguments that are not all closed; inst = def index, args = arguments in order */
 } Op;
 
 /* The instance of pure, map, bind and filter (formers F5 and F8). */
@@ -326,6 +327,15 @@ typedef struct {
   uint64_t bound_lo;
 } DefInfo;
 
+/* S9a: maximum count of sealed defs for lowering (eval.c LOWER_SEALED_DEFS). */
+#define SEAL_MAX 16u
+
+typedef struct {
+  uint32_t def;
+  uint32_t arity;
+  const Core *body;
+} Seal;
+
 /* The checked program and the evaluation state. No global state: every
    function gets this context. */
 typedef struct {
@@ -347,6 +357,8 @@ typedef struct {
   int has_state;          /* the program declares the state (slice K3a) */
   uint32_t state_family; /* the state family, when has_state is 1 */
   uint32_t fresh; /* the count of fresh levels for the Kan head test */
+  Seal seals[SEAL_MAX];
+  uint32_t seal_count;
   /* Each Glue that a true key reduced, newest first. transp at Glue reads
      them to get A, phi and sys at an end. */
   const struct GlueRec *glue_recs;
@@ -405,6 +417,20 @@ const Value *def_value(Machine *m, uint32_t index);
 void opaque_run_mode(Machine *m);
 const Value *eval_core(Machine *m, const Env *env, const Core *core);
 const Value *apply_value(Machine *m, const Value *fn, const Value *arg);
+/* S9a: 1 when V holds no neutral value (also above node budget). */
+int val_closed(const Value *v, uint32_t *nodes);
+/* S9a: unfolds a sealed def application V (OP_DEF_APP) even on open args. */
+const Value *seal_unfold(Machine *m, const Value *v);
+/* S9a: word families (Amount, Height) held in one i64 word during lowering. */
+typedef enum {
+  WORD_FAMILY_NONE,
+  WORD_FAMILY_AMOUNT,
+  WORD_FAMILY_HEIGHT
+} WordFamily;
+void seal_lowering(Machine *m);
+WordFamily word_family(const Machine *m, uint32_t family);
+int word_chain(const Machine *m, uint32_t family, const Value *v, uint64_t *n, const Value **rest);
+const Value *word_value(Machine *m, uint32_t family, uint64_t n);
 /* transp LINE PHI BASE, for JSON rule 1 (S3b). LINE is a path value in U. */
 const Value *val_transp(Machine *m, const Value *line, const Value *phi, const Value *base);
 /* The body of a LAM, PI, SIGMA, PLAM or PATHP value at ARG. */

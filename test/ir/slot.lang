@@ -1,0 +1,80 @@
+-- S9a: fixed-slot host ABI and kernel-lowering probe module.
+-- Includes host entries for domain records, tagged sums, bounded lists,
+-- Verdict, Sum Unit R, word-family ops, 128-bit decayTest, and RFC 8439
+-- ChaCha20 block vectors (ccBlockT1), plus two non-entries (flip, affineOk).
+
+def ccBlockT1 : Seed -> Word -> Word -> Word -> Word -> CcSt :=
+  fun (sd : Seed) (ct : Word) (n0 : Word) (n1 : Word) (n2 : Word) =>
+    ccBlockOf sd ct n0 n1 n2
+
+-- Non-entries: must not appear in `langc --kit abi`.
+def Choice : Type 0 := Sum Unit Unit
+def flip : Choice -> Choice :=
+  fun (c : Choice) => either (fun (u : Unit) => inr unit) (fun (u : Unit) => inl unit) c
+def affineOk : Amount -> Amount -> Amount :=
+  fun (a : Amount) (b : Amount) => amAdd a b
+
+def pVerdict : Reason -> Height -> Verdict Amount :=
+  fun (r : Reason) (h : Height) =>
+    elim (fun (u : Sum Unit Unit) => Verdict Amount)
+      (fun (x : Unit) => reject Amount r)
+      (fun (x : Unit) => accept Amount (amSucc (amSucc amZero)))
+      (htLe h (htSucc htZero))
+
+def pSum : Token -> Flag -> Sum Unit Prices :=
+  fun (t : Token) (f : Flag) =>
+    flagIf f (inr (prices (amSucc amZero) (amSucc (amSucc amZero)) amZero)) (inl unit)
+
+def pSumIn : Token -> Sum Unit Unit -> Sum Unit Unit :=
+  fun (t : Token) (s : Sum Unit Unit) => s
+
+def pStmt : Statement -> Sum Unit Unit :=
+  fun (s : Statement) =>
+    elim (fun (u : Statement) => Sum Unit Unit)
+      (fun (nf : Nullifier) (at : Height) => inr unit)
+      (fun (rt : Root) (at : Height) => inl unit)
+      (fun (k : Key) (tok : Token) (amt : Amount) (at : Height) => inr unit)
+      s
+
+def pStmtOut : Statement -> Statement := fun (s : Statement) => s
+
+def pBkCan : Key -> Token -> Amount -> Book -> Sum Unit Unit :=
+  fun (k : Key) (t : Token) (x : Amount) (b : Book) => bkCan k t x b
+
+def pDecay : Window -> Height -> Amount -> Amount -> Amount -> Sum Unit Unit :=
+  fun (w : Window) (h : Height) (o : Amount) (so : Amount) (m : Amount) =>
+    decayTest (wLen w) (wStart w) (wClamp w h) o so m
+
+def pMemLen : Members -> Sum Unit Height :=
+  fun (ms : Members) => inr (mbLen ms)
+
+def pSpent : Nullifier -> Spent -> Sum Unit Unit :=
+  fun (n : Nullifier) (l : Spent) => spHas n l
+
+def pPairs : Token -> Token -> Pairs -> Sum Unit Unit :=
+  fun (a : Token) (b : Token) (l : Pairs) => paHas a b l
+
+def pSigsLen : Sigs -> Sum Unit Height :=
+  fun (l : Sigs) =>
+    inr (elim (fun (s : Sigs) => Height) htZero (fun (k : Key) (g : Sig) (t : Sigs) (ih : Height) => htSucc ih) l)
+
+def pCert : Certificate -> Sum Unit Unit :=
+  fun (c : Certificate) => pStmt (ctStmt c)
+
+def pHtOps : Token -> Height -> Height -> Sum Unit Height :=
+  fun (t : Token) (a : Height) (b : Height) =>
+    inr (htAdd (htScale a b) (htSucc a))
+
+def pAmOps : Token -> Amount -> Amount -> Sum Unit Amount :=
+  fun (t : Token) (a : Amount) (b : Amount) =>
+    inr (amSelect Amount a b (amAdd (amMax a b) (amMin a b)) (amAdd a b))
+
+def pQuote : Quote -> Amount -> Quote :=
+  fun (q : Quote) (y : Amount) =>
+    quote (encMap Amount Amount (fun (x : Amount) => amMax x y) (qtOut q)) (qtSolver q)
+
+def pSig : Sig -> Sig := fun (s : Sig) => s
+
+def pIntent : Intent -> Token := fun (i : Intent) => itInTok i
+
+def pParams : Params -> Sum Unit Height := fun (p : Params) => inr (prT p)

@@ -72,6 +72,7 @@ The compiler enforces these rules:
 ```sh
 build/langc check PROG
 build/langc eval PROG NAME [ARGS...]
+build/langc eval PROG -
 build/langc ir PROG
 build/langc abi PROG
 build/langc build PROG -o OUT [--runtime]
@@ -80,8 +81,16 @@ build/langc build PROG -o OUT [--runtime]
 - `check` prints `ok`, or refuses the program.
 - `eval` prints the normal form of `NAME`. Each argument is a decimal
   number. An entry has no trap (see "No traps").
+- `eval PROG -` is the batch mode (Q-S9a-2 (a)). It reads one call
+  `NAME ARGS...` from each line of stdin and prints one result for
+  each line. It checks the domain and `PROG` one time, and it sets the
+  fuel and the depth again for each line. The batch stops at the first
+  line that it refuses.
 - `ir` prints the first-order IR. It has one `func` for each entry.
-- `abi` prints the name of each entry, one for each line.
+- `abi` prints one line for each entry: the name of an old-form entry,
+  or `NAME slot S out O err E` for a host-form entry (see "Host
+  form"). S is the slot words, O is the out words, and E is 1 when
+  status 2 puts a reason in out word 0.
 - `build` writes the Wasm module to `OUT`. On this target, `--runtime`
   gives the same bytes.
 
@@ -99,6 +108,59 @@ parameter and the result is an `i64`. Other definitions are not exported.
 `Nat` is an unsigned 64-bit integer. `natAdd` gives an `Option Nat`:
 `none` on an overflow past 2^64 - 1. `natSub` stops at 0. The divisor of
 `natDiv` and `natMod` is a `NonZero Nat`. `Flag` is 0 or 1.
+
+Other first-order entries use the host form (S9a). A host-form entry
+has no Wasm parameter. It reads its inputs from memory (see "Host
+form").
+
+## Host form
+
+S9a adds the host form of an entry (Q-S9-3 (a), Q-S9-4 (a), Q-S9a-1
+(a) and Q-S9a-4 (a)). The host and the module share linear memory:
+
+- The module exports memory 0 as `memory` only when it has a host-form
+  entry. A module with only old-form entries exports no memory
+  (`test/ir/natops.lang`, `test/ir/memnohost.lang`). A program def
+  with the name `memory` clashes with the export: `langc ir` refuses it
+  with `REFUSE_LOWER` (`test/ir/memclash.lang`).
+- Bytes 0 to 191 are the 24 out words. The entry writes its result
+  there. A record result gives its leaf words. A record with one
+  constructor has no tag word, thus `CcSt` is 16 out words.
+- The input slots start at byte 192. Each parameter has one fixed slot,
+  in binder order. A record is its leaf words. A list is one count word
+  and B cells of k words, where B is the bound of its family. A
+  fixed-width tagged sum (such as `Statement`, 20 words) can be a slot.
+  A `Word` input keeps its low 32 bits.
+- `LIST_BOUNDS` gives the bound B of each list family: 16 for `Members`
+  and `Sigs`, 1024 for `Spent`, `Pairs` and `Accts`. The `Share` list
+  and its bound come at S9c.
+- The heap starts after the slots, at byte 192 + 8 times the slot
+  words. It is a bump heap. Each call sets the heap pointer to this
+  base, and a loop with a `reset` sets it back after each step.
+- The entry returns a status: 0 is ok, 1 is a failed bound or tag guard,
+  and 2 is a failed law. A list count above its bound, a bad tag, a
+  `Height` input of 2^32 or more, or an `Amount` or `Height` operation
+  that exceeds the 64-bit representation gives status 1.
+- For `Verdict A`, `accept a` gives status 0 with the words of `A` at
+  out word 0 and up. `reject why` gives status 2 and writes the
+  `Reason` tag (0 to 9) in out word 0 (Q-S9a-1 (a)). For `Sum Unit R`,
+  `inr r` gives status 0 with `R` at out word 0 and up, and `inl unit`
+  gives status 2 with no out words. `langc eval` prints `2 WHY` for a
+  reject and `2` for `inl`.
+- A `Seed` parameter comes first, thus its 8 words are the first slot
+  at byte 192 (Q-S9-4 (a)). The kit file `domain/t1.lang` has the
+  entry `sdExpandT1 : Seed -> Word -> Word -> CcSt`. The seed, the
+  block index and the tag give 16 out words. Its golden rows are the
+  RFC 8439 answers.
+- An entry takes at most 512 parameters (`ENTRY_PARAMS_MAX`). Above
+  that, `langc ir` refuses it with `ENTRY_PARAMS`
+  (`test/ir/entryparams.lang`, Q-S9a-3 (a)).
+- The lowering refuses `amSucc` on a run-time `Amount`, and an elim
+  over a run-time `Amount` or `Height`, with `REFUSE_LOWER`
+  (`test/ir/amsucc.lang`, `test/ir/amelim.lang`).
+
+S9a has no crypto kernels. The 4 HOST-LIMIT refusals of the native
+crypto operations stay until S9b.
 
 ## Compilation
 
@@ -144,8 +206,10 @@ Decision record: `docs/PLAN.md` sections 1 and 2.
 ## Wasm layout
 
 - The module has one memory of a fixed size and one mutable `i64` global,
-  the heap pointer. The size is the pages of the largest heap bound of an
-  entry (at least 1 page). `langc` adds the words of each heap block on the
+  the heap pointer. The size is the pages of the largest heap end of an
+  entry: its heap base plus its heap bound, at least 1 page. More than
+  65536 pages is a refused build (`WASM_MEMORY`). `langc` adds the
+  words of each heap block on the
   longest path of an entry. When an entry makes heap blocks in a loop with a
   run-time count, its heap use has no static bound: `langc ir` and `langc
   build` refuse it with `REFUSE_LOWER` (`heap use has no static bound`). A
@@ -153,8 +217,18 @@ Decision record: `docs/PLAN.md` sections 1 and 2.
 - Function 0 is the internal allocator `alloc (bytes : i32) -> i64`. It
   increases the heap pointer. It does not check the size, because the
   memory holds the heap bound of each entry.
-- Function 1 + K is entry K. Each entry first sets the heap pointer to 0,
-  so each call starts with an empty heap.
+- Function 1 + K is entry K. Each entry first sets the heap pointer to
+  its heap base: 0 for an old-form entry, the end of the slots for a
+  host-form entry. Thus each call starts with an empty heap.
+- The IR locals share Wasm locals. An IR local gets a new Wasm local
+  only when no earlier one is free (live-interval reuse). Each entry
+  has three scratch locals after its local slots.
+- `langc build` refuses a module above a limit: `WASM_DEPTH` (the IR
+  nests deeper than 2000 levels), `WASM_LOCALS` (an entry needs more
+  than 50000 locals), `WASM_BODY` (a function body is larger than
+  7654321 bytes) or `WASM_MEMORY`. The exit status is 1, stderr has one
+  line, and `langc` removes `OUT` (`test/ir/deepnest.lang`,
+  `manylocals.lang` and `bigbody.lang`).
 - A `Flag` argument is true when it is not 0. The entry sets it to 1.
 - A word is 8 bytes. A heap block holds the tag in word 0 and the word of
   field K in word 1 + K. Each op is total; a value is one word.
@@ -176,17 +250,17 @@ how to replace the sample domain.
 |---|---|
 | `examples: 37 checked, 0 failed` | `langc check` accepts each `examples/*.lang` file (`--kit` for each file of `examples/kit.txt`) |
 | `parse refusals: 19 checked` | each `test/parse` file fails with the code in `test/parse/expect.txt`; one file has 1100 nested parentheses |
-| `check refusals: 206 checked` | each `test/check` file fails with the code in `test/check/expect.txt`; the `PATH_END` message shows both normal forms |
+| `check refusals: 207 checked` | each `test/check` file fails with the code in `test/check/expect.txt`; the `PATH_END` message shows both normal forms |
 | `kit-only refusals: 10 checked` | each `REFUSE_KIT` row refuses a kit item in guest mode only: `langc --kit check` accepts the file |
 | `time hint: 1 checked` | a `REFUSE_TIME` refusal names the op-count form (`len r`, an `OpPos`) |
 | `kernel suffix: 1 checked` | the text line of a mapped code ends with the kernel code: `test/check/read-amount.lang` gives `REFUSE_DIV` and `(kernel REFUSE_READ)` |
-| `json refusals: 225 checked` | `langc check --json` exits 1 for each row of `test/parse/expect.txt` and `test/check/expect.txt`: the code and a hint are on stdout, and stderr is empty |
+| `json refusals: 226 checked` | `langc check --json` exits 1 for each row of `test/parse/expect.txt` and `test/check/expect.txt`: the code and a hint are on stdout, and stderr is empty |
 | `json lines: 5 checked` | for each line of `test/json/expect.txt`, `langc check --json` gives the exit code of the line and the stdout of its `test/json` file; `check --json` with no file and with a file that does not exist exits 2 with no JSON |
 | `fmt idempotent: 38 checked` | for `domain/domain.lang` and each example, the `fmt` text is canonical: `fmt` of that text gives the same text, and `fmt --check` exits 0 with no output |
 | `fmt not canonical: 1 checked` | `fmt --check` refuses `test/fmt/check.lang` at line 3 |
 | `fmt usage: 1 checked` | an unknown `fmt` argument is a usage error (exit 2) |
-| `evals: 183 checked` | `langc eval` gives each result in `test/eval/expect.txt` |
-| `crypto oracle: 951 rows, 0 mismatches` | `build/cryptotool` (`test/cryptotool.c`) prints one row for each oracle value: a kit file, a def, its arguments and the result. `langc --kit eval` gives the result of each row |
+| `evals: 184 checked` | `langc eval` gives each result in `test/eval/expect.txt` |
+| `crypto oracle: 994 rows, 0 mismatches` | `build/cryptotool` (`test/cryptotool.c`) prints one row for each oracle value: a kit file, a def, its arguments and the result. `langc --kit eval` gives the result of each row |
 | `pairing fuel: prPccFuel exit 1, EVAL_FUEL` | on the arguments of the first `prPcc0` row, `langc --kit eval test/crypto/pairing.lang prPccFuel` (57 pairs) exits 1 with `EVAL_FUEL`: the check of the file uses 2169939 of the 160000000 steps, thus one call of `pairingCheckC` can then do 55 pairs at most |
 | `pairing fuel: prF3And exit 1, EVAL_FUEL` | on the same arguments, `langc --kit eval test/crypto/pairing.lang prF3And` exits 1 with `EVAL_FUEL`: `prF3And` is `sAnd (inl unit) X` (X is the 57 pair call of `prPccFuel`) and an `sAnd` argument is a value at the call, thus the eval does X |
 | `pairing fuel: prF3All exit 0, value 0` | on the same arguments, `langc --kit eval test/crypto/pairing.lang prF3All` exits 0 and prints 0: `prF3All` is `feAll (inl unit) (fun (u : Unit) => X)` and the `feAll` tail is a function, thus the eval does not do X |
@@ -195,17 +269,21 @@ how to replace the sample domain.
 | `FA circuit constants: 74 lines, same as test/crypto/honk/fa/src/main.nr` | the print of `build/poseidongen nr` is the lines of `test/crypto/honk/fa/src/main.nr` from `// @PSCONST@ begin` to `// @PSCONST@ end` |
 | `pairing constants: 9 lines, same as domain/domain.lang` | the print of `build/pairinggen` is the lines of `domain/domain.lang` from `def frobG1` to `def bnXBits` |
 | `pairingCheckC table: 28 lines, same as src/front/pairing_c.h` | the print of `build/pairinggen c` is `src/front/pairing_c.h` |
-| `fixtures: 40 lines, same as domain/domain.lang` | the print of `build/cryptotool fixtures` is the lines of `domain/domain.lang` from `-- @FIX@ begin` to `-- @FIX@ end` |
+| `fixtures: 50 lines, same as domain/domain.lang` | the print of `build/cryptotool fixtures` is the lines of `domain/domain.lang` from `-- @FIX@ begin` to `-- @FIX@ end` |
 | `pairing fixtures: 35 lines, same as test/crypto/pairing.lang` | the print of `build/cryptotool pairing-fixtures` is the lines of `test/crypto/pairing.lang` from `-- @PFIX@ begin` to `-- @PFIX@ end` |
 | `builds: 1 checked` | `langc --kit build examples/functions.lang -o OUT` writes a module that `wasm-validate` accepts |
 | `ir: 37 lowered` | `langc ir` lowers each `examples/*.lang` file (`--kit` for each file of `examples/kit.txt`) and gives one `func` line for each `abi` line; `examples/functions.lang` has at least one entry |
-| `ir refusals: 10 checked` | `langc --kit check` accepts and `langc --kit ir` refuses `test/ir/closure.lang`, `kmap.lang`, `tree.lang`, `spine.lang`, `lazy.lang`, `hop.lang`, `ptmulc.lang`, `p2c.lang`, `scc.lang` and `pcc.lang`, each with its code |
-| `ir lowerings: 2 lowered` | the `langc --kit ir` text of `test/ir/natops.lang` and `test/ir/block.lang` is `test/ir/natops.ir` and `test/ir/block.ir` |
+| `ir refusals: 14 checked` | `langc --kit check` accepts and `langc --kit ir` refuses `test/ir/closure.lang`, `kmap.lang`, `tree.lang`, `spine.lang`, `lazy.lang`, `hop.lang`, `ptmulc.lang`, `p2c.lang`, `scc.lang`, `pcc.lang` (the 4 HOST-LIMIT rows stay until S9b), `memclash.lang`, `amsucc.lang`, `amelim.lang` and `entryparams.lang` (513 parameters, `ENTRY_PARAMS`), each with its code |
+| `ir lowerings: 5 lowered` | the `langc --kit ir` text of `test/ir/natops.lang` and `test/ir/block.lang` is `test/ir/natops.ir` and `test/ir/block.ir`; `langc --kit ir` lowers `test/ir/memnohost.lang`, `test/ir/slot.lang` and `domain/t1.lang` |
+| `no-memory-export: 2 checked` | the modules of `test/ir/natops.lang` and `test/ir/memnohost.lang` have no host-form entry and export no memory |
+| `refused builds: 3 checked` | `langc --kit build` refuses `test/ir/deepnest.lang` (`WASM_DEPTH`), `manylocals.lang` (`WASM_LOCALS`, 50175 locals) and `bigbody.lang` (`WASM_BODY`, 7724906 bytes): exit 1, one stderr line, and no `.wasm` file stays |
 | `notrap modules: 4 checked` | `langc build` writes the modules of `test/ir/natops.lang`, `test/ir/block.lang` and `examples/state-no-history.lang`, and `wasm-validate` accepts each one. `build/notraptool` (`test/notraptool.c`) accepts these three modules and the module of `examples/functions.lang`: no `unreachable`, no `memory.grow`, only the opcodes of `src/wasmop.h`, a divisor guard before each `i64.div_u` and `i64.rem_u`, and memory 0 with maximum = minimum. `build` lowers the `state` family of `examples/state-no-history.lang` as a plain family |
 | `notrap bad rows: 7 checked` | `build/notraptool` refuses each module of `test/notrap/bad/` (`wat2wasm` makes it from its `.wat` file): exit 1 and the message of its line in `test/notrap/bad/expect.txt`. The 7 modules have `unreachable`, `memory.grow`, an `i64.div_u` and an `i64.rem_u` with no guard, a memory maximum above the minimum, a memory with no maximum, and `i32.add` (an opcode that is not in `src/wasmop.h`) |
 | `spine evals: 10 checked` | `langc --kit eval` gives each eval of `test/ir/spine.lang` at 4 |
-| `wasm: 40 modules valid` | all examples, `test/ir/natops.lang`, `test/ir/block.lang` and `test/ir/proof-trap.lang` pass validation and `build/notraptool` |
-| `differential: 1846 cases, 0 mismatches` | node and `langc eval` agree on every grid case; a `trap` fails |
+| `wasm: 43 modules valid` | all examples, `test/ir/natops.lang`, `block.lang`, `proof-trap.lang`, `memnohost.lang`, `slot.lang` and `domain/t1.lang` pass validation and `build/notraptool` |
+| `differential: 1846 cases, 0 mismatches` | node and `langc eval` agree on every grid case; a `trap` fails. For each module, `langc eval PROG -` gives all the expected values in one batch (Q-S9a-2 (a)). Host-form entries (`slot bytes,` in the IR) go to the host rows, not to the grid |
+| `t1 rows: 5 diff, 3 golden, 1 abi, 2 ir, 1 locals, 0 mismatches` | the host rows of `domain/t1.lang` (`test/ir/t1-rows.txt`): two builds give the same bytes, and the module exports `memory`. D rows compare node with `langc --kit eval PROG -`. G rows compare node with a fixed answer (RFC 8439 words; a `Word` above 2^32 keeps its low 32 bits). The abi, ir and locals rows check the `abi` line, a pattern of the IR text and the Wasm locals of an entry (`sdExpandT1` has 36) |
+| `slot rows: 55 diff, 13 golden, 8 abi, 4 ir, 2 locals, 0 mismatches` | the same checks for `test/ir/slot.lang` (19 host-form entries, `test/ir/slot-rows.txt`): D rows for each entry, with full lists of 1024 cells for `pSpent` and `pBkCan`; G rows for RFC 8439 sections 2.3.2 and 2.4.2, the 128-bit `decayTest` and the one-word `Amount` bound; an ir row for a `reset` loop; locals rows `ccBlockT1` 38 and `pBkCan` 181 |
 | `gate: 0 failures` | the sum of all failures of `test/gate.sh` |
 | `review regressions: passed` | `test/review.sh` passes |
 | `domain regressions: passed` | `build/fronttool` (the domain declaration rows) passes |
@@ -221,6 +299,13 @@ the root) must report 0 problems.
 
 The differential grid runs at S3. `test/grid.awk` makes cases from each
 module's IR; node and `langc eval` must agree on every result.
+
+Each `node` call of the gate uses `--liftoff-only
+--wasm-lazy-compilation` (Q-S9a-3 (a)). `build/notraptool` reads a
+module of at most 64 MiB. `test/run-wasm.mjs` has a host form:
+`at:B:W,W,...` writes words at byte B after it sets the memory to 0,
+`out:N` reads N out words on status 0, `err:E` reads out word 0 on
+status 2, and `mem:B:N` reads N words at byte B on status 0.
 
 ## Known limits
 
@@ -241,3 +326,6 @@ module's IR; node and `langc eval` must agree on every result.
   (`REFUSE_LOWER`, `test/ir/spine.lang`).
 - Source files are at most 1 MiB. `Nat` literals are at most
   18446744073709551615.
+- `langc eval` refuses an `Amount` or `Height` argument from 257 to
+  2^32 - 1 with `EVAL_ARGS`, and a batch stops at that line. A host
+  row in that range is a golden row, not a D row.

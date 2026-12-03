@@ -396,6 +396,9 @@ echo "ir: $irs lowered"
 # (HOST-LIMIT, S8b2, USER ruling Q-S8b2-36 (a)).
 # pcc.lang uses pairingCheckC on run-time values: the Wasm host refuses it
 # (HOST-LIMIT, as schnorrCheckC).
+# S9a refusals: memclash.lang defines an entry named memory next to a host-form
+# entry; amsucc.lang applies amSucc to a run-time Amount; amelim.lang eliminates
+# a run-time Amount; entryparams.lang has 513 parameters (above 512, Q-S9a-3).
 irrefusals=0
 ir_refused() {
   status=0
@@ -419,27 +422,39 @@ ir_refused ptmulc.lang "REFUSE_LOWER: irX: the Wasm host does not lower ptMulC (
 ir_refused p2c.lang "REFUSE_LOWER: irX: the Wasm host does not lower poseidon2C (HOST-LIMIT)"
 ir_refused scc.lang "REFUSE_LOWER: irX: the Wasm host does not lower schnorrCheckC (HOST-LIMIT)"
 ir_refused pcc.lang "REFUSE_LOWER: irX: the Wasm host does not lower pairingCheckC (HOST-LIMIT)"
+ir_refused memclash.lang "REFUSE_LOWER: memory: the name memory clashes with the memory export of the host form"
+ir_refused amsucc.lang "REFUSE_LOWER: badSucc: the Wasm host does not lower amSucc on a run-time Amount"
+ir_refused amelim.lang "REFUSE_LOWER: badElim: the Wasm host does not lower an elim over a run-time Amount or Height"
+ir_refused entryparams.lang "ENTRY_PARAMS: tooMany: an entry takes at most 512 parameters"
 echo "ir refusals: $irrefusals checked"
 
-# The IR lowerings (S3): `langc
-# --kit check` must accept each file and `langc --kit ir` must exit 0. The
-# IR text of natops.lang and of block.lang (S3) must be
-# test/ir/natops.ir and test/ir/block.ir (golden files: a change of the
-# lowering changes the text).
+# The IR lowerings (S3, S9a): `langc --kit check` must accept each file and
+# `langc --kit ir` must exit 0. The IR text of natops.lang and of block.lang
+# (S3) must be test/ir/natops.ir and test/ir/block.ir (golden files: a change
+# of the lowering changes the text).
 irlowered=0
 ir_lowered() {
+  path=$1
+  case "$path" in
+    */*) ;;
+    *) path="test/ir/$path" ;;
+  esac
+  base=$(basename "$path")
   status=0
-  build/langc --kit check "test/ir/$1" > /dev/null 2>&1 || status=$?
-  [ "$status" -eq 0 ] || { echo "FAIL $1: check exit $status"; fail=$((fail + 1)); }
+  build/langc --kit check "$path" > /dev/null 2>&1 || status=$?
+  [ "$status" -eq 0 ] || { echo "FAIL $path: check exit $status"; fail=$((fail + 1)); }
   status=0
-  build/langc --kit ir "test/ir/$1" >"$tmp/$1.ir" 2>"$tmp/ir.err" || status=$?
-  [ "$status" -eq 0 ] || { echo "FAIL $1: want ir exit 0, got exit $status: $(head -n 1 "$tmp/ir.err")"; fail=$((fail + 1)); }
+  build/langc --kit ir "$path" >"$tmp/$base.ir" 2>"$tmp/ir.err" || status=$?
+  [ "$status" -eq 0 ] || { echo "FAIL $path: want ir exit 0, got exit $status: $(head -n 1 "$tmp/ir.err")"; fail=$((fail + 1)); }
   irlowered=$((irlowered + 1))
 }
 ir_lowered natops.lang
 cmp -s "$tmp/natops.lang.ir" test/ir/natops.ir || { echo "FAIL natops.lang: the IR text is not test/ir/natops.ir"; fail=$((fail + 1)); }
 ir_lowered block.lang
 cmp -s "$tmp/block.lang.ir" test/ir/block.ir || { echo "FAIL block.lang: the IR text is not test/ir/block.ir"; fail=$((fail + 1)); }
+ir_lowered memnohost.lang
+ir_lowered slot.lang
+ir_lowered domain/t1.lang
 echo "ir lowerings: $irlowered lowered"
 
 # The writer (S3): `langc --kit build
@@ -456,6 +471,54 @@ if [ "$status" -ne 0 ] || ! wasm-validate "$tmp/natops.wasm" 2>>"$tmp/err"; then
   echo "FAIL build natops: want exit 0 and a valid module, got exit $status: $(head -n 1 "$tmp/err")"
   fail=$((fail + 1))
 fi
+# S9a: a scalar-only module (natops.lang, memnohost.lang) must not export
+# "memory".
+nomem=0
+status=0
+build/langc --kit build test/ir/memnohost.lang -o "$tmp/memnohost.wasm" 2>"$tmp/err" || status=$?
+if [ "$status" -ne 0 ] || ! wasm-validate "$tmp/memnohost.wasm" 2>>"$tmp/err"; then
+  echo "FAIL build memnohost: want exit 0 and a valid module, got exit $status: $(head -n 1 "$tmp/err")"
+  fail=$((fail + 1))
+fi
+for mod in natops memnohost; do
+  nomem=$((nomem + 1))
+  if wasm-objdump -x -j Export "$tmp/$mod.wasm" 2>/dev/null | rg -q -F -- 'memory[0] -> "memory"'; then
+    echo "FAIL $mod.wasm: has a memory export, but no entry has the host form"
+    fail=$((fail + 1))
+  fi
+done
+echo "no-memory-export: $nomem checked"
+# S9a: a refusal of the Wasm writer exits 1, prints 1 stderr line, and leaves
+# no output file. check and ir accept each file.
+refbuilds=0
+build_refused() {
+  name=$1
+  pre=$2
+  suf=$3
+  refbuilds=$((refbuilds + 1))
+  status=0
+  build/langc --kit check "test/ir/$name.lang" >/dev/null 2>&1 || status=$?
+  [ "$status" -eq 0 ] || { echo "FAIL $name.lang: check exit $status"; fail=$((fail + 1)); }
+  status=0
+  build/langc --kit ir "test/ir/$name.lang" >/dev/null 2>&1 || status=$?
+  [ "$status" -eq 0 ] || { echo "FAIL $name.lang: ir exit $status"; fail=$((fail + 1)); }
+  status=0
+  rm -f "$tmp/$name.wasm"
+  build/langc --kit build "test/ir/$name.lang" -o "$tmp/$name.wasm" 2>"$tmp/err" || status=$?
+  errs=$(wc -l <"$tmp/err" | tr -d ' ')
+  first=$(head -n 1 "$tmp/err")
+  case "$status:$errs:$first" in
+    1:1:"$pre"*"$suf")
+      [ ! -e "$tmp/$name.wasm" ] || { echo "FAIL build $name: refused build left $tmp/$name.wasm"; fail=$((fail + 1)); } ;;
+    *)
+      echo "FAIL build $name: want exit 1, 1 line matching $pre*$suf, got exit $status, $errs lines: $first"
+      fail=$((fail + 1)) ;;
+  esac
+}
+build_refused deepnest "langc: WASM_DEPTH: -: the IR nests deeper than 2000 levels" ""
+build_refused manylocals "langc: WASM_LOCALS: -: entry main needs " " locals, above the limit of 50000"
+build_refused bigbody "langc: WASM_BODY: -: the body of entry main is " " bytes, above the limit of 7654321"
+echo "refused builds: $refbuilds checked"
 # The module of test/ir/block.lang (S3): the same build
 # check. The notrap row below uses it.
 status=0
@@ -525,20 +588,20 @@ EOF
 echo "spine evals: $spineevals checked"
 
 # The Wasm target: each module builds and is valid. Then the differential:
-# on the grid of test/grid.awk, node and `langc eval` give the same result
-# for each entry. R0 (docs/PLAN.md section 2, Q-S0-33 (a)): no target
-# traps, so a `trap` line on either side is a FAIL. The stderr of eval is
-# not merged into stdout. A file in test/ir/ takes --kit.
+# on the grid of test/grid.awk, node and `langc eval PROG -` (S9a, Q-S9a-2)
+# give the same result for each scalar entry. R0 (docs/PLAN.md section 2,
+# Q-S0-33 (a)): no target traps, so a `trap` line on either side is a FAIL.
+# S9a (Q-S9a-3 (a)): node runs with --liftoff-only --wasm-lazy-compilation.
 wasms=0
 cases=0
 mismatches=0
 difkit() {
   case "$1" in
-    test/ir/*) echo --kit ;;
+    test/ir/* | domain/t1.lang) echo --kit ;;
     *) kit examples/kit.txt "$(basename "$1")" ;;
   esac
 }
-for f in examples/*.lang test/ir/natops.lang test/ir/block.lang test/ir/proof-trap.lang; do
+for f in examples/*.lang test/ir/natops.lang test/ir/block.lang test/ir/proof-trap.lang test/ir/memnohost.lang test/ir/slot.lang domain/t1.lang; do
   w="$tmp/$(basename "$f" .lang).wasm"
   wasms=$((wasms + 1))
   if ! build/langc $(difkit "$f") build "$f" -o "$w" 2>"$tmp/w.err" || ! wasm-validate "$w" 2>>"$tmp/w.err" ||
@@ -548,42 +611,187 @@ for f in examples/*.lang test/ir/natops.lang test/ir/block.lang test/ir/proof-tr
     fail=$((fail + 1))
     continue
   fi
-  build/langc $(difkit "$f") ir "$f" | awk -f test/grid.awk >"$tmp/cases.txt"
-  : >"$tmp/want.txt"
-  while read -r call; do
-    status=0
-    want=$(build/langc $(difkit "$f") eval "$f" $call 2>/dev/null) || status=$?
-    [ "$status" -eq 0 ] || want="eval-exit-$status"
-    # A Word result (S8b) prints as 0x0000000fw in eval; node prints 15.
-    case "$want" in 0x*w) want=$((${want%w})) ;; esac
-    echo "$want" >>"$tmp/want.txt"
-  done <"$tmp/cases.txt"
-  if ! node test/run-wasm.mjs "$w" - <"$tmp/cases.txt" >"$tmp/got.txt" 2>"$tmp/w.err"; then
+  # S9a: memnohost.lang, slot.lang and domain/t1.lang do not run grid.awk.
+  # slot.lang and domain/t1.lang run hostrows below.
+  case "$f" in
+    test/ir/memnohost.lang | test/ir/slot.lang | domain/t1.lang) continue ;;
+  esac
+  # Filter host-form (`slot bytes,`) entries from grid.awk (examples/base.lang
+  # sameTok lowers as a 1-slot entry in S9a).
+  build/langc $(difkit "$f") ir "$f" >"$tmp/dif.ir"
+  awk '$1 == "func" && / slot bytes,/ { print $2 }' "$tmp/dif.ir" >"$tmp/slotnames.txt"
+  awk -f test/grid.awk <"$tmp/dif.ir" |
+    awk -v names="$(tr '\n' ' ' <"$tmp/slotnames.txt")" 'BEGIN { n = split(names, a, " "); for (i = 1; i <= n; i++) s[a[i]] = 1 } !($1 in s)' >"$tmp/cases.txt"
+  if [ -s "$tmp/cases.txt" ]; then
+    if ! build/langc $(difkit "$f") eval "$f" - <"$tmp/cases.txt" >"$tmp/want-raw.txt" 2>"$tmp/w.err"; then
+      echo "FAIL eval $f: $(head -n 1 "$tmp/w.err")"
+      fail=$((fail + 1))
+      continue
+    fi
+    : >"$tmp/want.txt"
+    while IFS= read -r want; do
+      # A Word result (S8b) prints as 0x0000000fw in eval; node prints 15.
+      case "$want" in 0x*w) want=$((${want%w})) ;; esac
+      echo "$want" >>"$tmp/want.txt"
+    done <"$tmp/want-raw.txt"
+  else
+    : >"$tmp/want.txt"
+  fi
+  if ! node --liftoff-only --wasm-lazy-compilation test/run-wasm.mjs "$w" - <"$tmp/cases.txt" >"$tmp/got.txt" 2>"$tmp/w.err"; then
     echo "FAIL node $f: $(head -n 1 "$tmp/w.err")"
     fail=$((fail + 1))
     continue
   fi
-  cases=$((cases + $(rg -c '.' "$tmp/cases.txt" || echo 0)))
+  nc=$(rg -c '.' "$tmp/cases.txt" || echo 0)
+  cases=$((cases + ${nc:-0}))
   paste -d '|' "$tmp/cases.txt" "$tmp/want.txt" "$tmp/got.txt" | awk -F '|' '$2 != $3' >"$tmp/bad.txt"
   bad=$(rg -c '.' "$tmp/bad.txt" || echo 0)
+  bad=${bad:-0}
   mismatches=$((mismatches + bad))
   [ "$bad" -eq 0 ] || { echo "FAIL differential $f: $bad mismatches, first $(head -n 1 "$tmp/bad.txt")"; fail=$((fail + 1)); }
   traps=$(cat "$tmp/want.txt" "$tmp/got.txt" | rg -c -x -F trap || echo 0)
+  traps=${traps:-0}
   [ "$traps" -eq 0 ] || { echo "FAIL trap $f: $traps trap lines (R0)"; fail=$((fail + 1)); }
 done
 echo "wasm: $wasms modules valid"
 echo "differential: $cases cases, $mismatches mismatches"
+
+# S9a hostrows LABEL PROG ROWS: deterministic build, memory export check, and
+# D/G/E/I/L rows. D rows batch-evaluate with `langc --kit eval PROG -`
+# (Q-S9a-2 (a)) and compare against Liftoff-only Node (Q-S9a-3 (a)).
+hostrows() {
+  label=$1
+  prog=$2
+  rows=$3
+  w="$tmp/$(basename "$prog" .lang).wasm"
+  wb="$tmp/$label.b.wasm"
+  hd=0; hg=0; he=0; hi=0; hl=0; hbad=0
+  if [ ! -f "$w" ] || ! build/langc --kit build "$prog" -o "$wb" 2>"$tmp/w.err"; then
+    echo "FAIL $label build: $(head -n 1 "$tmp/w.err")"
+    fail=$((fail + 1))
+    return
+  fi
+  if ! cmp -s "$w" "$wb"; then
+    echo "FAIL $label determinism: two builds of $prog differ"
+    fail=$((fail + 1))
+  fi
+  if ! wasm-objdump -x -j Export "$w" 2>/dev/null | rg -q -F -- 'memory[0] -> "memory"'; then
+    echo "FAIL $label memory export: host module $prog has no memory export"
+    fail=$((fail + 1))
+  fi
+  build/langc --kit ir "$prog" >"$tmp/$label.ir" 2>/dev/null || echo "ir-fail" >"$tmp/$label.ir"
+  build/langc --kit abi "$prog" >"$tmp/$label.abi" 2>/dev/null || echo "abi-fail" >"$tmp/$label.abi"
+  wasm-objdump -d "$w" >"$tmp/$label.dis" 2>/dev/null || echo "objdump-fail" >"$tmp/$label.dis"
+  : >"$tmp/$label-dcalls.txt"
+  : >"$tmp/$label-eval.in"
+  : >"$tmp/$label-gcalls.txt"
+  : >"$tmp/$label-gwant.txt"
+  : >"$tmp/$label-bad.txt"
+  while IFS='|' read -r kind call want; do
+    [ -z "$kind" ] && continue
+    case "$kind" in
+      D)
+        hd=$((hd + 1))
+        echo "$call" >>"$tmp/$label-dcalls.txt"
+        echo "$call" | awk '{
+          out = ""
+          for (i = 1; i <= NF; i++) {
+            if ($i ~ /^(out|err):[0-9]+$/ || $i ~ /^mem:[0-9]+:[0-9]+$/) continue
+            tok = $i
+            sub(/^at:[0-9]+:/, "", tok)
+            gsub(/,/, " ", tok)
+            out = (out == "" ? tok : out " " tok)
+          }
+          print out
+        }' >>"$tmp/$label-eval.in"
+        ;;
+      G)
+        hg=$((hg + 1))
+        echo "$call" >>"$tmp/$label-gcalls.txt"
+        echo "$want" >>"$tmp/$label-gwant.txt"
+        ;;
+      E)
+        he=$((he + 1))
+        case "$want:$call" in
+          "0:"*" "*) got=$(rg -c -x -F -- "$call" "$tmp/$label.abi" || echo 0) ;;
+          "0:"*) got=$(awk -v e="$call" '$1 == e { c++ } END { print c + 0 }' "$tmp/$label.abi") ;;
+          *) got=$(rg -c -x -F -- "$call" "$tmp/$label.abi" || echo 0) ;;
+        esac
+        got=${got:-0}
+        [ "$got" = "$want" ] || echo "E|$call|want $want got $got" >>"$tmp/$label-bad.txt"
+        ;;
+      I)
+        hi=$((hi + 1))
+        awk -v e="$call" '$1 == "func" { on = ($2 == e) } on' "$tmp/$label.ir" | rg -q -- "$want" ||
+          echo "I|$call|no line matches $want" >>"$tmp/$label-bad.txt"
+        ;;
+      L)
+        hl=$((hl + 1))
+        got=$(awk -v e="$call" '
+          $2 ~ /^func\[/ { on = ($3 == "<" e ">:") }
+          on && match($0, /local\[[0-9]+(\.\.[0-9]+)?\]/) {
+            s = substr($0, RSTART + 6, RLENGTH - 7)
+            n = split(s, p, /\.\./)
+            t += (n == 2 ? p[2] - p[1] + 1 : 1)
+          }
+          END { print t + 0 }' "$tmp/$label.dis")
+        [ "$got" = "$want" ] || echo "L|$call|want $want got $got" >>"$tmp/$label-bad.txt"
+        ;;
+      *) echo "bad kind $kind" >>"$tmp/$label-bad.txt" ;;
+    esac
+  done <"$rows"
+  : >"$tmp/$label-dwant.txt"
+  deval_ok=1
+  if [ "$hd" -gt 0 ]; then
+    if ! build/langc --kit eval "$prog" - <"$tmp/$label-eval.in" >"$tmp/$label-dwant.txt" 2>"$tmp/w.err"; then
+      echo "FAIL $label eval: $(head -n 1 "$tmp/w.err")"
+      fail=$((fail + 1))
+      deval_ok=0
+    else
+      got_d=$(wc -l <"$tmp/$label-dwant.txt" | tr -d ' ')
+      if [ "$got_d" -ne "$hd" ]; then
+        echo "D|linecount|want $hd got $got_d" >>"$tmp/$label-bad.txt"
+        deval_ok=0
+      fi
+    fi
+  fi
+  if [ "$deval_ok" -eq 1 ]; then
+    cat "$tmp/$label-dcalls.txt" "$tmp/$label-gcalls.txt" >"$tmp/$label-calls.txt"
+    cat "$tmp/$label-dwant.txt" "$tmp/$label-gwant.txt" >"$tmp/$label-want.txt"
+  else
+    cp "$tmp/$label-gcalls.txt" "$tmp/$label-calls.txt"
+    cp "$tmp/$label-gwant.txt" "$tmp/$label-want.txt"
+  fi
+  if [ -s "$tmp/$label-calls.txt" ]; then
+    if ! node --liftoff-only --wasm-lazy-compilation test/run-wasm.mjs "$w" - <"$tmp/$label-calls.txt" >"$tmp/$label-got.txt" 2>"$tmp/w.err"; then
+      echo "FAIL $label node: $(head -n 1 "$tmp/w.err")"
+      fail=$((fail + 1))
+    else
+      paste -d '|' "$tmp/$label-calls.txt" "$tmp/$label-want.txt" "$tmp/$label-got.txt" |
+        awk -F '|' '$2 != $3 { print "row|" substr($1, 1, 60) "|want " $2 " got " $3 }' >>"$tmp/$label-bad.txt"
+      traps=$(cat "$tmp/$label-want.txt" "$tmp/$label-got.txt" | rg -c -x -F trap || echo 0)
+      traps=${traps:-0}
+      [ "$traps" -eq 0 ] || { echo "FAIL $label trap: $traps trap lines (R0)"; fail=$((fail + 1)); }
+    fi
+  fi
+  hbad=$(rg -c '.' "$tmp/$label-bad.txt" || echo 0)
+  hbad=${hbad:-0}
+  [ "$hbad" -eq 0 ] || { echo "FAIL $label rows: $hbad mismatches, first $(head -n 1 "$tmp/$label-bad.txt" | cut -c 1-160)"; fail=$((fail + 1)); }
+  echo "$label rows: $hd diff, $hg golden, $he abi, $hi ir, $hl locals, $hbad mismatches"
+}
+hostrows t1 domain/t1.lang test/ir/t1-rows.txt
+hostrows slot test/ir/slot.lang test/ir/slot-rows.txt
 # A Flag argument larger than 1 (langc eval refuses it with EVAL_ARGS). The
 # ported no-trap writer (S2, Q-S2-2): the entry sets a Flag argument of 2
 # or more to 1 (flag_norm in src/wasm.c), so the module gives 4 and does
 # not trap.
-got=$(node test/run-wasm.mjs "$tmp/entries.wasm" pick 2 4 9 2>&1) || true
+got=$(node --liftoff-only --wasm-lazy-compilation test/run-wasm.mjs "$tmp/entries.wasm" pick 2 4 9 2>&1) || true
 [ "$got" = "4" ] || { echo "FAIL wasm pick 2 4 9: want 4, got $got"; fail=$((fail + 1)); }
 # A Word argument of 2^32 or more (S8b). The entry keeps the low 32 bits of a
 # Word argument (flag_norm in src/wasm.c), so weq 4294967297 1 gives 1.
 # Without the mask, the module compares 2^32 + 1 with 1 and gives 0.
 build/langc $(kit examples/kit.txt crypto.lang) build examples/crypto.lang -o "$tmp/crypto.wasm" 2>/dev/null || true
-got=$(node test/run-wasm.mjs "$tmp/crypto.wasm" weq 4294967297 1 2>&1) || true
+got=$(node --liftoff-only --wasm-lazy-compilation test/run-wasm.mjs "$tmp/crypto.wasm" weq 4294967297 1 2>&1) || true
 [ "$got" = "1" ] || { echo "FAIL wasm weq 4294967297 1: want 1, got $got"; fail=$((fail + 1)); }
 
 status=0

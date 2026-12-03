@@ -51,6 +51,27 @@ char *arena_strndup(Arena *arena, const char *text, size_t len) {
   return copy;
 }
 
+ArenaMark arena_mark(const Arena *arena) {
+  ArenaMark mark;
+  mark.head = arena->head;
+  mark.head_used = arena->head != NULL ? arena->head->used : 0u;
+  mark.used_bytes = arena->used_bytes;
+  return mark;
+}
+
+void arena_rewind(Arena *arena, ArenaMark mark) {
+  while (arena->head != mark.head && arena->head != NULL) {
+    ArenaChunk *next = arena->head->next;
+    free(arena->head);
+    arena->head = next;
+  }
+  if (arena->head != NULL && arena->head->used > mark.head_used) {
+    memset(arena->head->data + mark.head_used, 0, arena->head->used - mark.head_used);
+    arena->head->used = mark.head_used;
+  }
+  arena->used_bytes = mark.used_bytes;
+}
+
 void arena_release(Arena *arena) {
   ArenaChunk *chunk = arena->head;
   while (chunk != NULL) {

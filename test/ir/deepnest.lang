@@ -1,0 +1,36 @@
+-- S9a: a refusal of the Wasm writer. g K nests 2^K option levels and deep
+-- nests 2^10: the IR nests deeper than 2000 levels (WASM_DEPTH_MAX).
+def g0 : (a : Nat) -> (k : Nat -> Nat) -> Nat :=
+  fun (a : Nat) (k : Nat -> Nat) => option 0 (fun (s : Nat) => k s) (natAdd a 1)
+
+def g1 : (a : Nat) -> (k : Nat -> Nat) -> Nat :=
+  fun (a : Nat) (k : Nat -> Nat) => g0 a (fun (s : Nat) => g0 s k)
+
+def g2 : (a : Nat) -> (k : Nat -> Nat) -> Nat :=
+  fun (a : Nat) (k : Nat -> Nat) => g1 a (fun (s : Nat) => g1 s k)
+
+def g3 : (a : Nat) -> (k : Nat -> Nat) -> Nat :=
+  fun (a : Nat) (k : Nat -> Nat) => g2 a (fun (s : Nat) => g2 s k)
+
+def g4 : (a : Nat) -> (k : Nat -> Nat) -> Nat :=
+  fun (a : Nat) (k : Nat -> Nat) => g3 a (fun (s : Nat) => g3 s k)
+
+def g5 : (a : Nat) -> (k : Nat -> Nat) -> Nat :=
+  fun (a : Nat) (k : Nat -> Nat) => g4 a (fun (s : Nat) => g4 s k)
+
+def g6 : (a : Nat) -> (k : Nat -> Nat) -> Nat :=
+  fun (a : Nat) (k : Nat -> Nat) => g5 a (fun (s : Nat) => g5 s k)
+
+def g7 : (a : Nat) -> (k : Nat -> Nat) -> Nat :=
+  fun (a : Nat) (k : Nat -> Nat) => g6 a (fun (s : Nat) => g6 s k)
+
+def g8 : (a : Nat) -> (k : Nat -> Nat) -> Nat :=
+  fun (a : Nat) (k : Nat -> Nat) => g7 a (fun (s : Nat) => g7 s k)
+
+def g9 : (a : Nat) -> (k : Nat -> Nat) -> Nat :=
+  fun (a : Nat) (k : Nat -> Nat) => g8 a (fun (s : Nat) => g8 s k)
+
+def g10 : (a : Nat) -> (k : Nat -> Nat) -> Nat :=
+  fun (a : Nat) (k : Nat -> Nat) => g9 a (fun (s : Nat) => g9 s k)
+
+def deep : (a : Nat) -> Nat := fun (a : Nat) => g10 a (fun (s : Nat) => s)

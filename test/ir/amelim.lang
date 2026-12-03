@@ -1,0 +1,5 @@
+-- S9a: the check accepts this program, but the entry eliminates a run-time
+-- Amount. `langc ir` must refuse it (an Amount is one i64 word).
+def badElim : Token -> Amount -> Nat :=
+  fun (t : Token) (x : Amount) =>
+    elim (fun (a : Amount) => Nat) 0 (fun (a : Amount) (ih : Nat) => ih) x

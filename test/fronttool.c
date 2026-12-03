@@ -353,8 +353,36 @@ static int fmt_limit(const char *kind, size_t count, const char *want) {
   return ok;
 }
 
+static int eval_batch_write_error(void) {
+  static const char source[] = "def idNat : Nat -> Nat := fun (n : Nat) => n";
+  FILE *in = tmpfile();
+  FILE *out = fopen("test/ir/memnohost.lang", "r");
+  Arena arena;
+  Diag diag;
+  TokenList tokens = {0};
+  DeclList decls = {0};
+  Machine machine;
+  int ok;
+  arena_init(&arena, (size_t)1 << 24);
+  diag_init(&diag);
+  ok = in != NULL && out != NULL && fputs("idNat 7\n", in) != EOF &&
+       fseek(in, 0L, SEEK_SET) == 0 &&
+       lex_source(&arena, "test-batch", source, strlen(source), &tokens, &diag) &&
+       parse_source(&arena, "test-batch", ORIGIN_PROGRAM, &tokens, &decls, &diag) &&
+       check_program(&arena, &decls, &machine, &diag, CHECK_KIT) &&
+       eval_batch(&machine, in, out, stderr) == 2 &&
+       diag.code != NULL && strcmp(diag.code, "IO") == 0;
+  if (out != NULL) fclose(out);
+  if (in != NULL) fclose(in);
+  arena_release(&arena);
+  if (!ok)
+    fputs("FAIL batch eval: wanted an IO error writing to a read-only stream\n", stderr);
+  return ok;
+}
+
 int main(void) {
   int ok = 1;
+  ok &= eval_batch_write_error();
   ok &= json_quote();
   ok &= json_utf8();
   ok &= fmt_dump("examples/base.lang");

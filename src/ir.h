@@ -81,7 +81,8 @@ typedef enum {
   IR_STMT_REPEAT, /* counter := expr, then run body counter times */
   IR_STMT_WHILE,  /* counter := expr; run body while counter > 0 and local != 0,
                      counter decreasing by 1 at each run; body sets local */
-  IR_STMT_RETURN  /* return expr */
+  IR_STMT_RETURN, /* return expr */
+  IR_STMT_STORE   /* S9a: out word local := expr (the host form) */
 } IrStmtKind;
 
 struct IrStmt {
@@ -95,11 +96,20 @@ struct IrStmt {
   IrBlock otherwise;
   const IrBlock *arms;
   size_t arm_count;
+  int reset;    /* S9a: REPEAT and WHILE: != 0 = local top keeps the heap
+                   top before the loop, and each step sets it back */
+  uint32_t top; /* S9a: local holding the saved heap top when reset != 0 */
 };
 
 /* The largest heap bound: 1 GiB of 8-byte words. It was the arena limit of
    langc eval before S8c u3b (the arena is 2 GiB, Q-S8c-12 (a)). */
 #define IR_HEAP_WORDS_MAX ((uint64_t)1 << 27)
+
+/* S9a (Q-S9-3 (a)): the host region. Bytes 0 to 191 of linear memory hold
+   up to 24 out words of a host-form entry. Input slots start at byte 192
+   in binder order, and the bump heap starts after the input slots. */
+#define IR_OUT_WORDS_MAX 24u
+#define IR_HOST_HEAP_BASE ((uint64_t)8 * IR_OUT_WORDS_MAX)
 
 /* One exported entry. The body block ends in RETURN on each path. */
 typedef struct {
@@ -110,6 +120,13 @@ typedef struct {
   uint32_t local_count; /* includes the parameters */
   IrBlock body;
   uint64_t heap_words; /* the ALLOC words on the longest path (S3) */
+  /* S9a (Q-S9-3 (a), Q-S9a-1 (a)): unified fixed-slot host form. out_words
+     is 0 for an old-form scalar entry. heap_base is 0 for an old-form entry,
+     else IR_HOST_HEAP_BASE + 8 * slot_words. err_words is 1 for Verdict A. */
+  uint32_t out_words;
+  uint64_t heap_base;
+  uint32_t slot_words;
+  uint32_t err_words;
 } IrFunc;
 
 typedef struct {

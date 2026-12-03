@@ -1,0 +1,4 @@
+-- S9a: the check accepts this program, but the entry applies amSucc to a
+-- run-time Amount. `langc ir` must refuse it (an i64 word wraps at 2^64).
+def badSucc : Token -> Amount -> Sum Unit Unit :=
+  fun (t : Token) (x : Amount) => amLe (amSucc x) x

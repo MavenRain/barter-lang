@@ -1,0 +1,3 @@
+-- S9a: a module with no host-form entry has no memory export, so an entry
+-- named "memory" is accepted and emits no memory export.
+def memory : Nat -> Nat := fun (n : Nat) => n
