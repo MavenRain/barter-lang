@@ -210,8 +210,8 @@ while IFS= read -r line; do
   esac
 done <"$tmp/crypto.txt"
 echo "crypto oracle: $crypto rows, $cryptobad mismatches"
-# The crypto row count (S8c2 u10): a lost row or a new row is a FAIL.
-[ "$crypto" = "951" ] || { echo "FAIL crypto rows: want 951, got $crypto"; fail=$((fail + 1)); }
+# The crypto row count (S8c2 u10, S8d + 34 ChaCha20 rows + 9 MPC output check rows): a lost row or a new row is a FAIL.
+[ "$crypto" = "994" ] || { echo "FAIL crypto rows: want 994, got $crypto"; fail=$((fail + 1)); }
 
 # The fuel row of the pairing rows (S8c u4): prPccFuel has 57 pairs. In the
 # 160000000 steps of `langc eval` (S8c2 u6), the check of pairing.lang uses

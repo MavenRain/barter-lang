@@ -1,0 +1,27 @@
+-- The MPC output check rows (S8d, Q-S8d-2 (a), Q-S8d-u1-4 (a)). msgOut is
+-- msOutput 1 2: the output digest 2 of the MPC run 1. Each ckOutK row checks
+-- one fixture signature on msgOut: the guest message is the message of the C
+-- oracle (test/cryptotool.c). mpcAtt of the domain file is the n-of-n check.
+-- attBoard has the four fixture keys 1 to 4. attGood has the four signatures
+-- and gives 1. attMissing has three signatures (no key 4), attTwice has key 4
+-- two times and no key 3, attBadSig has the signature of key 4 on msOutput 1
+-- 3, and attDigest asks for the digest 3: each one gives 0. The rows have
+-- their own file because each row of a kit file checks the full file, and
+-- the check of msgOut calculates its hashes. This is a kit file: test/gate.sh
+-- evaluates each row with `langc --kit eval`.
+def msgOut : Fe := msOutput (natToFr 1) (natToFr 2)
+def ckOutK1 : Nat := either (fun (x : Unit) => 0) (fun (x : Unit) => 1) (schnorrCheck fxKey1 fxOutK1R fxOutK1S msgOut)
+def ckOutK2 : Nat := either (fun (x : Unit) => 0) (fun (x : Unit) => 1) (schnorrCheck fxKey2 fxOutK2R fxOutK2S msgOut)
+def ckOutK3 : Nat := either (fun (x : Unit) => 0) (fun (x : Unit) => 1) (schnorrCheck fxKey3 fxOutK3R fxOutK3S msgOut)
+def ckOutK4 : Nat := either (fun (x : Unit) => 0) (fun (x : Unit) => 1) (schnorrCheck fxKey4 fxOutK4R fxOutK4S msgOut)
+def attBoard : Members := mbCons (key fxKey1) (mbCons (key fxKey2) (mbCons (key fxKey3) (mbCons (key fxKey4) mbNil)))
+def attS1 : Sig := sig fxOutK1R fxOutK1S
+def attS2 : Sig := sig fxOutK2R fxOutK2S
+def attS3 : Sig := sig fxOutK3R fxOutK3S
+def attS4 : Sig := sig fxOutK4R fxOutK4S
+def attRow : Fe -> Sigs -> Nat := fun (d : Fe) (s : Sigs) => either (fun (x : Unit) => 0) (fun (x : Unit) => 1) (mpcAtt attBoard (natToFr 1) d s)
+def attGood : Nat := attRow (natToFr 2) (csCons (key fxKey1) attS1 (csCons (key fxKey2) attS2 (csCons (key fxKey3) attS3 (csCons (key fxKey4) attS4 csNil))))
+def attMissing : Nat := attRow (natToFr 2) (csCons (key fxKey1) attS1 (csCons (key fxKey2) attS2 (csCons (key fxKey3) attS3 csNil)))
+def attTwice : Nat := attRow (natToFr 2) (csCons (key fxKey1) attS1 (csCons (key fxKey2) attS2 (csCons (key fxKey4) attS4 (csCons (key fxKey4) attS4 csNil))))
+def attBadSig : Nat := attRow (natToFr 2) (csCons (key fxKey1) attS1 (csCons (key fxKey2) attS2 (csCons (key fxKey3) attS3 (csCons (key fxKey4) (sig fxOutThreeK4R fxOutThreeK4S) csNil))))
+def attDigest : Nat := attRow (natToFr 3) (csCons (key fxKey1) attS1 (csCons (key fxKey2) attS2 (csCons (key fxKey3) attS3 (csCons (key fxKey4) attS4 csNil))))

@@ -129,3 +129,62 @@ rows of `test/eval/expect.txt` and the crypto row-count pin of
 | m6 | `zkCheck` rejects with `badShare` | `zkCheckBadRow` |
 | m7 | `zkShare` rejects with `badProof` | `zkShareRow` |
 | m8 | `settleProof` does not compare `z` with `itStmt i` | `spend stmtFlipRow`: exit 1, the kernel refuses the law `s1Accept` (`TYPE_MISMATCH`) |
+
+## The S8d steps and the domain check (S8d)
+
+Date: 2026-12-02. One `EVAL_FUEL_STEPS` = 160000000 budget is set once
+in `check_decls` (`src/front/check.c`) and is not reset before the eval
+command. That one budget covers both the domain check and the eval of a
+row. A probe binary (a copy of `src/` that counts each `spend` call)
+shows that the per-row base of 17.5 M to 18.3 M steps is the domain
+check.
+
+Before the Honk verifier moves into `domain/domain.lang`, the domain
+check base is 17499484 steps (measured on `ccQA`). The 34 ChaCha20 rows
+(`test/crypto/chacha.lang`, RFC 8439 sections 2.1.1, 2.3.2 and 2.4.2)
+give 17509857 steps for `ccBX` (10373 steps of block work) and 17509857
+steps for `sdX` (10373 steps of work). The 9 MPC output check rows
+(`test/crypto/att.lang`, `mpcAtt` on `fxKey1` to `fxKey4`) give
+18625615 steps for `ckOutK1` (1126131 eval steps) and 20549252 steps for
+`attGood` (3049768 eval steps). With these 34 ChaCha20 rows and 9 MPC
+output check rows, `build/cryptotool` writes 994 crypto oracle rows, and
+`test/gate.sh` pins the count at 994.
+
+Moving the 26 Honk verifier defs, `shareVk`, `Share`, `settleShare` and
+the updated settle and replay laws into `domain/domain.lang` raises the
+domain check base (`build/langc check /dev/null`) to 18257884 steps.
+Across three serial runs, `build/langc check /dev/null` takes 1.0438 s,
+0.9485 s and 0.9569 s before the move and 1.1188 s, 1.0457 s and
+0.9741 s after. Across three runs, `build/langc fmt domain/domain.lang`
+takes 0.0500 s, 0.0473 s and 0.0493 s before and 0.0493 s, 0.0483 s and
+0.0487 s after. On the updated domain, the probe gives 91789979 steps
+for `spend freshRow` (73532095 eval steps), 31838237 steps for `spend
+badShareRow` (13580353 eval steps) and 92204890 steps for `spend
+stepFresh` (73947006 eval steps). Every row stays well below the
+160000000 fuel limit.
+
+The full gate (`make -B build`, `make check-clang` and `make check`)
+passes in 6690 s with 0 failures: 37 examples (0 failed), 207 check
+refusals, 184 eval rows, 994 crypto oracle rows (0 mismatches), 1846
+differential cases (0 mismatches), review regressions passed, domain
+regressions passed and path regressions passed.
+
+## The mutants of the S8d rows (S8d)
+
+Six mutants of the S8d changes, one change at a time, each in a copy of
+the tree, are each killed by a row of the gate. The controls on the
+unchanged tree match their wants: all 34 ChaCha20 rows and all 9 MPC
+output check rows match `build/cryptotool`, `spend badShareRow` exits 0
+with `reject Outcome badShare`, and `langc check` on
+`test/check/bound-settle-share.lang` exits 1 with `REFUSE_BOUND`
+(`wideShare`). A row kills a mutant when it exits with the wrong code or
+prints a value that is not its want.
+
+| Mutant | Change | Killed by |
+| --- | --- | --- |
+| m1 | `ccQr` first rotation `16w` to `15w` (`domain/domain.lang`) | `ccQA`: want `0xea2a92f4w`, got `0x59d11069w` |
+| m2 | `mpcAtt` swaps the `htLe` arguments to `count <= n` (`domain/domain.lang`) | `attMissing`: want `0`, got `1` |
+| m3 | `settleShare` rejects with `badProof` (`domain/domain.lang`) | `spend badShareRow`: exit 1, the kernel refuses the law `s1Accept` (`TYPE_MISMATCH`) |
+| m4 | `settleShare` skips the share check and calls `settleFloor b i q h` (`domain/domain.lang`) | `spend badShareRow`: exit 1, the kernel refuses the law `s1Accept` (`TYPE_MISMATCH`) |
+| m5 | `zkVrf` gives `inr unit` when `zkVrfD` rejects (`domain/domain.lang`) | `spend badShareRow`: want `reject Outcome badShare`, got `accept Outcome` with `settled` |
+| m6 | `bound_domain` drops `domain_global(m, h, "settleShare")` (`src/front/check.c`) | `test/check/bound-settle-share.lang`: exit 0 (`ok`), want exit 1 (`REFUSE_BOUND`) |

@@ -317,66 +317,7 @@ def hkFaProof : WLL :=
     wlCons 0x0ad3c237w (wlCons 0xf22343b4w (wlCons 0xd060cec6w (wlCons 0x0642a98fw (wlCons 0xb159925dw (wlCons 0x7aa85f30w (wlCons 0x6359ee0fw (wlCons 0x1caac94aw (
     wlCons 0x23325356w (wlCons 0x65c902b2w (wlCons 0x324cca60w (wlCons 0xc7f125c8w (wlCons 0x600d2733w (wlCons 0xc76fd591w (wlCons 0x58b2996ew (wlCons 0x682de60fw (
     wlCons 0x28056a70w (wlCons 0xc233f60fw (wlCons 0xc3d3eb46w (wlCons 0xbd2b9052w (wlCons 0x35853a7bw (wlCons 0xeeeb2a7dw (wlCons 0x86b38fc5w (wlCons 0x367c0de3w wlNil)))))))))))))))))))))))))))))))))))))))))))))))) wllNil))))))))))))))))))))))))))
-def hkFaVk : WLL :=
-  wllCons (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x0000000bw (
-    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000009w (
-    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000005w (
-    wlCons 0x2ce3b7a4w (wlCons 0xeb48296fw (wlCons 0xc5b56d64w (wlCons 0x24573bd5w (wlCons 0xe915f561w (wlCons 0x38d165e0w (wlCons 0xa9823271w (wlCons 0x6b7a4892w (
-    wlCons 0x010129a0w (wlCons 0x8d2201e5w (wlCons 0x93a1459ew (wlCons 0x39f09c25w (wlCons 0x9639c57aw (wlCons 0x8fb1ddf1w (wlCons 0x7fa7b875w (wlCons 0x41f1aa8aw (
-    wlCons 0x09af2dc8w (wlCons 0x2e426222w (wlCons 0xbbf646afw (wlCons 0xffba9a0dw (wlCons 0x459d2591w (wlCons 0xb32109c4w (wlCons 0x3b1fcf12w (wlCons 0xd53d0034w (
-    wlCons 0x245850a8w (wlCons 0x3463969ew (wlCons 0x8bbd4b7fw (wlCons 0x9294fbd4w (wlCons 0x32ca7701w (wlCons 0xebd5a216w (wlCons 0x9b3cca78w (wlCons 0x6591f2c4w (
-    wlCons 0x25ddfc80w (wlCons 0x0b1016bdw (wlCons 0x2f3a1d8fw (wlCons 0xbd8d7600w (wlCons 0xf1fc4b69w (wlCons 0x988fc0f9w (wlCons 0xe5f40974w (wlCons 0x907472a6w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
-  wllCons (wlCons 0x04bc514aw (wlCons 0x5d0c1494w (wlCons 0x280eb0c9w (wlCons 0x43411b57w (wlCons 0x0c17cd0aw (wlCons 0xff235930w (wlCons 0x0ccced5cw (wlCons 0x76196b90w (
-    wlCons 0x016a626dw (wlCons 0x0f070bc2w (wlCons 0x6a104d83w (wlCons 0x99f59b8fw (wlCons 0x6842f40aw (wlCons 0x81707ef3w (wlCons 0x1e387aaew (wlCons 0x18996b8ew (
-    wlCons 0x115ede45w (wlCons 0xc6664ee0w (wlCons 0x007d1716w (wlCons 0x937ea477w (wlCons 0x267b27cfw (wlCons 0x874d253dw (wlCons 0x8bbe6302w (wlCons 0x3f044b02w (
-    wlCons 0x2dc6329aw (wlCons 0xbe61fadaw (wlCons 0x2917ca85w (wlCons 0xff0ee338w (wlCons 0x3331075ew (wlCons 0x26f3d2d2w (wlCons 0x18f83f77w (wlCons 0xf939263dw (
-    wlCons 0x1f62cb08w (wlCons 0x16e1c7e9w (wlCons 0xaad90b03w (wlCons 0x785f0882w (wlCons 0x3ed3843bw (wlCons 0xa0984a63w (wlCons 0x18152052w (wlCons 0xb945fc39w (
-    wlCons 0x01084545w (wlCons 0xca993312w (wlCons 0x067d45b2w (wlCons 0x4d7da5a9w (wlCons 0x84b994eew (wlCons 0x0ba71b9ew (wlCons 0x0c3e08b5w (wlCons 0xd016f10dw (
-    wlCons 0x0dc9558cw (wlCons 0x364b7035w (wlCons 0x652bbd09w (wlCons 0xa3dec9f6w (wlCons 0x0ed82c54w (wlCons 0x372b5041w (wlCons 0x93156517w (wlCons 0x3a68749ew (
-    wlCons 0x13f71a26w (wlCons 0x3285d044w (wlCons 0x945a07dfw (wlCons 0x777229c2w (wlCons 0x25cfb4e5w (wlCons 0xa764bc27w (wlCons 0x12ec70a8w (wlCons 0xf29e3533w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
-  wllCons (wlCons 0x2b3b17a6w (wlCons 0x96de1b89w (wlCons 0xe7d47309w (wlCons 0x7e538724w (wlCons 0x7313688aw (wlCons 0xb1cf1e6bw (wlCons 0xf17d79d2w (wlCons 0x359a3c46w (
-    wlCons 0x174edd3cw (wlCons 0x0f181d4bw (wlCons 0x2ff3a204w (wlCons 0x55a11a61w (wlCons 0xb25449fdw (wlCons 0x6f69905fw (wlCons 0x56503d01w (wlCons 0x2589552bw (
-    wlCons 0x1b90cdc5w (wlCons 0xa102d4b6w (wlCons 0xcfc438b7w (wlCons 0xb007ec74w (wlCons 0x161e4d24w (wlCons 0x2dea6780w (wlCons 0x7df73b0fw (wlCons 0x31c24a69w (
-    wlCons 0x2a56ce41w (wlCons 0xf6b0be13w (wlCons 0xb9c26747w (wlCons 0x621b821ew (wlCons 0xee81b23aw (wlCons 0x887f2990w (wlCons 0x49b14c11w (wlCons 0xe98460d6w (
-    wlCons 0x1aa98f2dw (wlCons 0xe3ddda54w (wlCons 0x7d8f6de4w (wlCons 0xe725ded5w (wlCons 0x827d6338w (wlCons 0xc78656c0w (wlCons 0xd12ca1aew (wlCons 0xa6ef2c7cw (
-    wlCons 0x18c6ef73w (wlCons 0x4260ad0fw (wlCons 0xa5c9c267w (wlCons 0x2dfe3691w (wlCons 0xba3be66ew (wlCons 0x70f678d1w (wlCons 0xe88dc0cdw (wlCons 0x3aa138a9w (
-    wlCons 0x3061a83fw (wlCons 0x9722ca5fw (wlCons 0x2044e7ffw (wlCons 0x367b66a6w (wlCons 0x85a7b497w (wlCons 0x5b21e1bfw (wlCons 0xc239a010w (wlCons 0x642cb7dbw (
-    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
-  wllCons (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
-    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
-    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
-    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
-    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
-    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
-    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
-    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
-  wllCons (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
-    wlCons 0x29652196w (wlCons 0x6b9bae07w (wlCons 0xd9fc00e7w (wlCons 0x53f49ed2w (wlCons 0x517c2a36w (wlCons 0xb69d17b2w (wlCons 0x0543c9d8w (wlCons 0xeb352dc6w (
-    wlCons 0x174cda57w (wlCons 0x1f1ddf13w (wlCons 0x03ca7b8bw (wlCons 0xece7fd6fw (wlCons 0x22a2a563w (wlCons 0xda54fea7w (wlCons 0xe039ee66w (wlCons 0x18ab6fbfw (
-    wlCons 0x165ad239w (wlCons 0x7fdab164w (wlCons 0x63259f49w (wlCons 0x39a36ff5w (wlCons 0xc31c9719w (wlCons 0x29ef65f1w (wlCons 0xea975fc7w (wlCons 0xa6b04d37w (
-    wlCons 0x2e4505a7w (wlCons 0x60555a56w (wlCons 0x739d77a1w (wlCons 0xa1e413fdw (wlCons 0xa343ca3cw (wlCons 0x997b25e9w (wlCons 0x10ae24d5w (wlCons 0x85d13d3fw (
-    wlCons 0x017f6138w (wlCons 0xee3c2e1dw (wlCons 0x9cc119a1w (wlCons 0xdf20be91w (wlCons 0x4e1b02b9w (wlCons 0x24190462w (wlCons 0xf057ebb3w (wlCons 0x9a82a5c9w (
-    wlCons 0x12805a25w (wlCons 0xa3cae29cw (wlCons 0x2b8efebfw (wlCons 0x3c377cfew (wlCons 0x14739af9w (wlCons 0x488abaaew (wlCons 0x0315cb0dw (wlCons 0xdce3553fw (
-    wlCons 0x09092b78w (wlCons 0x85a8db4fw (wlCons 0x9fa21420w (wlCons 0x14192e90w (wlCons 0x40f2d04cw (wlCons 0x109226a9w (wlCons 0x7fbd3573w (wlCons 0xa2ff719aw wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
-  wllCons (wlCons 0x20739454w (wlCons 0xa8a87afdw (wlCons 0x4748a9c6w (wlCons 0x1b91349dw (wlCons 0x4938ea1aw (wlCons 0x713d610ew (wlCons 0x79476ef5w (wlCons 0xe5600229w (
-    wlCons 0x0fa9bdb5w (wlCons 0xd06af38bw (wlCons 0xf248cf94w (wlCons 0x45aa0808w (wlCons 0x51e4d8bdw (wlCons 0xe618ac91w (wlCons 0x59a32208w (wlCons 0xf24d68fdw (
-    wlCons 0x1f3da1f0w (wlCons 0x98dafcafw (wlCons 0x9d1ffb94w (wlCons 0x80f293b9w (wlCons 0x2117cbf0w (wlCons 0x79c32b8fw (wlCons 0x32c95272w (wlCons 0x07d26e6dw (
-    wlCons 0x16fcb321w (wlCons 0xd6882606w (wlCons 0x9825b109w (wlCons 0x79bc8263w (wlCons 0x270620c8w (wlCons 0x0fe2edf1w (wlCons 0x1148d3edw (wlCons 0x6a11540bw (
-    wlCons 0x08f1ffe7w (wlCons 0x391044f5w (wlCons 0xd1650170w (wlCons 0x85cf9fe7w (wlCons 0xa98b74e2w (wlCons 0x588476dbw (wlCons 0x911d46faw (wlCons 0xa45f157dw (
-    wlCons 0x2bb6f7b9w (wlCons 0xafddd505w (wlCons 0x025b33e2w (wlCons 0x56d48cbew (wlCons 0x7b4baea2w (wlCons 0xb02fc794w (wlCons 0xdcb00b80w (wlCons 0xda05cb8cw (
-    wlCons 0x0c008d08w (wlCons 0x88c2e753w (wlCons 0x8f254759w (wlCons 0x17a03054w (wlCons 0xda81cf19w (wlCons 0xe871fe7fw (wlCons 0xc8f3f8b0w (wlCons 0x90f90a8bw (
-    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
-  wllCons (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
-    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
-    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
-    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
-    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
-    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
-    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
-    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w wlNil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (
-  wllCons (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
-    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (
-    wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w wlNil)))))))))))))))))))))))) wllNil)))))))
+def hkFaVk : WLL := shareVk
 def hkFaPub : WLL :=
   wllCons (wlCons 0x12b3a398w (wlCons 0x58ac92f7w (wlCons 0x6df53924w (wlCons 0x34e1bc8cw (wlCons 0xadd5bb93w (wlCons 0x044942ebw (wlCons 0x935555e8w (wlCons 0xb5f30fd4w wlNil)))))))) wllNil
 def hkOkD : Verdict HkDec -> Nat :=
@@ -739,53 +680,16 @@ def hkG2Sol : Word -> Word -> Fe -> Fe -> Fe -> Fe -> Pt2 :=
     pt2 (fp2 (hkFpOf z (feAdd fpMod xa (hkPl w))) (hkFpOf z xb)) (fp2 (hkFpOf z ya) (hkFpOf z yb))
 def hkG2Is : Pt2 -> Pt2 -> Nat :=
   fun (a : Pt2) (b : Pt2) => either (fun (u : Unit) => 0) (fun (u : Unit) => 1) (hkPt2Eq a b)
-def hkVkG2 : Pt2 := pt2 (fp2 (fe 0x471cf4b6w 0xe9641d46w 0x3910e8d0w 0xd69c9c57w 0x1bdc524aw 0x0f4dc5a1w 0xbdf009d2w 0x1e6f47acw) (fe 0xc8380080w 0xa517fd18w 0x9c2ad191w 0x5b7800c5w 0x73ea8c32w 0x369e05f2w 0x841adaa9w 0x172b1662w)) (fp2 (fe 0x3d30c0cew 0xdfffe830w 0xd897e62aw 0x1c7b7544w 0x8cf674ecw 0xb436aaf5w 0xdebe3890w 0x21ede146w) (fe 0x7793708cw 0xe53f92a2w 0x529aa700w 0x6db25d63w 0xe2f5b92cw 0x63d8492dw 0xb2b707acw 0x1fda36bdw))
 def hkG2FixV : Word -> Word -> Nat :=
   fun (w : Word) (z : Word) => hkG2Is (hkG2Sol w z (fe 0xaef312c2w 0x97e485b7w 0x35a9e712w 0xf1aa4933w 0x31fb5d25w 0x7260bfb7w 0x920d483aw 0x198e9393w) (fe 0xd992f6edw 0x46debd5cw 0xf75edaddw 0x674322d4w 0x5e5c4479w 0x426a0066w 0x121f1e76w 0x1800deefw) (fe 0xd122975bw 0x55acdadcw 0x70b38ef3w 0xbc4b3133w 0x690c3395w 0xec9e99adw 0x585ff075w 0x090689d0w) (fe 0x66fa7daaw 0x4ce6cc01w 0x0c43d37bw 0xe3d1e769w 0x8dcb408fw 0x4aab7180w 0xdb8c6debw 0x12c85ea5w)) g2Gen
 def hkG2VkV : Word -> Word -> Nat :=
   fun (w : Word) (z : Word) => hkG2Is (hkG2Sol w z (fe 0xc09383c1w 0x4efe30faw 0x358e038bw 0xea51d87aw 0x0791dee8w 0xe7ff4e58w 0x51f6f1c7w 0x260e01b2w) (fe 0x938883b0w 0x7e231fecw 0x3b32078bw 0x9f594407w 0x98b5974ew 0xbc89b5b3w 0xb837bcc2w 0x0118c4d5w) (fe 0xda6a5fe4w 0xee413c80w 0x41f99ba4w 0x9cf2a046w 0xbb9a7285w 0xd25156c1w 0xf7110fe3w 0x04fc6369w) (fe 0xdacc5e55w 0x854a87d4w 0x96e6cea2w 0x11e6dd3fw 0x14e5615ew 0x56475b42w 0xc0c0632aw 0x22febda3w)) hkVkG2
-def hkLimbsZ : FeL -> Sum Unit Unit :=
-  fun (l : FeL) => elim (fun (k : FeL) => Sum Unit Unit) (inr unit) (fun (x : Fe) (t : FeL) (ih : Sum Unit Unit) => feAll (feIsZero x) (fun (u : Unit) => ih)) l
 def hkLimbG : (FeL -> FeL) -> Word -> Nat :=
   fun (g : FeL -> FeL) (z : Word) => elim (fun (u : Verdict HkDec) => Nat)
     (fun (d : HkDec) => either (fun (u : Unit) => 0) (fun (u : Unit) => 1) (hkLimbsZ (g (hkLimbs d))))
     (fun (r : Reason) => 2) (hkDecodeAll (hkProofShape (wSub 11w z)) hkFaProof)
 def hkLimbZV : Word -> Nat := hkLimbG (fun (l : FeL) => l)
 def hkLimbZB : Word -> Word -> Nat := fun (i : Word) => hkLimbG (fun (l : FeL) => hkBump l i)
--- Part B rows (the MSM, sol 2157 to 2256). hkPtAt l c is point c of l, and
--- (0, 0) after the end. hkPtApp a b is a, then b. hkCommits n q v is the
--- 42 + L MSM points in the slot order, from the proof points q (stream
--- order) and the key points v. Slot 40 + L (the generator) has (0, 0): its
--- scalar in hkKScal is 0 and hkMsm adds c G. hkMsmL l s a adds s_i p_i to a
--- for each point p_i of l and each scalar s_i of s (Montgomery mod r), with
--- no ptMulC for a point (0, 0). hkMsm n q v s c is P_0, affine, one inverse.
--- hkPtSeg l a c is the c points of l from point a, and n is L.
-def hkPtAt : PtL -> Word -> Pt1 :=
-  fun (l : PtL) => elim (fun (k : PtL) => Word -> Pt1) (fun (c : Word) => ptInf)
-    (fun (x : Pt1) (t : PtL) (ih : Word -> Pt1) => fun (c : Word) =>
-      either (fun (u : Unit) => ih (wSub c 1w)) (fun (u : Unit) => x) (wEq c 0w)) l
-def hkPtApp : PtL -> PtL -> PtL :=
-  fun (a : PtL) (b : PtL) => elim (fun (k : PtL) => PtL) b (fun (x : Pt1) (t : PtL) (ih : PtL) => ptlCons x ih) a
-def hkPtSeg : PtL -> Word -> Word -> PtL :=
-  fun (l : PtL) => elim (fun (k : PtL) => Word -> Word -> PtL) (fun (a : Word) (c : Word) => ptlNil)
-    (fun (x : Pt1) (t : PtL) (ih : Word -> Word -> PtL) => fun (a : Word) (c : Word) =>
-      either (fun (u : Unit) => ih (wSub a 1w) c)
-        (fun (u : Unit) => either (fun (u1 : Unit) => ptlCons x (ih 0w (wSub c 1w))) (fun (u1 : Unit) => ptlNil) (wEq c 0w))
-        (wEq a 0w)) l
-def hkCommits : Word -> PtL -> PtL -> PtL :=
-  fun (n : Word) (q : PtL) (v : PtL) => ptlCons (hkPtAt q (wAdd n 11w)) (ptlCons (hkPtAt q 0w) (hkPtApp v
-    (ptlCons (hkPtAt q 1w) (ptlCons (hkPtAt q 2w) (ptlCons (hkPtAt q 3w) (ptlCons (hkPtAt q 6w)
-    (ptlCons (hkPtAt q 8w) (ptlCons (hkPtAt q 7w) (ptlCons (hkPtAt q 4w) (ptlCons (hkPtAt q 5w)
-    (hkPtApp (hkPtSeg q 12w (wSub n 1w))
-    (ptlCons (hkPtAt q 9w) (ptlCons (hkPtAt q 10w) (ptlCons (hkPtAt q 11w)
-    (ptlCons ptInf (ptlCons (hkPtAt q (wAdd n 12w)) ptlNil))))))))))))))))
-def hkMsmL : PtL -> FeL -> Jac1 -> Jac1 :=
-  fun (l : PtL) => elim (fun (k : PtL) => FeL -> Jac1 -> Jac1) (fun (s : FeL) (a : Jac1) => a)
-    (fun (x : Pt1) (t : PtL) (ih : FeL -> Jac1 -> Jac1) => fun (s : FeL) (a : Jac1) =>
-      hkUn Jac1 s a (fun (f : Fe) (s1 : FeL) => ih s1 (either (fun (u : Unit) => ptMadd fpMod a (ptMulC fpMod (feFromMont frMod f) x)) (fun (u : Unit) => a) (ptIsInf x)))) l
-def hkMsm : Word -> PtL -> PtL -> FeL -> Fe -> Pt1 :=
-  fun (n : Word) (q : PtL) (v : PtL) (s : FeL) (c : Fe) =>
-    ptToAffine fpMod (ptMadd fpMod (hkMsmL (hkCommits n q v) s jcInf) (ptMulC fpMod (feFromMont frMod c) g1Gen))
 -- hkP0G g p z gives 1 when p P_0 is the trace value (mod p). P_0 is hkMsm on
 -- the proof points, the key points, hkKCta of g hkFrs and hkKScal. The two
 -- decodes and the batch are under the row z (row value 0w).
@@ -803,8 +707,6 @@ def hkP0YV : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Wor
   hkP0G (fun (l : FeL) => l) (fun (a : Pt1) => ptY a)
 def hkP0XM : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat :=
   fun (i : Word) => hkP0G (fun (l : FeL) => hkBump l i) (fun (a : Pt1) => ptX a)
--- hkPtNeg a is the negation of the affine point a (y becomes p - y).
-def hkPtNeg : Pt1 -> Pt1 := fun (a : Pt1) => pt1 (ptX a) (f2FeNeg (ptY a))
 -- hkPairG g z gives 1 when the pair check of the two pairs says yes: P_0 (the
 -- hkMsm of hkP0G) with g2Gen, then P_1 (the negation of the proof point 23,
 -- the KZG quotient) with hkVkG2. The decodes and the batch are under the row z.
@@ -817,73 +719,7 @@ def hkPairG : (FeL -> FeL) -> Word -> Nat :=
           (plCons (hkPtNeg (hkPtAt (hkPts d) 23w)) hkVkG2 plEnd))) badProof (accept HkDec d)))))
 def hkPairV : Word -> Nat := hkPairG (fun (l : FeL) => l)
 def hkPairM : Word -> Word -> Nat := fun (i : Word) => hkPairG (fun (l : FeL) => hkBump l i)
--- Part C step 2: the verifier. zkAt l i is value i of l (0 after the end).
--- zkRho r and zkNu r are rho and shplonk nu of the HkTr r (Montgomery).
--- zkFs, zkCta, zkScal and zkCons are hkKFs, hkKCta, hkKScal and hkKCons with
--- the challenges of r and the length n in place of the trace constants (the
--- trace constants have n = 11). hkShR r, hkShZ r and hkShDens r are the
--- Gemini r, the shplonk z and the batch values of r.
-def zkAt : FeL -> Word -> Fe := fun (l : FeL) (i : Word) => hkUn Fe (hkDropW l i) feZero (fun (f : Fe) (f1 : FeL) => f)
-def zkRho : HkTr -> Fe := fun (r : HkTr) => feToMont frMod (hkTrRho r)
-def zkNu : HkTr -> Fe := fun (r : HkTr) => feToMont frMod (hkTrShplonkNu r)
-def zkFs : HkTr -> Word -> FeL -> FeL -> FeL :=
-  fun (r : HkTr) (n : Word) (l : FeL) (v : FeL) => hkShFoldOn (hkShSq r) (hkMonts (hkTrUs r)) (hkDropW l (wAdd (wMul 9w n) 44w)) (hkDropW v (wAdd (wAdd n n) 3w)) (hkHorn (zkRho r) (hkDropW l (wAdd (wMul 9w n) 1w)) 42w)
-def zkCta : HkTr -> Word -> FeL -> FeL -> Fe :=
-  fun (r : HkTr) (n : Word) (l : FeL) (v : FeL) => hkShCta v (hkDropW l (wAdd (wMul 9w n) 44w)) (hkDropW l (wAdd (wMul 10w n) 44w)) (zkFs r n l v) (hkShSq r) (zkNu r)
-def zkScal : HkTr -> FeL -> FeL :=
-  fun (r : HkTr) (v : FeL) => hkShScal v (hkShSq r) (zkNu r) (zkRho r) feZero (hkShZ r)
-def zkCons : HkTr -> Word -> FeL -> FeL -> Verdict Fe :=
-  fun (r : HkTr) (n : Word) (l : FeL) (v : FeL) => hkShConsOf (hkShSgOf (hkTrUs r) v) (hkShR r) (hkMonts (hkTrUs r)) (hkDropW l (wAdd (wMul 10w n) 44w)) (zkAt l (wAdd (wMul 9w n) 43w))
--- zkPubOk p says yes when each public input of p is less than r. zkCount p
--- is 8 + the count of p. zkHdr k n p says yes when the key header k has the
--- length n (header 1) and zkCount p (header 2).
-def zkPubOk : FeL -> Sum Unit Unit :=
-  fun (l : FeL) => elim (fun (k : FeL) => Sum Unit Unit) (inr unit) (fun (x : Fe) (t : FeL) (ih : Sum Unit Unit) => feAll (feEq x (feCondSub (modM frMod) x)) (fun (u : Unit) => ih)) l
-def zkCount : FeL -> Fe :=
-  fun (l : FeL) => elim (fun (k : FeL) => Fe) (fe 8w 0w 0w 0w 0w 0w 0w 0w) (fun (x : Fe) (t : FeL) (ih : Fe) => feAdd frMod ih (fe 1w 0w 0w 0w 0w 0w 0w 0w)) l
-def zkHdr : FeL -> Word -> FeL -> Sum Unit Unit :=
-  fun (k : FeL) (n : Word) (p : FeL) => feAll (feEq (feFromMont frMod (zkAt k 0w)) (fe n 0w 0w 0w 0w 0w 0w 0w)) (fun (u : Unit) => feEq (feFromMont frMod (zkAt k 1w)) (zkCount p))
--- zkIf s k is k unit when s says yes, else reject badProof. k is a function
--- tail: a no does not compute it.
-def zkIf : Sum Unit Unit -> (Unit -> Verdict HkDec) -> Verdict HkDec :=
-  fun (s : Sum Unit Unit) (k : Unit -> Verdict HkDec) => either (fun (u : Unit) => reject HkDec badProof) k s
--- zkVrfF n vk p l is the decoded proof when the honk ZK verifier accepts the
--- proof values l (length n) for the key vk and the public inputs p, else a
--- reject. Order: decode, header and range, limbs, transcript, sumcheck,
--- delta (its denominator is the first value of the one batch inverse),
--- consistency with the batch inverses, MSM and the pair check.
-def zkVrfF : Word -> WLL -> FeL -> FeL -> Verdict HkDec :=
-  fun (n : Word) (vk : WLL) (p : FeL) (l : FeL) =>
-    vdThen HkDec HkDec (hkOfFes (hkProofShape n) (accept FeL l)) (fun (d : HkDec) =>
-    vdThen HkDec HkDec (hkDecodeAll hkVkShape vk) (fun (k : HkDec) =>
-    zkIf (zkHdr (hkFrs k) n p) (fun (u0 : Unit) =>
-    zkIf (zkPubOk p) (fun (u1 : Unit) =>
-    zkIf (hkLimbsZ (hkLimbs d)) (fun (u2 : Unit) =>
-    vdThen HkTr HkDec (hkTrans (kcModR (kcWll vk)) p n l) (fun (r : HkTr) =>
-    vdThen HkSr HkDec (hkSrRun r (hkFrs d)) (fun (s : HkSr) =>
-    hkUn (Verdict HkDec) (hkDeltaNd r p d) (reject HkDec badProof) (fun (nm : Fe) (t0 : FeL) =>
-    hkUn (Verdict HkDec) t0 (reject HkDec badProof) (fun (dn : Fe) (t1 : FeL) =>
-    vdThen FeL HkDec (hkBInv (flCons dn (hkShDens r))) (fun (iv : FeL) =>
-    hkUn (Verdict HkDec) iv (reject HkDec badProof) (fun (idn : Fe) (v : FeL) =>
-    vdThen Fe HkDec (hkSumLast r (feMul frMod nm idn) s) (fun (f : Fe) =>
-    vdThen Fe HkDec (zkCons r n (hkFrs d) v) (fun (c : Fe) =>
-    vdCheck HkDec (pairingCheckC (plCons (hkMsm n (hkPts d) (hkPts k) (zkScal r v) (zkCta r n (hkFrs d) v)) g2Gen
-      (plCons (hkPtNeg (hkPtAt (hkPts d) (wAdd n 12w))) hkVkG2 plEnd))) badProof (accept HkDec d))))))))))))))
--- zkVrfG gp gl n vk pub prf is zkVrfF on gp of the public inputs and gl of
--- the proof values (the mutant rows). zkVrfD is zkVrfG with no change.
-def zkVrfG : (FeL -> FeL) -> (FeL -> FeL) -> Word -> WLL -> WLL -> WLL -> Verdict HkDec :=
-  fun (gp : FeL -> FeL) (gl : FeL -> FeL) (n : Word) (vk : WLL) (pub : WLL) (prf : WLL) =>
-    vdThen FeL HkDec (wllFes pub) (fun (p : FeL) => vdThen FeL HkDec (wllFes prf) (fun (l : FeL) => zkVrfF n vk (gp p) (gl l)))
-def zkVrfD : Word -> WLL -> WLL -> WLL -> Verdict HkDec := zkVrfG (fun (l : FeL) => l) (fun (l : FeL) => l)
--- zkVrf n vk pub prf says yes when the verifier accepts. zkCheck n vk pub prf
--- d is accept d on a yes, else reject badProof.
-def zkVrf : Word -> WLL -> WLL -> WLL -> Sum Unit Unit :=
-  fun (n : Word) (vk : WLL) (pub : WLL) (prf : WLL) => elim (fun (u : Verdict HkDec) => Sum Unit Unit) (fun (d : HkDec) => inr unit) (fun (w : Reason) => inl unit) (zkVrfD n vk pub prf)
-def zkCheck : Word -> WLL -> WLL -> WLL -> Fe -> Verdict Fe :=
-  fun (n : Word) (vk : WLL) (pub : WLL) (prf : WLL) (d : Fe) => vdCheck Fe (zkVrf n vk pub prf) badProof (accept Fe d)
--- zkShare is the share check: zkCheck with the reason badShare.
-def zkShare : Word -> WLL -> WLL -> WLL -> Fe -> Verdict Fe :=
-  fun (n : Word) (vk : WLL) (pub : WLL) (prf : WLL) (d : Fe) => vdCheck Fe (zkVrf n vk pub prf) badShare (accept Fe d)
+-- The verifier defs (hkVkG2, hkLimbsZ, hkPtAt..hkMsm, hkPtNeg, zkAt..zkShare) are in domain/domain.lang.
 -- Part C step 2 rows (z is 0w). zkNat s is 1 on a yes. zkFlEq a b says yes
 -- when a and b have the same values. zkKV z gives 1 when the batch values,
 -- nu and rho of the FA transcript are the trace constants. zkScV z gives 1

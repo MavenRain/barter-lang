@@ -235,6 +235,17 @@ part 2, second commit).
 | 2026-12-01 | S8c2 u10, Q-S8c2-u10-1 (a): two new honk rows. `zkCheckRow` is `zkCheck` on the FA key, the FA proof and the FA public inputs (a full verify); the result is `accept Fe` with the `hkKNu` value. `zkCheckBadRow` is `zkCheck` on the FA key and the FA proof with the FB public inputs; the result is `reject Fe badProof`. The crypto oracle rows go from 949 to 951. | USER, S8c2 |
 | 2026-12-01 | S8c2 u10, Q-S8c2-u10-2 (a): `test/gate.sh` pins the crypto row count. After the `crypto oracle` line, the gate adds one FAIL when the count is not 951. | USER, S8c2 |
 | 2026-12-01 | S8c2 u10, Q-S8c2-u10-4 (a): `hkShBEv` in `domain/domain.lang` gets the start index 1 + 9n of the batched evaluation from the length n of `hkTrUs r`. It does not use the fixed index 100 (correct for n = 11 only). | USER, S8c2 |
+| 2026-12-02 | S8d survey, Q-S8d-1 "(a) Port gavel form" (Recommended): ChaCha20 of RFC 8439 as guest defs over `Word` with no C builtin, family `Seed` (8 Words), `sdExpand` (key = seed, nonce = (stream tag, 0, 0), counter = block index, out = 16 Words), kit rows in `test/crypto/chacha.lang` and C oracle rows in `test/cryptotool.c` with the RFC 8439 sec 2.1.1, 2.3.2 and 2.4.2 answers. The checker, the lowering and the Wasm entry do not change; the entry input of the seed comes with S9. | USER, S8d |
+| 2026-12-02 | S8d survey, Q-S8d-2 "(a) n-of-n attestations" (Recommended): the MPC output check has the gavel `outcomeAtt` shape. Each member signs the output message (tag, run id, output digest) with Schnorr, and the check needs all n distinct members. A missing signer is a liveness fault (OI-12). | USER, S8d |
+| 2026-12-02 | S8d survey, Q-S8d-3 "(b) Also wire zkShare now" (not the recommended option, which was (a)): both new checks are kit defs with rows; new OI-25 (the consumer of `sdExpand`, S14b) and OI-26 (the consumer of `mpcAtt`, the T4 path, S14b). S8d also connects `zkShare` into `settle` and closes OI-23. | USER, S8d |
+| 2026-12-02 | S8d survey, Q-S8d-4 "(a) One commit" (Recommended): S8d is one staged commit. | USER, S8d |
+| 2026-12-02 | S8d u1, Q-S8d-u1-1 (a) (Recommended): the non-row Honk verifier defs and `zkShare` move into `domain/domain.lang`; `shareVk : WLL` is a domain constant (the FA key as a stand-in until S12; `test/crypto/honk.lang` sets `hkFaVk := shareVk`); `test/crypto/honk.lang` keeps the fixtures (`hkFa*`, `hkFb*`) and the rows. | USER, S8d |
+| 2026-12-02 | S8d u1, Q-S8d-u1-2 (a) (Recommended): new family `Share := share (shN : Word) (shPub : WLL) (shPrf : WLL)` as the last `settle` input (`settle p b i q c h z e`), verified with `shareVk`. S8d does not bind `shPub` to the intent (S12 gives that bind; OI-24). | USER, S8d |
+| 2026-12-02 | S8d u1, Q-S8d-u1-3 (a) (Recommended): the `settle` check order is `reused`, `expired`, `badPair`, `badProof`, `badCert`, `badShare`, `belowFloor`, with the new tail `settleShare`. | USER, S8d |
+| 2026-12-02 | S8d u1, Q-S8d-u1-4 (a) (Recommended): `msOutput r d` uses `msWord` tag 4; `mpcAtt m r d s` is `htLe (mbLen m) (ctCount m (msOutput r d) s)` with new `mbLen`; the fixture uses n = 4 (`fxKey1` to `fxKey4`, run id 1, digest 2) and 9 rows in `test/crypto/att.lang`. | USER, S8d |
+| 2026-12-02 | S8d u4, Q-S8d-u4-1 (a): add `(efShare : Share)` to `enFill` and `(e : Share)` to `gsFill` (updates `Entry`, the replay laws, `examples/spend.lang`, `examples/swap.lang` and the 7 `bound-*` check files). `hkFaProof` stays out of `domain/domain.lang`; `examples/spend.lang` holds its FA share fixture. | USER, S8d |
+| 2026-12-02 | S8d u4, Q-S8d-u4-2 (a): add `domain_global(m, h, "settleShare")` to `bound_domain` in `src/front/check.c`, with the refusal fixture `test/check/bound-settle-share.lang` (`REFUSE_BOUND`). | USER, S8d |
+| 2026-12-02 | S8d u4, Q-S8d-u4-3 (a): move the 25 `zkShare`-closure defs and `zkCheck` (26 defs) into `domain/domain.lang`; mark `zkVrf` and `shareVk` as `opaque def` (Q-S8b2-38 (a)) so check conversion does not unfold `zkVrfF` or walk `shareVk`. | USER, S8d |
 
 The seed is `bin/new-lang.sh barter-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -1059,7 +1070,8 @@ S6 (2026-11-07) builds the swap of design sec 4 at the end of
   `Outcome` of the kit is now `DaoOutcome` (Q-S4-2 (a)).
 - `Reason` has nine reasons. S6 uses `reused`, `expired`, `badPair`,
   `badProof` and `belowFloor`. `badCert`, `belowTMin` and `badPrice`
-  come with S7, and `badShare` comes with S8c2 (Q-S8c-1 (a), OI-23).
+  come with S7, and `badShare` comes with S8c2 (`zkShare`, Q-S8c-1 (a))
+  and enters `settle` at S8d (Q-S8d-3 (b), OI-23).
 - `Spent` is a list of nullifiers, a stand-in for the ledger of S7
   (Q-S6-6 (a)).
 
@@ -1104,11 +1116,11 @@ and word that it names. The records and sums:
   `reject badCert` or `accept` of `open`.
 - `Amendment` holds the new members, t, quorum, pairs and prices
   without proofs, and the `Root` digest `adRoot`.
-- `Entry` is `enFill` (an intent, a quote, a certificate and a height),
-  `enAmend` (an amendment, a certificate and a height), `enDeposit` (a
-  key, a token, an amount and a height) or `enWithdraw` (a key, a
-  token, an amount, a certificate and a height). `Log` is a list of
-  entries.
+- `Entry` is `enFill` (an intent, a quote, a certificate, a height and
+  `efShare : Share`; Q-S8d-u4-1 (a)), `enAmend` (an amendment, a
+  certificate and a height), `enDeposit` (a key, a token, an amount and
+  a height) or `enWithdraw` (a key, a token, an amount, a certificate
+  and a height). `Log` is a list of entries.
 - `Book` is `book` of `Accts` (a journal of `acct k t credit debit`
   rows) and `Spent` (the spent nullifiers). `bkCredit` and `bkDebit`
   add a row, and `acIn` and `acOut` add the credits and the debits of
@@ -1131,24 +1143,31 @@ the arena limit). `amLe` stays for its laws.
 `vdWith` gives the two proof fields from the paths of the passed
 checks.
 
-`settle p b i q c h z` is a chain of six checks, with the first check
-outermost: `reused` (`bkHas` on the `Book`), `expired`, `badPair`
+`settle p b i q c h z e` is a chain of seven checks, with the first
+check outermost: `reused` (`bkHas` on the `Book`), `expired`, `badPair`
 (`paOk`: the token pair of the intent is in `prPairs p`), `badProof`
 (one flag: `sAnd` of `sgVrf` and `feEq z (itStmt i)`), `badCert`
-(`ctCheck` at `prT p` on `smFill (itNf i) h`) and `belowFloor` (the
-open of `cross`). The tails are `settleRest`, `settlePair`,
-`settleProof`, `settleCert` and `settleFloor`. When all checks pass,
-`settleFunds b i q` gives `settleOut i q` when each leg is in the
-balance of its payer (`fdFlag`, two `bkCan`), else `unfilled` (Q-S7-5
-(a)). The guest-call bound check of the checker names the new tails
-`settleCert` and `settleFunds` (`bound_domain`).
+(`ctCheck` at `prT p` on `smFill (itNf i) h`), `badShare` (`zkVrf
+(shN e) shareVk (shPub e) (shPrf e)`, Q-S8d-3 (b), Q-S8d-u1-3 (a)) and
+`belowFloor` (the open of `cross`). The tails are `settleRest`,
+`settlePair`, `settleProof`, `settleCert`, `settleShare` and
+`settleFloor`. When all checks pass, `settleFunds b i q` gives
+`settleOut i q` when each leg is in the balance of its payer (`fdFlag`,
+two `bkCan`), else `unfilled` (Q-S7-5 (a)). The guest-call bound check
+of the checker (`bound_domain` in `src/front/check.c`) guards
+`settleCert`, `settleShare` and `settleFunds` (Q-S8d-u4-2 (a));
+`test/check/bound-settle-share.lang` checks the `settleShare` refusal.
 
-`z : Fe` is the last parameter of `settle` and of its tails (Q-S8c2-5,
-Q-S8c2-u8-2 (a)), and `itStmt i` is `itMsg i` (Q-S8c2-u8-1 (a)). Host
-obligation (H1): the proof check is its own eval call (Q-S8c2-3). The
-check call `zkCheck vk d prf` gives `accept Fe d`, with d the public
-input of the proof. The host carries d to the settle call as `z`. When
-`z` is not `itStmt i`, check 4 gives `badProof`.
+`z : Fe` is the intent statement input (Q-S8c2-5, Q-S8c2-u8-2 (a)), and
+`itStmt i` is `itMsg i` (Q-S8c2-u8-1 (a)). Host obligation (H1): the
+proof check is its own eval call (Q-S8c2-3). The check call `zkCheck`
+gives `accept Fe d`, with d the public input of the proof. The host
+carries d to the settle call as `z`. When `z` is not `itStmt i`, check 4
+gives `badProof`. S8d adds `Share` (`share (shN : Word) (shPub : WLL)
+(shPrf : WLL)`) as the last input `e : Share` of `settle` and of its
+tails through `settleShare` (Q-S8d-u1-2 (a)). `settleShare` checks `e`
+against the stand-in key `shareVk` (Q-S8d-u1-1 (a)) and rejects with
+`badShare`; S8d does not bind `shPub` to the intent (OI-24).
 
 The S7 staged review also guards `gsFill`, including its use as a
 function value. An `Entry` constructor checks its base fields and the
@@ -1161,9 +1180,10 @@ and construction examples in `examples/swap.lang` retain valid input
 widths.
 
 The replay (Q-S7-6 (a)): `vdThen` binds a `Verdict`. `gsCur s h` is
-`ssCur s` when h <= `ssAt s`, else `ssNext s`. `govStep s e` checks the
-entry `e` with the `Params` in force at its height: `gsFill` (the
-`settle` of S7; on `settled` the `Book` pays the two legs and spends
+`ssCur s` when h <= `ssAt s`, else `ssNext s`. `govStep` checks each
+`Entry` with the `Params` in force at its height: `gsFill` (takes
+`e : Share` from `enFill` and runs `settle` with `itStmt i` and `e`,
+Q-S8d-u4-1 (a); on `settled` the `Book` pays the two legs and spends
 the nullifier, on `unfilled` the `Book` does not change), `gsAmend`
 (`govAmend`; the result is the next `Params`, in force above the height
 of the entry), `gsDeposit` (a credit) and `gsWithdraw` (`badCert` on
@@ -1388,10 +1408,13 @@ with open or closed arguments. Two calls are equal when the def is the
 same and the arguments are equal. Evaluation, the entry run and the
 lowering unfold the body. A program that declares an opaque def gets
 `REFUSE_DATA`. `opaque law def` is not a form: `def` comes after `opaque`.
-The domain has two opaque defs, `itMsg` and `smMsg`. No law uses the
-content of a message word: each law uses the word as one value. A closed
-example row that needs a Schnorr result has no refl def (Q-S8b2-41 (a)):
-the eval rows of `test/eval/expect.txt` carry each such fact.
+The domain has four opaque defs: `itMsg`, `smMsg`, `zkVrf` and
+`shareVk` (Q-S8d-u4-3 (a)). The check does not unfold `zkVrfF` (which
+hit `EVAL_FUEL` in `s1Accept`) and does not walk `shareVk`. No law uses
+the body of any of the four defs: each law uses the call or constant as
+one value. A closed example row that needs a Schnorr or `zkVrf` result
+has no refl def (Q-S8b2-41 (a)): the eval rows of `test/eval/expect.txt`
+carry each such fact.
 
 | Law | Defs | Statement | Proof |
 |---|---|---|---|
@@ -1427,15 +1450,15 @@ q)` to the outcome of the funds flag.
 
 | Law | Defs | Statement | Proof |
 |---|---|---|---|
-| S1 | `s1Accept` | The six flags and the funds flag at yes give `settle p b i q c h z` = `accept Outcome (settleOut i q)`. | A `trans` chain of six `vdOk`, then a `cong` on the funds flag. |
-| S1 | `s1Unfilled` | The six flags at yes and the funds flag at no give `accept Outcome unfilled` (Q-S7-5 (a)). | The same chain, then a `cong` on the funds flag. |
-| S1 | `s1Expired`, `s1BadPair`, `s1BadProof`, `s1BadCert`, `s1BelowFloor` | The flags before a check at yes and the flag of the check at no give `reject Outcome` with the reason of the check. | A `vdOk` prefix, then `vdBad`. |
-| N1 | `n1Reused` | `bkHas (itNf i) b` at yes gives `reject Outcome reused` (N1a). | One `cong`. |
-| S3 | `s3Quote` | Two quotes from one solver with equal open outputs give the same `settle` (the S7 signature). | As in S6. |
-| G1 | `g1Go`, `g1Fix` | `g1Go l s`: `rpGo (lgAmends l) s` = `afGo l s`. `g1Fix p l`: `vdThen GovState Params (govReplay p (lgAmends l)) (fun s => accept Params (ssNext s))` = `amendFold p l`. | `g1Go` by induction on the log; on an amendment entry, an elim on the verdict of `gsAmend`. `g1Fix` is one `cong` of `g1Go` at `govState p p htZero bkZero`. |
-| G2 | `g2Cur`, `g2Same` | `g2Cur s`: `gsCur s (ssAt s)` = `ssCur s`. `g2Same s i q c`: `govStep s (enFill i q c (ssAt s))` is the fill with `ssCur s`, the `Params` before the amendment at that height. | `g2Cur` is a `cong` on the flag with `htLeRefl`; `g2Same` uses `g2Cur`. |
+| S1 | `s1Accept` | The seven flags and the funds flag at yes give `settle p b i q c h z e` = `accept Outcome (settleOut i q)`. | A `trans` chain of seven `vdOk`, then a `cong` on the funds flag. |
+| S1 | `s1Unfilled` | The seven flags at yes and the funds flag at no give `accept Outcome unfilled` (Q-S7-5 (a)). | The same chain, then a `cong` on the funds flag. |
+| S1 | `s1Expired`, `s1BadPair`, `s1BadProof`, `s1BadCert`, `s1BadShare`, `s1BelowFloor` | The flags before a check at yes and the flag of the check at no give `reject Outcome` with the reason of the check. | A `vdOk` prefix, then `vdBad`. |
+| N1 | `n1Reused` | `bkHas (itNf i) b` at yes gives `reject Outcome reused` (N1a, on `settle p b i q c h z e`). | One `cong`. |
+| S3 | `s3Quote` | Two quotes from one solver with equal open outputs give the same `settle p b i q c h z e`. | As in S6. |
+| G1 | `g1Go`, `g1Fix` | `g1Go l s`: `rpGo (lgAmends l) s` = `afGo l s` (the `enFill` arm takes the five fields including `sh : Share`). `g1Fix p l`: `vdThen GovState Params (govReplay p (lgAmends l)) (fun s => accept Params (ssNext s))` = `amendFold p l`. | `g1Go` by induction on the log; on an amendment entry, an elim on the verdict of `gsAmend`. `g1Fix` is one `cong` of `g1Go` at `govState p p htZero bkZero`. |
+| G2 | `g2Cur`, `g2Same` | `g2Cur s`: `gsCur s (ssAt s)` = `ssCur s`. `g2Same s i q c e`: `govStep s (enFill i q c (ssAt s) e)` is the fill with `ssCur s`, the `Params` before the amendment at that height. | `g2Cur` is a `cong` on the flag with `htLeRefl`; `g2Same` uses `g2Cur`. |
 | G3 | `g3Floor` | Each `Params` p has `htLe tMin (prT p)` at yes. | `prFloor p` (by the type). |
-| N1 | `n1Replay` | At a step of the replay, a fill whose nullifier is in the spent set of the `Book` gives `govStep s (enFill i q c h)` = `reject GovState reused` (Q-S7-7 (a)). | One `cong` on `n1Reused`. |
+| N1 | `n1Replay` | At a step of the replay, a fill whose nullifier is in the spent set of the `Book` gives `govStep s (enFill i q c h e)` = `reject GovState reused` (Q-S7-7 (a), Q-S8d-u4-1 (a)). | One `cong` on `n1Reused`. |
 
 Four mutants, one wrong law body at a time, are each refused by the
 kernel (`TYPE_MISMATCH` in `langc --kit check` of
@@ -1754,7 +1777,7 @@ gate; logs that are kept come from a serial run.
 | S8b2 | The crypto prelude part 1, second commit (Q-S8b-8 (a)): the native field product `feMulC` (Q-S8b-4 (a)), BN254 G1, Poseidon (Q-S0-13 (a), Q-S8b-5 (a)), keccak-256, the Schnorr check (OI-17, Q-S8b-6 (a)) in `csHas` | DONE (2026-11-11) |
 | S8c | The crypto prelude part 2 (Q-S1-1 (a)), first commit (Q-S8c-1 (a)): the fields Fp2, Fp6 and Fp12, BN254 G2, the pairing product check `pairingCheckC` with its guest specification (Q-S8c-3 (a)), the C oracle with the EIP-197 vectors (Q-S8c-2 (a)); the run time of the pairing (OI-15) | DONE (2026-11-14) |
 | S8c2 | The crypto prelude part 2, second commit (Q-S8c-1 (a)): the survey and the ruling of the proof system (Q-S8c-4 (a)), the Noir verifier (the T2 relations, the TFHE share proof), the fixture proofs, the settle proof check, `badShare`; the run time of the verifier (OI-15) | DONE (2026-12-01) |
-| S8d | The crypto prelude part 3: ChaCha20 and the seed input (Q-S1-4 (a)), the MPC output check | |
+| S8d | The crypto prelude part 3 (Q-S8d-4 (a)): ChaCha20 and the `Seed` expander `sdExpand` (Q-S1-4 (a), Q-S8d-1 (a)), the n-of-n MPC output check `mpcAtt` (Q-S8d-2 (a), Q-S8d-u1-4 (a)), and `zkShare` wired into `settle` (`Share`, `settleShare`, `badShare`, closing OI-23; Q-S8d-3 (b), Q-S8d-u1-1 to 3 (a), Q-S8d-u4-1 to 3 (a)) | DONE (2026-12-02) |
 | S9 | T1 lowering to one Wasm module with the prelude | |
 | S10 | `barterd` replay mode: the C99 interpreter (Q-S0-19 (a)), the ledger replay, the price answer to `langc serve` (Q-S1-7 (a)); no crypto code (Q-S0-17 (b)) | |
 | S11 | T5 JSON report | |
@@ -1848,8 +1871,20 @@ and S14b. S9 needs S8b to S8d.
 - OI-23 The share check call `zkShare` (`test/crypto/honk.lang`, the row
   `zkShareRow`, the result `reject Fe badShare`) has no consumer yet in
   `settle`, in the amendment or in the replay (Q-S8c2-u8-5 (b),
-  Q-S8c2-u8-7 (a)). A later slice connects it.
+  Q-S8c2-u8-7 (a)). A later slice connects it. Closed at S8d: `zkShare`
+  moves to `domain/domain.lang` (Q-S8d-u1-1 (a), Q-S8d-u4-3 (a)), and
+  the settle check `settleShare` checks the last input `e : Share` after
+  `badCert` (Q-S8d-3 (b), Q-S8d-u1-2 (a), Q-S8d-u1-3 (a)).
 - OI-24 The TFHE share relation of S12 can be larger than the largest
   relation that the build measures (L = 22, the FB proof). S12 measures
   it. A relation above the limit is split into several proofs, one eval
-  call each (Q-S8c2-9, Q-S8c2-u9-3 (a)).
+  call each (Q-S8c2-9, Q-S8c2-u9-3 (a)). S12 binds `shPub` to the
+  intent; S8d does not (Q-S8d-u1-2 (a)). Until S12 gives the share
+  relation, `shareVk` is the FA key stand-in (Q-S8d-u1-1 (a)).
+- OI-25 The consumer of `sdExpand` (the ChaCha20 seed expander on
+  `Seed`) does not exist at S8d (Q-S8d-3 (b)). S14b reads `sdExpand` for
+  the WRK party program (OI-13), and S9 gives the Wasm entry input of
+  the seed (Q-S8d-1 (a)).
+- OI-26 The consumer of `mpcAtt` (the n-of-n MPC output check,
+  Q-S8d-2 (a), Q-S8d-u1-4 (a)) does not exist at S8d (Q-S8d-3 (b)). S14b
+  connects it on the T4 path into `settle` and `amend`.

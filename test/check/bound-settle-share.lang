@@ -1,0 +1,4 @@
+-- settleShare must retain the sealed quote width required by settleFloor.
+def wideShare : Book -> Intent -> Quote -> Height -> Share -> Amount -> Verdict Outcome :=
+  fun (b : Book) (i : Intent) (q : Quote) (h : Height) (e : Share) (a : Amount) =>
+    settleShare b i (quote (seal Amount (amScale h a)) (qtSolver q)) h e

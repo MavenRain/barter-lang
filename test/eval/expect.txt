@@ -130,6 +130,7 @@ params spentFlag => inr unit
 params freshFlag => inl unit
 params fundsRow => reject Amount noFunds
 spend badCertRow => reject Outcome badCert
+spend badShareRow => reject Outcome badShare
 spend poorRow => accept Outcome unfilled
 spend pairRow => reject Outcome badPair
 spend stmtSameRow => accept Outcome (settled (transfer (token 1) (amSucc (amSucc (amSucc amZero))) (key (pt1 (fe 0x94f0ffe6w 0x882e46acw 0x693b6115w 0xd02031ebw 0x7cd0a083w 0xc4b97370w 0x2a8b2ebdw 0x101a055aw) (fe 0x9f1f130fw 0x44ec06f1w 0xc49fbc8cw 0x0aaade75w 0x298fbeccw 0x83fe42fdw 0x99e23d8cw 0x1c91e3d2w))) (key (pt1 (fe 0x9a3b0d6fw 0x7f28c143w 0x56901316w 0x4f8d03ddw 0x7719e6a8w 0xb497e746w 0x8c9625f8w 0x0e2717c4w) (fe 0xa5db1c17w 0xb57c36e6w 0x504546a6w 0x6ec31f11w 0xe6538064w 0x10efdd4bw 0xe9557921w 0x1a2aa21aw)))) (transfer (token 2) (amSucc (amSucc (amSucc amZero))) (key (pt1 (fe 0x9a3b0d6fw 0x7f28c143w 0x56901316w 0x4f8d03ddw 0x7719e6a8w 0xb497e746w 0x8c9625f8w 0x0e2717c4w) (fe 0xa5db1c17w 0xb57c36e6w 0x504546a6w 0x6ec31f11w 0xe6538064w 0x10efdd4bw 0xe9557921w 0x1a2aa21aw))) (key (pt1 (fe 0x94f0ffe6w 0x882e46acw 0x693b6115w 0xd02031ebw 0x7cd0a083w 0xc4b97370w 0x2a8b2ebdw 0x101a055aw) (fe 0x9f1f130fw 0x44ec06f1w 0xc49fbc8cw 0x0aaade75w 0x298fbeccw 0x83fe42fdw 0x99e23d8cw 0x1c91e3d2w)))))

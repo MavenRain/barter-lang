@@ -940,7 +940,7 @@ static void fixtures(void) {
   puts("-- fxKeyN = n G. fxMN R and fxMN S are the signature by key N on message M:");
   puts("-- Amend = msAmend 9 3, Fill = msFill 1 2, Intent = msIntent of intentA,");
   puts("-- WdOne, WdThree, WdFour, WdSix = msWithdraw fxKey1 1 of (3, 1), (3, 3),");
-  puts("-- (3, 4), (6, 1).");
+  puts("-- (3, 4), (6, 1). OutK = msOutput 1 2 and OutThreeK = msOutput 1 3 (S8d).");
   for (i = 0u; i < 6u; i++) {
     sc_key(&pk, KEY[i]);
     fx_pt("Key", KEY[i], "", &pk);
@@ -959,6 +959,11 @@ static void fixtures(void) {
     fx_sig(WD_NAME[i], 1u, &m);
     fx_sig(WD_NAME[i], 2u, &m);
   }
+  sc_msg_pair(&m, &p, 4u, 1u, 2u);
+  for (i = 0u; i < 4u; i++)
+    fx_sig("OutK", KEY[i], &m);
+  sc_msg_pair(&m, &p, 4u, 1u, 3u);
+  fx_sig("OutThreeK", 4u, &m);
   puts("-- @FIX@ end");
 }
 
@@ -2944,6 +2949,275 @@ static void hk_rows(void) {
          " => reject Fe badProof");
 }
 
+/* The ChaCha20 rows (S8d, RFC 8439). This section is written from the RFC
+   text: cc_qr is the quarter round of section 2.1, cc_block is the block
+   function of section 2.3 and cc_xor is the cipher of section 2.4. A state
+   is 16 words: the 4 constants, the 8 key words, the block counter and the
+   3 nonce words. The known answers are the test vectors of sections 2.1.1
+   and 2.3.2 and the two blocks and the cipher text of section 2.4.2. The
+   rows are in test/crypto/chacha.lang: ccQA to ccQD give the 4 words of one
+   quarter round; ccB0, ccB15 and ccBX give word 0, word 15 and the xor of
+   the 16 words of one block (the key, the counter, the nonce); sdX gives the
+   xor of the 16 words of sdExpand (the seed, the stream tag, the block
+   index: the counter is the index and the nonce is (tag, 0, 0)). */
+static const char CC_PLAIN[] =
+    "Ladies and Gentlemen of the class of '99: If I could offer you o"
+    "nly one tip for the future, sunscreen would be it.";
+static const char CC_CIPHER[] =
+    "6e2e359a2568f98041ba0728dd0d6981e97e7aec1d4360c20a27afccfd9fae0b"
+    "f91b65c5524733ab8f593dabcd62b3571639d624e65152ab8f530c359f0861d8"
+    "07ca0dbf500d6a6156a38e088a22b65e52bc514d16ccf806818ce91ab7793736"
+    "5af90bbf74a35be6b40b8eedf2785e42874d";
+
+static uint32_t cc_rotl(uint32_t x, unsigned n) {
+  return (x << n) | (x >> (32u - n));
+}
+
+/* The quarter round on the words A, B, C and D of the state S. */
+static void cc_qr(uint32_t *s, size_t a, size_t b, size_t c, size_t d) {
+  s[a] += s[b];
+  s[d] = cc_rotl(s[d] ^ s[a], 16u);
+  s[c] += s[d];
+  s[b] = cc_rotl(s[b] ^ s[c], 12u);
+  s[a] += s[b];
+  s[d] = cc_rotl(s[d] ^ s[a], 8u);
+  s[c] += s[d];
+  s[b] = cc_rotl(s[b] ^ s[c], 7u);
+}
+
+/* The block of the key KEY (8 words), the counter CT and the nonce NONCE (3
+   words): 10 times the 4 column rounds and the 4 diagonal rounds, then the
+   add of the input state. */
+static void cc_block(const uint32_t *key, uint32_t ct, const uint32_t *nonce, uint32_t *out) {
+  static const uint32_t SIGMA[4] = {0x61707865u, 0x3320646eu, 0x79622d32u, 0x6b206574u};
+  uint32_t in[16];
+  size_t i;
+  memcpy(in, SIGMA, sizeof SIGMA);
+  memcpy(in + 4, key, 8u * sizeof in[0]);
+  in[12] = ct;
+  memcpy(in + 13, nonce, 3u * sizeof in[0]);
+  memcpy(out, in, sizeof in);
+  for (i = 0u; i < 10u; i++) {
+    cc_qr(out, 0u, 4u, 8u, 12u);
+    cc_qr(out, 1u, 5u, 9u, 13u);
+    cc_qr(out, 2u, 6u, 10u, 14u);
+    cc_qr(out, 3u, 7u, 11u, 15u);
+    cc_qr(out, 0u, 5u, 10u, 15u);
+    cc_qr(out, 1u, 6u, 11u, 12u);
+    cc_qr(out, 2u, 7u, 8u, 13u);
+    cc_qr(out, 3u, 4u, 9u, 14u);
+  }
+  for (i = 0u; i < 16u; i++)
+    out[i] += in[i];
+}
+
+/* The cipher of section 2.4 on the N bytes of IN: the byte I is in the block
+   of the counter CT + I / 64, and each word of a block gives 4 bytes, the
+   least significant first. */
+static void cc_xor(const uint32_t *key, uint32_t ct, const uint32_t *nonce, const unsigned char *in, size_t n,
+                   unsigned char *out) {
+  uint32_t blk[16];
+  size_t i;
+  memset(blk, 0, sizeof blk);
+  for (i = 0u; i < n; i++) {
+    if (i % 64u == 0u)
+      cc_block(key, ct + (uint32_t)(i / 64u), nonce, blk);
+    out[i] = (unsigned char)(in[i] ^ (blk[(i % 64u) / 4u] >> (8u * (i % 4u))));
+  }
+}
+
+/* The 4 rows of the quarter round of IN. WANT is the known answer, or NULL. */
+static void cc_qr_rows(const uint32_t *in, const uint32_t *want, unsigned *bad) {
+  uint32_t s[4];
+  size_t i;
+  size_t j;
+  memcpy(s, in, sizeof s);
+  cc_qr(s, 0u, 1u, 2u, 3u);
+  if (want != NULL && memcmp(s, want, sizeof s) != 0)
+    (*bad)++;
+  for (i = 0u; i < 4u; i++) {
+    printf("test/crypto/chacha ccQ%c", "ABCD"[i]);
+    for (j = 0u; j < 4u; j++)
+      put_word(in[j]);
+    printf(" =>");
+    put_word(s[i]);
+    printf("\n");
+  }
+}
+
+/* Print the row NAME: the 8 words of KEY, the N words of REST, the result R. */
+static void cc_put_row(const char *name, const uint32_t *key, const uint32_t *rest, size_t n, uint32_t r) {
+  size_t i;
+  printf("test/crypto/chacha %s", name);
+  for (i = 0u; i < 8u; i++)
+    put_word(key[i]);
+  for (i = 0u; i < n; i++)
+    put_word(rest[i]);
+  printf(" =>");
+  put_word(r);
+  printf("\n");
+}
+
+static uint32_t cc_xor_all(const uint32_t *s) {
+  uint32_t x = 0u;
+  size_t i;
+  for (i = 0u; i < 16u; i++)
+    x ^= s[i];
+  return x;
+}
+
+/* The 3 rows of one block. WANT is the known block, or NULL. */
+static void cc_blk_rows(const uint32_t *key, uint32_t ct, const uint32_t *nonce, const uint32_t *want, unsigned *bad) {
+  uint32_t rest[4];
+  uint32_t out[16];
+  rest[0] = ct;
+  memcpy(rest + 1, nonce, 3u * sizeof rest[0]);
+  cc_block(key, ct, nonce, out);
+  if (want != NULL && memcmp(out, want, sizeof out) != 0)
+    (*bad)++;
+  cc_put_row("ccB0", key, rest, 4u, out[0]);
+  cc_put_row("ccB15", key, rest, 4u, out[15]);
+  cc_put_row("ccBX", key, rest, 4u, cc_xor_all(out));
+}
+
+/* The row of sdExpand: the block IX of the stream TAG of SEED. */
+static void sd_row(const uint32_t *seed, uint32_t tag, uint32_t ix) {
+  uint32_t rest[2];
+  uint32_t nonce[3] = {0u, 0u, 0u};
+  uint32_t out[16];
+  rest[0] = tag;
+  rest[1] = ix;
+  nonce[0] = tag;
+  cc_block(seed, ix, nonce, out);
+  cc_put_row("sdX", seed, rest, 2u, cc_xor_all(out));
+}
+
+/* The known answers of the RFC, one edge row of the quarter round, then the
+   rows from the generator. The first key from the generator gets the first
+   word 0: ccGate compares the first seed word with 0. The cipher text of
+   section 2.4.2 is a check of the C code only. */
+static void chacha_rows(Rng *rng, unsigned *bad) {
+  static const uint32_t QR_IN[4] = {0x11111111u, 0x01020304u, 0x9b8d6f43u, 0x01234567u};
+  static const uint32_t QR_OUT[4] = {0xea2a92f4u, 0xcb1cf8ceu, 0x4581472eu, 0x5881c4bbu};
+  static const uint32_t ONES[4] = {0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu};
+  static const uint32_t KEY[8] = {
+      0x03020100u, 0x07060504u, 0x0b0a0908u, 0x0f0e0d0cu,
+      0x13121110u, 0x17161514u, 0x1b1a1918u, 0x1f1e1d1cu,
+  };
+  static const uint32_t NONCE_232[3] = {0x09000000u, 0x4a000000u, 0x00000000u};
+  static const uint32_t NONCE_242[3] = {0x00000000u, 0x4a000000u, 0x00000000u};
+  static const uint32_t BLOCK_232[16] = {
+      0xe4e7f110u, 0x15593bd1u, 0x1fdd0f50u, 0xc47120a3u,
+      0xc7f4d1c7u, 0x0368c033u, 0x9aaa2204u, 0x4e6cd4c3u,
+      0x466482d2u, 0x09aa9f07u, 0x05d7c214u, 0xa2028bd9u,
+      0xd19c12b5u, 0xb94e16deu, 0xe883d0cbu, 0x4e3c50a2u,
+  };
+  static const uint32_t BLOCK_242A[16] = {
+      0xf3514f22u, 0xe1d91b40u, 0x6f27de2fu, 0xed1d63b8u,
+      0x821f138cu, 0xe2062c3du, 0xecca4f7eu, 0x78cff39eu,
+      0xa30a3b8au, 0x920a6072u, 0xcd7479b5u, 0x34932bedu,
+      0x40ba4c79u, 0xcd343ec6u, 0x4c2c21eau, 0xb7417df0u,
+  };
+  static const uint32_t BLOCK_242B[16] = {
+      0x9f74a669u, 0x410f633fu, 0x28feca22u, 0x7ec44decu,
+      0x6d34d426u, 0x738cb970u, 0x3ac5e9f3u, 0x45590cc4u,
+      0xda6e8b39u, 0x892c831au, 0xcdea67c1u, 0x2b7e1d90u,
+      0x037463f3u, 0xa11a2073u, 0xe8bcfb88u, 0xedc49139u,
+  };
+  unsigned char ct[sizeof CC_PLAIN - 1u];
+  char hex[2u * sizeof ct + 1u];
+  uint32_t q[4];
+  uint32_t k[8];
+  uint32_t n[3];
+  size_t i;
+  size_t j;
+  cc_qr_rows(QR_IN, QR_OUT, bad);
+  cc_qr_rows(ONES, NULL, bad);
+  for (j = 0u; j < 2u; j++) {
+    for (i = 0u; i < 4u; i++)
+      q[i] = next32(rng);
+    cc_qr_rows(q, NULL, bad);
+  }
+  cc_blk_rows(KEY, 1u, NONCE_232, BLOCK_232, bad);
+  cc_blk_rows(KEY, 1u, NONCE_242, BLOCK_242A, bad);
+  cc_blk_rows(KEY, 2u, NONCE_242, BLOCK_242B, bad);
+  cc_xor(KEY, 1u, NONCE_242, (const unsigned char *)CC_PLAIN, sizeof ct, ct);
+  for (i = 0u; i < sizeof ct; i++)
+    snprintf(hex + 2u * i, 3u, "%02x", (unsigned)ct[i]);
+  if (strcmp(hex, CC_CIPHER) != 0)
+    (*bad)++;
+  for (j = 0u; j < 2u; j++) {
+    for (i = 0u; i < 8u; i++)
+      k[i] = next32(rng);
+    for (i = 0u; i < 3u; i++)
+      n[i] = next32(rng);
+    if (j == 0u)
+      k[0] = 0u;
+    cc_blk_rows(k, next32(rng), n, NULL, bad);
+    sd_row(k, n[0], n[1]);
+  }
+  sd_row(KEY, 7u, 3u);
+}
+
+/* The MPC output check rows (S8d, Q-S8d-2 (a), Q-S8d-u1-4 (a)): the n-of-n
+   check mpcAtt, the rows of test/crypto/att.lang. The members are the keys 1
+   to 4 and the run id is 1. An entry (K, D) is the signature by key K on
+   msOutput 1 D (sc_sign: the fxOutK and fxOutThreeK fixtures). A row asks
+   for the digest ASK. The signature by key K on msOutput 1 D passes the
+   Schnorr check on msOutput 1 ASK only when D = ASK, thus a row gives 1 when
+   each member has an entry with D = ASK. A member with two entries counts
+   one time. The ck rows give 1: each fixture signature on msOutput 1 2
+   passes the guest schnorrCheck. */
+typedef struct {
+  const char *name;
+  uint64_t ask;
+  unsigned count;
+  unsigned key[4];
+  uint64_t dig[4];
+  unsigned want;
+} AttRow;
+
+static void att_rows(unsigned *bad) {
+  static const AttRow ROWS[] = {
+      {"attGood", 2u, 4u, {1u, 2u, 3u, 4u}, {2u, 2u, 2u, 2u}, 1u},
+      {"attMissing", 2u, 3u, {1u, 2u, 3u, 0u}, {2u, 2u, 2u, 0u}, 0u},
+      {"attTwice", 2u, 4u, {1u, 2u, 4u, 4u}, {2u, 2u, 2u, 2u}, 0u},
+      {"attBadSig", 2u, 4u, {1u, 2u, 3u, 4u}, {2u, 2u, 2u, 3u}, 0u},
+      {"attDigest", 3u, 4u, {1u, 2u, 3u, 4u}, {2u, 2u, 2u, 2u}, 0u},
+  };
+  static PoseidonParams p;
+  Fe m2;
+  Fe m3;
+  size_t i;
+  unsigned j;
+  unsigned k;
+  unsigned seen;
+  unsigned got;
+  poseidon_params(&p, &BN254_FR);
+  sc_msg_pair(&m2, &p, 4u, 1u, 2u);
+  sc_msg_pair(&m3, &p, 4u, 1u, 3u);
+  if (memcmp(&m2, &m3, sizeof m2) == 0) {
+    fputs("cryptotool: msOutput 1 2 and msOutput 1 3 are the same\n", stderr);
+    (*bad)++;
+  }
+  for (k = 1u; k <= 4u; k++)
+    printf("test/crypto/att ckOutK%u => 1\n", k);
+  for (i = 0u; i < sizeof ROWS / sizeof ROWS[0]; i++) {
+    seen = 0u;
+    for (j = 0u; j < ROWS[i].count; j++) {
+      k = ROWS[i].key[j];
+      if (k >= 1u && k <= 4u && ROWS[i].dig[j] == ROWS[i].ask)
+        seen |= 1u << (k - 1u);
+    }
+    got = seen == 0xfu ? 1u : 0u;
+    if (got != ROWS[i].want) {
+      fputs("cryptotool: an MPC output check row is not as expected\n", stderr);
+      (*bad)++;
+    }
+    printf("test/crypto/att %s => %u\n", ROWS[i].name, got);
+  }
+}
+
 int main(int argc, char **argv) {
   Rng rng = {0x5338676176656c31ULL};
   const Field fr = {"fr", &BN254_FR};
@@ -2973,6 +3247,8 @@ int main(int argc, char **argv) {
   sc_rows();
   pf_rows();
   hk_rows();
+  chacha_rows(&rng, &bad);
+  att_rows(&bad);
   if (bad != 0u) {
     fprintf(stderr, "cryptotool: %u rows of the C oracle are wrong\n", bad);
     return 1;

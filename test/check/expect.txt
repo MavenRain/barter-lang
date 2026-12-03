@@ -185,6 +185,7 @@ bound-record-value.lang REFUSE_BOUND
 bound-decay-args.lang REFUSE_BOUND
 bound-cross-sealed.lang REFUSE_BOUND
 bound-settle-sealed.lang REFUSE_BOUND
+bound-settle-share.lang REFUSE_BOUND
 bound-sealed-arg.lang REFUSE_BOUND
 bound-decay-value.lang REFUSE_BOUND
 floor-params.lang REFUSE_FLOOR
