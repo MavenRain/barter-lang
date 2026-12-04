@@ -1,0 +1,60 @@
+-- S9b: non-pairing crypto kernel and helper host-form module (4 KiB).
+-- Exercises feMulC, ptMulC, poseidon2C, schnorrCheckC, closed-modulus
+-- feAdd/feSub, keyEq flag-helper heap restore and word_to_fr (1 page).
+
+def kFeMulFp : Fe -> Fe -> Fe :=
+  fun (a : Fe) (b : Fe) => feMulC fpMod a b
+
+def kFeMulFr : Fe -> Fe -> Fe :=
+  fun (a : Fe) (b : Fe) => feMulC frMod a b
+
+def kFeMulSpec : Fe -> Fe -> Sum Unit Unit :=
+  fun (a : Fe) (b : Fe) => feEq (feMulC fpMod a b) (feMul fpMod a b)
+
+def kPtMulFp : Fe -> Pt1 -> Pt1 :=
+  fun (k : Fe) (p : Pt1) => ptMulC fpMod k p
+
+def kPtMulFr : Fe -> Pt1 -> Pt1 :=
+  fun (k : Fe) (p : Pt1) => ptMulC frMod k p
+
+def kPoseidon2 : Fe -> Fe -> Fe :=
+  fun (a : Fe) (b : Fe) => poseidon2C a b
+
+def kMsAmend : Fe -> Fe -> Fe :=
+  fun (rt : Fe) (h : Fe) => msAmend rt h
+
+def kSchnorr : Pt1 -> Pt1 -> Fe -> Fe -> Sum Unit Unit :=
+  fun (p : Pt1) (r : Pt1) (s : Fe) (m : Fe) => schnorrCheckC p r s m
+
+def kFeAddFp : Fe -> Fe -> Fe :=
+  fun (a : Fe) (b : Fe) => feAdd fpMod a b
+
+def kFeAddFr : Fe -> Fe -> Fe :=
+  fun (a : Fe) (b : Fe) => feAdd frMod a b
+
+def kFeSubFp : Fe -> Fe -> Fe :=
+  fun (a : Fe) (b : Fe) => feSub fpMod a b
+
+def kFeSubFr : Fe -> Fe -> Fe :=
+  fun (a : Fe) (b : Fe) => feSub frMod a b
+
+def kNatToFr : Nat -> Fe :=
+  fun (n : Nat) => natToFr n
+
+def kAmToFr : Amount -> Fe :=
+  fun (a : Amount) => amToFr a
+
+def kHtToFr : Height -> Fe :=
+  fun (h : Height) => htToFr h
+
+def kKeyEqFold : Members -> Sum Unit Unit :=
+  fun (m : Members) =>
+    elim (fun (u : Members) => Sum Unit Unit) (inr unit)
+      (fun (a : Key) (ra : Members) (iha : Sum Unit Unit) =>
+        sAnd
+          (elim (fun (v : Members) => Sum Unit Unit) (inr unit)
+            (fun (b : Key) (rb : Members) (ihb : Sum Unit Unit) =>
+              sAnd (keyEq a b) ihb)
+            m)
+          iha)
+      m

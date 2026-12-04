@@ -74,9 +74,9 @@ E|pBkCan slot 20500 out 1 err 0|1
 E|pParams slot 2311 out 1 err 0|1
 E|flip|0
 E|affineOk|0
-I|pBkCan|^func pBkCan \(\) -> out 1, 164000 slot bytes, .* 45126 heap words$
+I|pBkCan|^func pBkCan \(\) -> out 1, 164000 slot bytes, .* 45124 heap words$
 I|pBkCan|reset l[0-9]+
 I|pMemLen|reset l[0-9]+
 I|pParams|^func pParams \(\) -> out 1, 18488 slot bytes,
 L|ccBlockT1|38
-L|pBkCan|181
+L|pBkCan|36

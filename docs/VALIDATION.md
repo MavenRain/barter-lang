@@ -253,3 +253,63 @@ or gives a module that is not its want.
 | m8 | no `remove(opt->out_path)` (`src/main.c`) | the refused `deepnest` build leaves `deepnest.wasm` |
 | m9 | no freelist pop in `Live` (`src/wasm.c`) | `bigbody.lang` stops with `WASM_LOCALS` in place of `WASM_BODY`; `ccBlockT1` locals go from 38 to 1993 |
 | m10 | no carry `c` in `add128` (`src/front/lower.c`) | `pDecay` with `2^64` and `2^64 - 1`: want `0 0`, got `0 1` |
+
+## The S9b crypto kernels and IR helpers (S9b)
+
+Date: 2026-12-03. S9b lowers the five native crypto operations
+(`feMulC`, `ptMulC`, `poseidon2C`, `schnorrCheckC`, `pairingCheckC`) to
+hand-written Wasm kernels, adds `IR_STMT_CALL` helpers (`keyEq`,
+`smEq`, `smMsg`, `pcIn`, `feAdd`, `feSub`) and direct `word_to_fr`
+lowering, and adds `gsAmendT1` to `domain/t1.lang`. The measured
+modules:
+
+| Module | Bytes | Pages | Measurements |
+| --- | --- | --- | --- |
+| `t1.wasm` (`domain/t1.lang`) | 153855 | 7 | `sdExpandT1`: 36 Wasm locals, 80 slot bytes, 16 out words; `gsAmendT1`: 86 Wasm locals, 60776 slot bytes (7597 slot words), 1 out word, `err 1`, 520 IR locals, 46703 heap words |
+| `kernel.wasm` (`test/ir/kernel.lang`) | 213111 | 1 | 4 KiB scratch, 16 host-form entries, 5 helpers (`feAdd` x2, `feSub` x2, `keyEq`); `kSchnorr` 15 Wasm locals, `kPtMulFp` 14 Wasm locals, `kKeyEqFold` 2056 slot bytes and 2587 heap words |
+| `pairing.wasm` (`test/ir/pairing.lang`) | 142502 | 2 | 64 KiB scratch, 3 host-form entries; `pPair1` 392 slot bytes / 73 heap words, `pPair2` 17 Wasm locals, `pPair4` 1536 slot bytes / 283 heap words |
+| `slot.wasm` (`test/ir/slot.lang`) | 62333 | 9 | `pBkCan`: 45124 heap words and 36 Wasm locals via `keyEq` helper hoisting (down from 65918 B, 45126 heap words and 181 Wasm locals at S9a) |
+
+Two builds of `t1.wasm`, `slot.wasm`, `kernel.wasm` and `pairing.wasm`
+give the same bytes (`cmp -s` in `hostrows`). All 49 built modules pass
+`wasm-validate` and `build/notraptool` (zero new opcodes in
+`src/wasmop.h`, no Data section, memory `minimum = maximum`).
+
+The full gate (`make -B build`, `make check-clang`, `make check`)
+passes with `gate: 0 failures`: 37 examples (0 failed), 19 parse
+refusals, 207 check refusals, 10 kit-only refusals, 226 json refusals,
+5 json lines, 38 fmt idempotent, 184 evals, 994 crypto oracle rows (0
+mismatches), 37 example IR lowerings, 10 IR refusals (down from 14: the
+4 HOST-LIMIT rows retired), 11 IR lowerings (up from 5), 2 modules with
+no memory export, 3 refused builds, 4 notrap modules, 7 notrap bad
+rows, 10 spine evals, 49 valid Wasm modules, 1846 differential cases (0
+mismatches), `t1 rows: 20 diff, 7 golden, 2 abi, 4 ir, 2 locals, 0
+mismatches` (35), `slot rows: 55 diff, 13 golden, 8 abi, 4 ir, 2
+locals, 0 mismatches` (82), `kernel rows: 38 diff, 13 golden, 7 abi, 7
+ir, 2 locals, 0 mismatches` (67), `pairing rows: 14 diff, 4 golden, 2
+abi, 2 ir, 1 locals, 0 mismatches` (23), `kernel.wasm` 1 page and
+`pairing.wasm` 2 pages. Review, domain and path regressions pass.
+
+## The mutants of the S9b rows (S9b)
+
+Thirteen mutants (`m1` to `m12`, plus `m9b` covering the `lower.c`
+callee-heap bound alongside the `wasm.c` flag-helper restore in `m9`),
+one change at a time in isolated copies of the tree, are each killed
+(13/13 killed, 0 unexpected, `m0` unmutated control PASS across `t1`,
+`kernel` and `pairing`):
+
+| Mutant | Change | Killed by |
+| --- | --- | --- |
+| m1 | skip `cond_sub` in `part_fe_mul` (`src/wasm.c`) | `kernel` (11 mismatches; first `kFeMulFp` at `p`, want 0) |
+| m2 | invert scalar bit test in `g_walk` of `part_k_pt_mul` (`src/wasm.c`) | `kernel` (10 mismatches; first `kPtMulFp` at `k = 0`, want `inf`) |
+| m3 | skip final round in `part_k_poseidon2` (`src/wasm.c`) | `kernel` (7 mismatches; first `kPoseidon2(0, 0)`) and `t1` (7 mismatches) |
+| m4 | delete `g_lt` (`s < r`) guard in `part_k_schnorr_check` (`src/wasm.c`) | `kernel` (2 mismatches: D and G `kSchnorr` on non-canonical `s + r`, want `0 0`, got `0 1`) |
+| m5 | flip Keccak pad byte `0x01` to `0x06` in `part_k_schnorr_check` (`src/wasm.c`) | `kernel` (3 mismatches; first valid `kSchnorr`) and `t1` (7 mismatches) |
+| m6 | replace Frobenius subgroup result with `1` in `part_g2_valid` (`src/wasm.c`) | `pairing` (2 mismatches: D and G `pPair1` on `(inf, pfQBad)`, want `0 0`, got `0 1`) |
+| m7 | drop `KFN_FINAL_EXP` call in `part_pair_run` (`src/wasm.c`) | `pairing` (4 mismatches; first EIP-197 2-pair `pPair2`) |
+| m8 | set `scratch_base` to `0` in `target_write` (`src/wasm.c`) | `kernel` (19 mismatches, 9 traps) and `pairing` (5 mismatches, 5 traps) |
+| m9 | drop `global.set 0` heap restore on flag-helper `IR_STMT_CALL` (`src/wasm.c`) | `kernel` (2 mismatches, 2 traps: D and G `kKeyEqFold` on 16 equal keys trap past 1 page) |
+| m9b | zero `s->callee_heap` in `helper_call` (`src/front/lower.c`) | `t1` (1 mismatch: `I` row `gsAmendT1` `46703 heap words`) |
+| m10 | zero high limb in `word_to_fr` (`src/front/lower.c`) | `kernel` (2 mismatches: `kNatToFr` and `kAmToFr` at `4294967301`, want `0 5 1 ...`, got `0 5 0 ...`) |
+| m11 | force `closed_same` to `1` in `helper_find` (`src/front/lower.c`) | `kernel` (4 mismatches: `kFeAddFr` calls `fpMod` helper `0`, `I` row `call 1` and `Fr` D rows fail) |
+| m12 | drop `htLe tMin` and `pcIn` guards in `gsAmendT1` (`domain/t1.lang`) | `t1` (4 mismatches: untrusted `cur.prT = 1` G row want `2 7`, untrusted `next.prPrices` G row want `2 8`, plus `gsAmendT1` IR/locals rows) |

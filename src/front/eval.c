@@ -591,7 +591,9 @@ static void seal_add(Machine *m, uint32_t index, const char *const *names, size_
    OP_DEF_APP and lower directly to word operations. */
 static const char *const LOWER_SEALED_DEFS[] = {
   "amLe", "amLeLin", "amSelect", "amMax", "amMin", "amAdd",
-  "htLe", "htSelect", "htAdd", "htScale", "decayTest"
+  "htLe", "htSelect", "htAdd", "htScale", "decayTest",
+  "amToFr", "htToFr", "natToFr",
+  "keyEq", "smEq", "smMsg", "pcIn", "feAdd", "feSub"
 };
 
 void seal_lowering(Machine *m) {

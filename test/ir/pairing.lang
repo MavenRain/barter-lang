@@ -1,0 +1,14 @@
+-- S9b: pairingCheckC host-form probe module (64 KiB scratch).
+-- Exercises pairingCheckC on empty, 1-, 2- and 4-pair PairLists.
+
+def pPair1 : Flag -> Pt1 -> Pt2 -> Sum Unit Unit :=
+  fun (empty : Flag) (p : Pt1) (q : Pt2) =>
+    pairingCheckC (flagIf empty plEnd (plCons p q plEnd))
+
+def pPair2 : Pt1 -> Pt2 -> Pt1 -> Pt2 -> Sum Unit Unit :=
+  fun (p1 : Pt1) (q1 : Pt2) (p2 : Pt1) (q2 : Pt2) =>
+    pairingCheckC (plCons p1 q1 (plCons p2 q2 plEnd))
+
+def pPair4 : Pt1 -> Pt2 -> Pt1 -> Pt2 -> Pt1 -> Pt2 -> Pt1 -> Pt2 -> Sum Unit Unit :=
+  fun (p1 : Pt1) (q1 : Pt2) (p2 : Pt1) (q2 : Pt2) (p3 : Pt1) (q3 : Pt2) (p4 : Pt1) (q4 : Pt2) =>
+    pairingCheckC (plCons p1 q1 (plCons p2 q2 (plCons p3 q3 (plCons p4 q4 plEnd))))

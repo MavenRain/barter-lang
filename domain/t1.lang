@@ -3,3 +3,13 @@
 -- the stream tag tg, and writes the 16 Words of CcSt to bytes 0-127.
 def sdExpandT1 : Seed -> Word -> Word -> CcSt :=
   fun (sd : Seed) (ix : Word) (tg : Word) => sdExpand sd tg ix
+-- S9b (Q-S9b-1 (a)): gsAmendT1 runs gsAmend without the Book. The slots
+-- hold cur, next, at, a, c and h from byte 192. The entry checks the
+-- Path laws of cur and next (htLe tMin, pcIn) on the host input first.
+-- Out word 0 is prT of the new next Params, or the Reason.
+def gsAmendT1 : Params -> Params -> Height -> Amendment -> Certificate -> Height -> Verdict Height :=
+  fun (cur : Params) (next : Params) (at : Height) (a : Amendment) (c : Certificate) (h : Height) =>
+    vdCheck Height (sAnd (htLe tMin (prT cur)) (htLe tMin (prT next))) belowTMin
+      (vdCheck Height (sAnd (pcIn (prPrices cur)) (pcIn (prPrices next))) badPrice
+        (vdThen GovState Height (gsAmend (govState cur next at bkZero) a c h)
+          (fun (s : GovState) => accept Height (prT (ssNext s)))))

@@ -82,8 +82,33 @@ typedef enum {
   IR_STMT_WHILE,  /* counter := expr; run body while counter > 0 and local != 0,
                      counter decreasing by 1 at each run; body sets local */
   IR_STMT_RETURN, /* return expr */
-  IR_STMT_STORE   /* S9a: out word local := expr (the host form) */
+  IR_STMT_STORE,  /* S9a: out word local := expr (the host form) */
+  IR_STMT_KERNEL, /* S9b (Q-S9-1 (a)): local := the address of a new result
+                     region of IR_KERNEL_WORDS (counter) words, then kernel
+                     counter (expr, fields) writes each word of the region */
+  IR_STMT_CALL    /* S9b (Q-S9b-3 (a)): local := call helper callee
+                     (fields[0] to fields[field_count - 1]) */
 } IrStmtKind;
+
+/* S9b (Q-S9-1 (a)): the counter of an IR_STMT_KERNEL names the C builtin
+   that the kernel computes. The arguments are expr, then the fields, in the
+   builtin order: feMulC md a b; ptMulC md k p; poseidon2C a b;
+   schnorrCheckC p r s m; pairingCheckC l. The FE_MUL and POSEIDON2 result
+   is an Fe (9 words). The PT_MUL result is a Pt1 with its two Fe blocks
+   (21 words). The SCHNORR_CHECK and PAIRING_CHECK result is a Sum Unit
+   Unit (2 words: word 0 = the tag, word 1 = 0). */
+typedef enum {
+  IR_KERNEL_FE_MUL,
+  IR_KERNEL_PT_MUL,
+  IR_KERNEL_POSEIDON2,
+  IR_KERNEL_SCHNORR_CHECK,
+  IR_KERNEL_PAIRING_CHECK
+} IrKernel;
+#define IR_KERNEL_COUNT 5u
+#define IR_KERNEL_WORDS(k)                                                     \
+  ((k) == IR_KERNEL_FE_MUL ? 9u : (k) == IR_KERNEL_PT_MUL ? 21u              \
+   : (k) == IR_KERNEL_POSEIDON2                           ? 9u               \
+                                                          : 2u)
 
 struct IrStmt {
   IrStmtKind kind;
@@ -99,6 +124,12 @@ struct IrStmt {
   int reset;    /* S9a: REPEAT and WHILE: != 0 = local top keeps the heap
                    top before the loop, and each step sets it back */
   uint32_t top; /* S9a: local holding the saved heap top when reset != 0 */
+  uint32_t callee;      /* S9b (CALL): the helper number */
+  uint64_t callee_heap; /* S9b (CALL): the heap bound of the helper */
+  uint32_t callee_flag; /* S9b (CALL): 1 when the helper gives the tag of a
+                           Sum Unit Unit, else 0 */
+  uint32_t mark;        /* S9b (CALL with callee_flag != 0): the local that
+                           keeps global 0 over the call */
 };
 
 /* The largest heap bound: 1 GiB of 8-byte words. It was the arena limit of
@@ -129,9 +160,15 @@ typedef struct {
   uint32_t err_words;
 } IrFunc;
 
+/* S9b (Q-S9b-3 (a)): a helper is a module function that is not exported.
+   It has one Nat parameter for each open argument, one i64 result,
+   out_words 0 and heap_base 0. It uses the heap pointer of its caller. A
+   CALL statement calls it. */
 typedef struct {
   const IrFunc *funcs;
   size_t func_count;
+  const IrFunc *helpers;
+  size_t helper_count;
 } IrProgram;
 
 #endif

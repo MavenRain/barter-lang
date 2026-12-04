@@ -146,7 +146,7 @@ part 2, second commit).
 | 2026-11-08 | Q-S8b2-7 "(a) Block above Token (Recommended)": the field section and the new crypto defs move above `Token`; `sAnd`, `sOr` and `sNot` move with them if the block uses them. | USER, S8b2 |
 | 2026-11-09 | Q-S8b2-8 "(a) Split rows": the oracle rows compare the native `ptMulC` with the guest `ptMul` only for the k that fit the 1 GiB arena of the evaluator: 0, 1, a 16-bit k, a 32-bit k, the point at infinity, a 64-bit k and 2^192. One guest `ptMul` with a k above approximately 2^192 stops at the arena limit. The rows compare `ptMulC` with `g1_mul` of `src/crypto/bn254.c` for 7 k: 0, 1, a 16-bit k, a 32-bit k, the point at infinity, a 254-bit k and 2^256 - 1. The arena and the fuel do not change. This ruling changes the oracle rows of Q-S8b2-1 (a). | USER, S8b2 |
 | 2026-11-09 | Q-S8b2-9 "(a) C units": the fixed charge of `ptMulC` uses the unit of `feMulC`: 64 steps for each field product and 8 steps for each `feAdd` or `feSub`. The count is for the C `ptMulC` at 256 doubles, 256 adds and one `feInv`: 4976 x 64 + 4864 x 8 = 357376 steps. The counts: `ptDbl` 7 `feMul`, 8 `feAdd` and 4 `feSub`; the general `ptMadd` 11 `feMul` and 7 `feSub`; `feInv` over `fpE` (254 bits, 110 one bits) 364 products; `ptToAffine` 4 more `feMul`. The reason: a charge that fits the guest `ptMul` (48105904 steps) is more than the 20M fuel of one run. A `modE` chain with more than 364 `feInv` products adds 64 steps for each product after 364: `frE` (254 bits, 127 one bits) has 381 products, thus 358464 steps. The C counts the products of `modE` first. Then it spends the full charge one time, before the work. | USER, S8b2 |
-| 2026-11-09 | Q-S8b2-10 "(a) The Wasm host refuses ptMulC": `langc ir` refuses `ptMulC` with REFUSE_LOWER and the text `ptMulC (HOST-LIMIT)`. It does not expand the guest `ptMul`. This ruling changes the Wasm part of Q-S8b2-1 (a): the Wasm host does not call the guest `ptMul`. The reason is 2 limits of the lowering. (1) The IR has no call statement, thus each def unfolds. Each `ptMulWord` step gives approximately 3 times the IR of the step before it: the IR of 1 step is 6331840 bytes, of 2 steps 20439110 bytes, and 4 steps stop at the 1 GiB arena. Thus 256 steps cannot fit. (2) `feInv` and `ptToAffine` on a run-time value stop with EVAL_DEPTH: the lowering nests more than 2000 levels. `feMulC` still lowers as the guest `feMul` (118504 bytes of IR). The gate row `test/ir/ptmulc.lang` checks the refusal. Changed at S9b by Q-S9-1 (a); the 4 HOST-LIMIT rows stay in S9a. | USER, S8b2 |
+| 2026-11-09 | Q-S8b2-10 "(a) The Wasm host refuses ptMulC": `langc ir` refuses `ptMulC` with REFUSE_LOWER and the text `ptMulC (HOST-LIMIT)`. It does not expand the guest `ptMul`. This ruling changes the Wasm part of Q-S8b2-1 (a): the Wasm host does not call the guest `ptMul`. The reason is 2 limits of the lowering. (1) The IR has no call statement, thus each def unfolds. Each `ptMulWord` step gives approximately 3 times the IR of the step before it: the IR of 1 step is 6331840 bytes, of 2 steps 20439110 bytes, and 4 steps stop at the 1 GiB arena. Thus 256 steps cannot fit. (2) `feInv` and `ptToAffine` on a run-time value stop with EVAL_DEPTH: the lowering nests more than 2000 levels. `feMulC` still lowers as the guest `feMul` (118504 bytes of IR). The gate row `test/ir/ptmulc.lang` checks the refusal. Changed in S9b by Q-S9-1 (a) and Q-S9b-2 (a): `ptMulC` lowers to `IR_STMT_KERNEL` and `test/ir/ptmulc.lang` is a positive row. | USER, S8b2 |
 | 2026-11-09 | Q-S8b2-11 "(a) Guest keccak, the sponge takes padded blocks": the domain file gets keccak-f[1600] (`keccakF`: 24 rounds as an elim over the `KRounds` list of the round constants) and a sponge that takes padded blocks of 17 lanes (`kfAbsorb`). The C oracle pads the 4 one-block rows ("", "abc", 55 bytes and 135 bytes). A `kcBlock` row has 34 lane Words and 8 digest Words (42 parameters). The guest pads only the 160-byte input of the Schnorr challenge (2 blocks: 0x01 at byte 24 and 0x80 at byte 135 of the second block). | USER, S8b2 |
 | 2026-11-09 | Q-S8b2-12 "(a) Guest only": there is no native keccak operation. After the build, `langc --kit ir` of a keccak def is measured (the maximum resident set size and the IR size). When it lowers, there is no refusal row. When it stops (out of memory or `EVAL_DEPTH`), the USER rules again (as for Q-S8b2-10). | USER, S8b2 |
 | 2026-11-09 | Q-S8b2-13 "(a) Canonical challenge": `kcChallenge` takes R.x, R.y, P.x, P.y and m as canonical `Fe` values and gives e mod r as a canonical `Fe` (5 conditional subtractions of r). Group 5 (`schnorrCheck`) does the change from the Montgomery form and sets its cost. | USER, S8b2 |
@@ -166,13 +166,13 @@ part 2, second commit).
 | 2026-11-10 | Q-S8b2-27 "(a) Re-form msIntent (Recommended)": keep the message values of Q-S8b2-3 (a) and Q-S8b2-25 (a), and change the def form of `msIntent` and `msWithdraw`, so that the check does not build nested Poseidon normal forms. The bisect of the group 5 defs by check RSS: `msIntent` +355 MB (about 75% of the cost), `msWithdraw` +95 MB, `msWord` +29 MB, the Schnorr defs +10 MB in total. 5 forms were measured: F1a, F1b and F1c (one `poseidon2` in each helper def body), F2a and F2b (an elim over a list family of `Fe`). Each form gives the same message values. In each form the row at k = 2^64 - 1 stops at the arena limit. Not chosen: lower k, a native `poseidon2C`, a larger arena. | USER, S8b2 |
 | 2026-11-10 | Q-S8b2-28 "Arena meter first (Recommended)": no repository change. A meter copy of `langc` in the work directory prints the arena bytes after the check and at the arena limit, on a 1 GiB and on a 3 GiB arena. The arena after the check of the domain and `test/crypto/crypto.lang` is 175 MiB before group 5, 486 MiB with the group 5 guest defs and 304 MiB with F2b. The arena of one guest `ptMul` evaluation is 722, 512, 626 and 741 MiB at k = 2^64 - 1, 2^96, 2^128 and 2^160, the same in each form. The maximum resident set size is not the arena use. Q-S8b2-29 used these data. | USER, S8b2 |
 | 2026-11-10 | Q-S8b2-29 "(b) Native poseidon2C (Recommended)": a `VIS_WORD` builtin `poseidon2C`, as `feMulC` and `ptMulC`. It has a fixed charge, the guest `poseidon2` stays the specification, oracle rows compare the builtin with the guest, and the Wasm host refuses it. Reason: the guest Poseidon check uses both the arena and the fuel. On the 1 GiB arena, the total with F2b is 1026, 816, 930 and 1045 MiB at k = 2^64 - 1, 2^96, 2^128 and 2^160. On a 3 GiB arena, the group 5 guest stops with EVAL_FUEL (20000000 steps for the check and the evaluation together). Group 6 adds more `poseidon2` callers. Not chosen: (c) F2b and a 1.5 GiB arena; (d) F2b and lower rows. | USER, S8b2 |
-| 2026-11-10 | Q-S8b2-30 "(a) poseidon2C design (Recommended)": (i) a C mirror with 2 args, `poseidon2C a b` (`Fr` only). `eval.c` does `psHash2` operation by operation with `fe_mul` and `fe_add`, as `ptMulC` does `ptMul`. A C table from `build/poseidongen` holds the 204 Montgomery constants, r, n0' and R^2, and a gate row compares it with the generator. `langc` does not link the crypto layer. (ii) a fixed charge of 57864 steps = 831 x 64 + 585 x 8 (3 conversion products, 8 x 18 + 57 x 12 round products, 65 x 9 `feAdd`), spent once before the work. (iii) rows in `test/crypto/poseidon.lang`: a `psHashN` row (the builtin and the C oracle) for each `psHashC` row, and 3 `psHashD` rows (the builtin and the guest) on (0, 0), (1, 2) and (r - 1, r - 1). (iv) the direct callers (`msWord`, `msKey`, the `msWithdraw` tail, the `msIntent` chain) call `poseidon2C`. The guest `poseidon2` keeps its name and body as the specification. Group 6 calls `poseidon2C`. (v) the Wasm host refuses `poseidon2C (HOST-LIMIT)`. Not chosen: a link of `src/crypto/poseidon.c`; `poseidon2C md a b`; a charge of 57672 steps (the permutation only); a spend for each operation. The data after the switch: the arena after the check of the domain and `test/crypto/crypto.lang` is 182 MiB, and the guest `ptMul` rows at k = 2^64 - 1, 2^96, 2^128 and 2^160 give 1 on the 1 GiB arena with 905, 694, 809 and 923 MiB in total. Changed at S9b by Q-S9-1 (a); the 4 HOST-LIMIT rows stay in S9a. | USER, S8b2 |
+| 2026-11-10 | Q-S8b2-30 "(a) poseidon2C design (Recommended)": (i) a C mirror with 2 args, `poseidon2C a b` (`Fr` only). `eval.c` does `psHash2` operation by operation with `fe_mul` and `fe_add`, as `ptMulC` does `ptMul`. A C table from `build/poseidongen` holds the 204 Montgomery constants, r, n0' and R^2, and a gate row compares it with the generator. `langc` does not link the crypto layer. (ii) a fixed charge of 57864 steps = 831 x 64 + 585 x 8 (3 conversion products, 8 x 18 + 57 x 12 round products, 65 x 9 `feAdd`), spent once before the work. (iii) rows in `test/crypto/poseidon.lang`: a `psHashN` row (the builtin and the C oracle) for each `psHashC` row, and 3 `psHashD` rows (the builtin and the guest) on (0, 0), (1, 2) and (r - 1, r - 1). (iv) the direct callers (`msWord`, `msKey`, the `msWithdraw` tail, the `msIntent` chain) call `poseidon2C`. The guest `poseidon2` keeps its name and body as the specification. Group 6 calls `poseidon2C`. (v) the Wasm host refuses `poseidon2C (HOST-LIMIT)`. Not chosen: a link of `src/crypto/poseidon.c`; `poseidon2C md a b`; a charge of 57672 steps (the permutation only); a spend for each operation. The data after the switch: the arena after the check of the domain and `test/crypto/crypto.lang` is 182 MiB, and the guest `ptMul` rows at k = 2^64 - 1, 2^96, 2^128 and 2^160 give 1 on the 1 GiB arena with 905, 694, 809 and 923 MiB in total. Changed in S9b by Q-S9-1 (a) and Q-S9b-2 (a): `poseidon2C` lowers to `IR_STMT_KERNEL` and `test/ir/p2c.lang` is a positive row. | USER, S8b2 |
 | 2026-11-10 | Q-S8b2-31 "(a) Meter first": no repository change. A meter copy of `langc` in the work directory measures the fuel of the domain check with the group 6 text (the Schnorr check in `settle`), and finds the def or the law that spends the fuel. The data go into the next question, as in Q-S8b2-28. Not chosen at this time: a native `natToFrC`; s1 law types that do not hold `itMsg i`; a larger fuel limit. | USER, S8b2 |
 | 2026-11-10 | Q-S8b2-32 "(a) Meter schnorrCheck parts first": no repository change. Each meter variant of the group 6 text has a stub in place of one part of the `sgVrf` body (the challenge hash, the on-curve guards, the Jacobian compare), and one probe tests if a builtin on a variable argument stays stuck in the check. The data of Q-S8b2-31 refute a native `natToFrC` alone, law types without `itMsg i` and a larger fuel limit. Not chosen at this time: a native `schnorrCheckC`; a kernel opaque def form; the owner verdict as data in `settle`. | USER, S8b2 |
 | 2026-11-10 | Q-S8b2-33 "(a) schnorrCheckC + natToFrC": a `VIS_WORD` builtin `schnorrCheckC` for the full check (a fixed charge; the guest `schnorrCheck` stays the specification; oracle rows compare the builtin and the guest; the Wasm host refuses it; the C mirror holds keccak, because `langc` does not link the crypto layer), and a `VIS_WORD` builtin `natToFrC` (the guest `natToFr` stays the specification), so that the message `itMsg i` stays a small stuck term. The law shape of Q-S8b2-2 (a) does not change. Two meter rows come first. The data of Q-S8b2-32: no part of the check fits alone as a builtin; a stub body with `ptMulC` on p, r and s passes the check; `feMulC` with the message as an argument costs about 8M steps for each law. Not chosen: a meter only; the owner verdict as data in `settle`; a kernel opaque def form. | USER, S8b2 |
 | 2026-11-10 | Q-S8b2-34 "(a) Meter the use count": no repository change. A meter counts the builtin calls (`poseidon2C`, `feMulC`, `ptMulC`) and the unfolds of `itMsg`, `smMsg` and `msIntent` for each law, and rows test if the check evaluates `itMsg i` again at each use. The data before this ruling: with `feZero` in place of the message, the check passes with 4385230 steps; with `feZero` in place of `natToFr`, `s1Accept` uses 12971107 steps; with a small stuck `natToFr` (the model of `natToFrC`), `s1Accept` uses 12998387 steps. Thus Q-S8b2-33 (a) does not fit as ruled. | USER, S8b2 |
 | 2026-11-10 | Q-S8b2-35 "(d2) Opaque defs": a kernel opaque def form for `itMsg` and `smMsg`, and the builtin `schnorrCheckC`. The laws keep their shape (no change to Q-S8b2-2 (a)). The run path unfolds the def. The check keeps it stuck. The data of Q-S8b2-34: the check runs the `itMsg` body 208 times for each use of the message in each s1 law (9021133 steps with 1 use, 17833987 steps with 2 uses); a model with `itMsg i` and `smMsg s` small and stuck passes with 4367605 steps; the 1 GiB arena limit stops a row at about 23M steps. Not chosen: the verdict as data; binders for the two messages; sharing in the evaluator. | USER, S8b2 |
-| 2026-11-10 | Q-S8b2-36 "(a) schnorrCheckC shape": `schnorrCheckC p r s m`, `VIS_WORD`. `eval.c` mirrors the guest `schnorrCheck` operation by operation with the C helpers of `ptMulC`, and has a static keccak-f on 64-bit lanes (the algorithm of `src/crypto/keccak.c`; `langc` does not link the crypto layer). `sgVrf` calls `schnorrCheckC`. The guest `schnorrCheck` keeps its name and body as the specification. Rows: 7 rows in `test/crypto/schnorr.lang` that compare the builtin and the guest (the inputs of the 1 valid row and the 6 invalid rows), 1 `REFUSE_WORD` row for a user program, and 1 Wasm refusal row `schnorrCheckC (HOST-LIMIT)`. Not chosen: a 32-bit keccak mirror of `kcHash160`; one more row for each of the 13 fixture signatures. Changed at S9b by Q-S9-1 (a); the 4 HOST-LIMIT rows stay in S9a. | USER, S8b2 |
+| 2026-11-10 | Q-S8b2-36 "(a) schnorrCheckC shape": `schnorrCheckC p r s m`, `VIS_WORD`. `eval.c` mirrors the guest `schnorrCheck` operation by operation with the C helpers of `ptMulC`, and has a static keccak-f on 64-bit lanes (the algorithm of `src/crypto/keccak.c`; `langc` does not link the crypto layer). `sgVrf` calls `schnorrCheckC`. The guest `schnorrCheck` keeps its name and body as the specification. Rows: 7 rows in `test/crypto/schnorr.lang` that compare the builtin and the guest (the inputs of the 1 valid row and the 6 invalid rows), 1 `REFUSE_WORD` row for a user program, and 1 Wasm refusal row `schnorrCheckC (HOST-LIMIT)`. Not chosen: a 32-bit keccak mirror of `kcHash160`; one more row for each of the 13 fixture signatures. Changed in S9b by Q-S9-1 (a) and Q-S9b-2 (a): `schnorrCheckC` lowers to `IR_STMT_KERNEL` and `test/ir/scc.lang` is a positive row. | USER, S8b2 |
 | 2026-11-10 | Q-S8b2-37 "(a) One spend, full sum": a fixed charge, spent once before the work: 2 x (357376 + 64 for each `feInv` product past 364) + 17456 = 732208 steps for `fpE`. The parts: 714752 (the two `ptMulC`), 2368 (64 x 37 field products: `ptOnCurve` 2 x 3, `scOut` 4, `ptMadd` 2 x 11, `scJacEq` 5), 208 (8 x 26 `feAdd` or `feSub`: `ptOnCurve` 2 x 3, `g1Gen` 1, `ptMadd` 2 x 7, `kcModR` 5) and 14880 (2 steps x 7440 keccak lane operations, 2 blocks). Not chosen: two spends (the validity part first); a charge of 714752 steps (the two `ptMulC` only). | USER, S8b2 |
 | 2026-11-10 | Q-S8b2-38 "(a) Opaque def, never unfolded in the check": `opaque def NAME`, a domain-only modifier as `law` (a user program gets a refusal). The check keeps each call stuck, with open or closed arguments. Evaluation, the entry run and the lowering unfold the body; the run path drops the def values that the check made. The modifier applies to `itMsg` and `smMsg`. A law that needs the message content by computation will fail (the domain has none). Not chosen: unfold on closed arguments; open to user programs. | USER, S8b2 |
 | 2026-11-10 | Q-S8b2-39 "(a) natToFrC dropped": no `natToFrC`. This part of Q-S8b2-33 (a) is withdrawn: the model of Q-S8b2-35 has 0 `natToFr` references in the check of `s1Accept`. The guest `natToFr` of Q-S8b2-24 (a) stays the only form. | USER, S8b2 |
@@ -182,7 +182,7 @@ part 2, second commit).
 | 2026-11-11 | Q-S8b2-43 "(a) Add the infinity row (Recommended)": the 7 `scTwin` rows of `schnorrCheckC` did not test R = the point at infinity and R = e P. One new `scTwin` row has R at infinity (`sc_inf_row` in `test/cryptotool.c`): s = e k mod r for key 3 on the Fill message, with e = the challenge of ((0, 0), P, m). `ptOnCurve` accepts (0, 0), and `schnorrCheck` and `schnorrCheckC` accept this input (measured at S8b2; the row pins only that the two results are equal). The crypto oracle has 506 rows. The header of `test/crypto/schnorr.lang` says why no row has R = e P: such an input needs a value e that is equal to keccak256(e P, P, m) mod r (a fixed point of the hash). Not chosen: (b) "Sentence and open item" (no row; a header sentence and a section 13 open item); (c) "No change". | USER, S8b2 |
 | 2026-11-11 | Q-S8c-1 "(a) Two: S8c pairing, S8c2 verifier (Recommended)": S8c is the fields Fp2, Fp6 and Fp12, G2, the pairing product check (the C oracle, the guest specification, the rows) and the OI-15 measure of the pairing. S8c2 is the Noir verifier, the fixture proofs, the settle proof check and `badShare`, after its own survey. Where an earlier line of section 1 names S8c for the Noir verifier, the share check, the proof or the hash value of the `Nat` ids, read S8c2. Edits: section 3 (`badShare`), 12 (rows S8c and S8c2), 13 (OI-15). | USER, S8c |
 | 2026-11-11 | Q-S8c-2 "(a) New C + EIP-197 vectors (Recommended)": quorum-lang 8d1a113 has no pairing code, thus the pairing oracle is new C in `src/crypto` (Fp2, Fp6, Fp12, G2, the optimal ate pairing) in the style of `bn254.c`. The rows: bilinearity, e(P, Q) e(-P, Q) = 1, the refusals for a point off its curve and for a G2 point outside the subgroup of order r, and the public EIP-197 pairing check vectors (the Ethereum precompile at address 8) as an independent source. Edits: section 4. | USER, S8c |
-| 2026-11-11 | Q-S8c-3 "(a) Native pairingCheckC + guest spec (Recommended)": `pairingCheckC` is one native operation for the product check of a list of pairs: yes when the product of e(Pi, Qi) is 1; no for a point off its curve or for a G2 point outside the subgroup of order r. The charge is fixed, in the `feMulC` unit: one part for each pair and one part for the final exponentiation. The guest `pairingCheck` is the specification; twin rows compare the two; `langc ir` refuses the native operation (`REFUSE_LOWER`). OI-15 measures the two. Estimates before the build, not measured: one pairing is about 21000 Fp products and 70000 Fp additions; guest code only is about 233M steps; the native charge is about 1.9M steps for one pairing and 2.6M steps for a check of 2 pairs. Changed at S9b by Q-S9-1 (a); the 4 HOST-LIMIT rows stay in S9a. | USER, S8c |
+| 2026-11-11 | Q-S8c-3 "(a) Native pairingCheckC + guest spec (Recommended)": `pairingCheckC` is one native operation for the product check of a list of pairs: yes when the product of e(Pi, Qi) is 1; no for a point off its curve or for a G2 point outside the subgroup of order r. The charge is fixed, in the `feMulC` unit: one part for each pair and one part for the final exponentiation. The guest `pairingCheck` is the specification; twin rows compare the two; `langc ir` refuses the native operation (`REFUSE_LOWER`). OI-15 measures the two. Estimates before the build, not measured: one pairing is about 21000 Fp products and 70000 Fp additions; guest code only is about 233M steps; the native charge is about 1.9M steps for one pairing and 2.6M steps for a check of 2 pairs. Changed in S9b by Q-S9-1 (a) and Q-S9b-2 (a): `pairingCheckC` lowers to `IR_STMT_KERNEL` and `test/ir/pcc.lang` is a positive row. | USER, S8c |
 | 2026-11-11 | Q-S8c-4 "(a) Rule it at the verifier survey (Recommended)": no proof system is ruled at S8c. S8c2 starts with a survey of the verifier of the Noir back end at a pinned version, with measured sizes and a step count, then asks. The pairing does not depend on the answer: each candidate uses only the pairing product check. | USER, S8c |
 | 2026-11-11 | Q-S8c-5 "(a) Step rows on fixture states (Recommended)": the guest specification of the pairing check is a chain of small defs (the tower operations, the line double, the line add, the Frobenius maps, the power by a bit list, the easy part, the input checks). `cryptotool` prints fixture defs (real states of an oracle run on the EIP-197 pairs) into test/crypto/pairing.lang between markers, and a gate row compares the print with the text. Each def of the chain has at least 1 row against the oracle. Whole rows compare `pairingCheckC` with the oracle. Limit: the whole guest `pairingCheck` does not run in the gate (about 233M steps by estimate, above the 20M fuel). | USER, S8c |
 | 2026-11-11 | Q-S8c-6 "(b) Endomorphism check": the G2 subgroup check compares psi(Q) with a product of Q by a multiple of x, where psi is the untwist, Frobenius, twist map. It is not the recommended option. The exact formula has an oracle self check: the oracle tests the formula against r Q = infinity on subgroup points and on twist points outside the subgroup. The charge estimate is about 3.3M steps for 2 pairs and about 12.0M for 10 pairs. | USER, S8c |
@@ -246,7 +246,7 @@ part 2, second commit).
 | 2026-12-02 | S8d u4, Q-S8d-u4-1 (a): add `(efShare : Share)` to `enFill` and `(e : Share)` to `gsFill` (updates `Entry`, the replay laws, `examples/spend.lang`, `examples/swap.lang` and the 7 `bound-*` check files). `hkFaProof` stays out of `domain/domain.lang`; `examples/spend.lang` holds its FA share fixture. | USER, S8d |
 | 2026-12-02 | S8d u4, Q-S8d-u4-2 (a): add `domain_global(m, h, "settleShare")` to `bound_domain` in `src/front/check.c`, with the refusal fixture `test/check/bound-settle-share.lang` (`REFUSE_BOUND`). | USER, S8d |
 | 2026-12-02 | S8d u4, Q-S8d-u4-3 (a): move the 25 `zkShare`-closure defs and `zkCheck` (26 defs) into `domain/domain.lang`; mark `zkVrf` and `shareVk` as `opaque def` (Q-S8b2-38 (a)) so check conversion does not unfold `zkVrfF` or walk `shareVk`. | USER, S8d |
-| 2026-12-02 | Q-S9-1 "(a) Kernels + helpers (Recommended)": each native op (`feMulC`, `ptMulC`, `poseidon2C`, `schnorrCheckC` with an inner keccak-f, `pairingCheckC`) is a hand-written Wasm kernel emitted by `wasm.c` (`IR_STMT_KERNEL`); the C builtin stays and the guest def stays the specification. IR CALL helpers (sealed defs, one module function per def) handle large guest defs such as the Honk verifier. Changes Q-S8b2-10 (a), Q-S8b2-30 (a), Q-S8b2-36 (a) and Q-S8c-3 (a) at S9b; the 4 HOST-LIMIT `ir refusals` rows stay in S9a and go at S9b. | USER, S9 |
+| 2026-12-02 | Q-S9-1 "(a) Kernels + helpers (Recommended)": each native op (`feMulC`, `ptMulC`, `poseidon2C`, `schnorrCheckC` with an inner keccak-f, `pairingCheckC`) is a hand-written Wasm kernel emitted by `wasm.c` (`IR_STMT_KERNEL`); the C builtin stays and the guest def stays the specification. IR CALL helpers (sealed defs, one module function per def) handle large guest defs such as the Honk verifier. Changes Q-S8b2-10 (a), Q-S8b2-30 (a), Q-S8b2-36 (a) and Q-S8c-3 (a) in S9b; the 4 HOST-LIMIT `ir refusals` rows retire in S9b (Q-S9b-2 (a)). | USER, S9 |
 | 2026-12-02 | Q-S9-2 "(a) S9a to S9d (Recommended)": split S9 into four commits. S9a = host-form ABI and kernel lowering (run-time elim, bounded walk, memory export, slots, status, the `Seed` slot), no crypto; S9b = crypto kernels, helpers and `gsAmend` with the certificate check; S9c = `settle` with the Honk share check; S9d = replay in step form. Each slice is one commit with its own plan. | USER, S9 |
 | 2026-12-02 | Q-S9-3 "(a) Slots, 24 out words (Recommended)": exported linear memory; 24 out words at bytes 0 to 191; host region at byte 192; fixed slots in binder order (a record is its leaf words; a list is a count word and B cells of k words); list bounds per family (16 for `Members` and `Sigs`, 1024 for the rest); status 0 = ok, 1 = bound or tag guard, 2 = law fails; replay = one call per `Log` entry, host keeps `GovState`. | USER, S9 |
 | 2026-12-02 | Q-S9-4 "(a) Fixed slot in S9a (Recommended)": a wrapper that takes a `Seed` has it as its first parameter, so its 8 words (one i64 each, low 32 bits kept) are the first slot at byte 192. S9a adds the kit T1 entry `sdExpandT1` (`Seed`, block index, tag -> 16 out words) with D rows against `langc eval` and G rows of the RFC 8439 answers. OI-25 stays open for the S14b consumer. | USER, S9 |
@@ -254,6 +254,10 @@ part 2, second commit).
 | 2026-12-02 | Q-S9a-2 "(a) Batch langc eval PROG - (Recommended)": add `langc [--kit] eval PROG -` stdin batch mode (checks `domain/domain.lang` and `PROG` once, resets fuel and depth per line) in `src/main.c` and `src/front/check.c`, and use it in `test/gate.sh` for S9a `hostrows` D rows and the per-module `differential` loop. | USER, S9a |
 | 2026-12-02 | Q-S9a-3 "(a) 64 MiB notraptool, Liftoff Node, ENTRY_PARAMS > 512 (Recommended)": raise `test/notraptool.c` `MODULE_MAX` to 64 MiB (`1 << 26`), pass `--liftoff-only --wasm-lazy-compilation` to `node` for `test/run-wasm.mjs` in `test/gate.sh`, keep `ENTRY_PARAMS_MAX = 512` (Q-S8c-15 (a): `pairing.lang` `prPcc10` has 480 `Word` params) and add the `ENTRY_PARAMS` refusal above 512 (`src/front/codes.c` hint, `test/ir/entryparams.lang`). | USER, S9a |
 | 2026-12-02 | Q-S9a-4 "(a) List bounds, Height < 2^32, tagged sums, no 1-ctor out tag (Recommended)": `LIST_BOUNDS` = `Members`: 16, `Sigs`: 16, `Spent`: 1024, `Pairs`: 1024, `Accts`: 1024; defer `Share` wire list and `L` bound (OI-24) to S9c; guard `Height` slot inputs `< 2^32` (status 1 if `>= 2^32`); allow fixed-width tagged sums (`Statement`, 20 words) in slots; omit the redundant 0 tag word on 1-ctor record outputs (`CcSt` = 16 out words for `sdExpandT1`). | USER, S9a |
+| 2026-12-03 | Q-S9b-1 "(a) Book-free gsAmendT1 (Recommended)": `domain/t1.lang` adds the 6-arg `gsAmendT1 : Params -> Params -> Height -> Amendment -> Certificate -> Height -> Verdict Height` (7597 slot words, 1 out word `prT (ssNext s')`, `err 1`); it checks `htLe tMin` (`belowTMin`) and `pcIn` (`badPrice`) on both `cur` and `next` and calls `gsAmend (govState cur next at bkZero) a c h`; zero new family in `domain/domain.lang`. | USER, S9b |
+| 2026-12-03 | Q-S9b-2 "(a) Positive old rows + kernel/pairing split (Recommended)": retire the 4 HOST-LIMIT `ir refusals` rows in `test/gate.sh` (14 to 10); keep `test/ir/ptmulc.lang`, `p2c.lang`, `scc.lang` and `pcc.lang` as positive `ir lowerings`, `wasm-validate` and `notraptool` rows; add separate `test/ir/kernel.lang` (4 KiB scratch, 4 non-pairing kernels and helpers) and `test/ir/pairing.lang` (64 KiB scratch, `pairingCheckC`) `hostrows` modules. | USER, S9b |
+| 2026-12-03 | Q-S9b-3 "(a) Pure S9b helpers + in_helper guard (Recommended)": raise `SEAL_MAX` to 32, set `HELPERS_MAX` to 64 and `HELPER_ARGS_MAX` to 8; lower `amToFr`, `htToFr` and `natToFr` directly via `word_to_fr`; add pure S9b `HELPER_DEFS` (`keyEq`, `smEq`, `smMsg`, `pcIn`, `feAdd`, `feSub`) with `FLAG_DEFS` (`keyEq`, `smEq`, `pcIn`) heap restore and closed-modulus `mask = 6`; refuse `word_bound` and host-bounded `elim_walk` when `in_helper` is set (1 Wasm global); defer `IR_STMT_PUT` loop-accumulator helpers to S9c. | USER, S9b |
+| 2026-12-03 | Q-S9b-4 "(a) Direct headers, 63-bit Frobenius, unrolled Poseidon (Recommended)": include `front/poseidon_c.h` and `front/pairing_c.h` directly in `src/wasm.c`; emit the 63-bit Frobenius G2 subgroup check (`pr_c_x`, `pr_c_frob`) and unroll the 65 rounds of `poseidon2C` over a 192 B scratch buffer with `ps_pow5` and `ps_mix`; use 4 KiB non-pairing and 64 KiB pairing scratch tiers, no Data section, and zero new opcodes in `src/wasmop.h`. | USER, S9b |
 
 The seed is `bin/new-lang.sh barter-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -1012,20 +1016,21 @@ infinity pairs.
 S9 lowers T1 to one Wasm module with the prelude (section 12). The S9
 survey checked the current lowering against the host requirements and
 against two earlier host ports. All four survey questions and all four
-S9a design questions were ruled (a) on 2026-12-02.
+S9a design questions were ruled (a) on 2026-12-02. All four S9b design
+questions are also ruled (a).
 
 Q-S9-1 Lowering of the native crypto operations. `settle` reaches
 `ptMulC`, `poseidon2C`, `schnorrCheckC` and `pairingCheckC`, which
-`langc ir` currently refuses with `REFUSE_LOWER` (`HOST-LIMIT`), and
-inlined guest definitions exceed local and heap limits. RULED (a)
+`langc ir` refused in S8b2 to S9a with `REFUSE_LOWER` (`HOST-LIMIT`),
+and inlined guest definitions exceed local and heap limits. RULED (a)
 "Kernels + helpers (Recommended)": each native operation (`feMulC`,
 `ptMulC`, `poseidon2C`, `schnorrCheckC` with an inner keccak-f,
 `pairingCheckC`) is a hand-written Wasm kernel emitted by `wasm.c`
 (`IR_STMT_KERNEL`); the C builtin stays and the guest def stays the
 specification. IR CALL helpers (sealed defs, one module function per
 def) handle large guest defs such as the Honk verifier. This changes
-Q-S8b2-10 (a), Q-S8b2-30 (a), Q-S8b2-36 (a) and Q-S8c-3 (a) at S9b; the
-4 HOST-LIMIT `ir refusals` rows stay in S9a and go at S9b.
+Q-S8b2-10 (a), Q-S8b2-30 (a), Q-S8b2-36 (a) and Q-S8c-3 (a) in S9b;
+the 4 HOST-LIMIT `ir refusals` rows retire in S9b (Q-S9b-2 (a)).
 
 Q-S9-2 The S9 commits. RULED (a) "S9a to S9d (Recommended)": split S9
 into four commits. S9a is the host-form ABI and kernel lowering
@@ -1083,6 +1088,40 @@ and `L` bound (OI-24) to S9c; guard `Height` slot inputs with `w < 2^32`
 `Statement`, 20 words) in input slots and omit the redundant 0 tag word
 on 1-ctor record outputs (`CcSt` is 16 out words for `sdExpandT1` per
 Q-S9-4 (a)).
+
+Q-S9b-1 Signature and output of `gsAmendT1` in `domain/t1.lang`. RULED
+(a) (Recommended): add a book-free 6-arg wrapper `gsAmendT1 : Params ->
+Params -> Height -> Amendment -> Certificate -> Height -> Verdict
+Height` (7597 slot words, 1 out word `prT (ssNext s')`, `err 1`). It
+checks `htLe tMin` (`belowTMin`) and `pcIn` (`badPrice`) on both `cur`
+and `next`, then calls `gsAmend (govState cur next at bkZero) a c h`.
+It adds no new family to `domain/domain.lang`.
+
+Q-S9b-2 Retired HOST-LIMIT files and kernel test layout. RULED (a)
+(Recommended): retire the 4 HOST-LIMIT `ir refusals` rows in
+`test/gate.sh` (14 to 10), move `test/ir/ptmulc.lang`, `p2c.lang`,
+`scc.lang` and `pcc.lang` to positive `ir lowerings`, `wasm-validate`
+and `notraptool` rows, and add two `hostrows` modules:
+`test/ir/kernel.lang` (4 KiB scratch, 4 non-pairing kernels and
+helpers) and `test/ir/pairing.lang` (64 KiB scratch, `pairingCheckC`).
+
+Q-S9b-3 IR CALL helper scope and status-1 boundary. RULED (a)
+(Recommended): set `SEAL_MAX` to 32, `HELPERS_MAX` to 64 and
+`HELPER_ARGS_MAX` to 8; lower `amToFr`, `htToFr` and `natToFr`
+directly via `word_to_fr`; add pure S9b `HELPER_DEFS` (`keyEq`,
+`smEq`, `smMsg`, `pcIn`, `feAdd`, `feSub`) with `FLAG_DEFS` (`keyEq`,
+`smEq`, `pcIn`) heap restore and closed-modulus `mask = 6`; refuse
+`word_bound` and host-bounded `elim_walk` when `in_helper` is set
+(keeping 1 Wasm global); defer `IR_STMT_PUT` loop-accumulator helpers
+to S9c.
+
+Q-S9b-4 `pairingCheckC` G2 subgroup check and `poseidon2C` constants.
+RULED (a) (Recommended): include `front/poseidon_c.h` and
+`front/pairing_c.h` directly in `src/wasm.c`; emit the 63-bit
+Frobenius G2 subgroup check (`pr_c_x`, `pr_c_frob`) and unroll the 65
+rounds of `poseidon2C` over a 192 B scratch buffer with `ps_pow5` and
+`ps_mix`; use 4 KiB non-pairing and 64 KiB pairing scratch tiers, no
+Data section, and zero new opcodes in `src/wasmop.h`.
 
 ## 2. The reading of R0: no runtime error
 
@@ -1325,11 +1364,12 @@ S8b2 (2026-11-11) builds the second part. Four native operations are
 (Q-S8b2-1 (a)), `poseidon2C` (Q-S8b2-29 (b)) and `schnorrCheckC`
 (Q-S8b2-33 (a), Q-S8b2-36 (a)). Each one has a fixed charge, and a
 guest def is its specification: `feMul`, `ptMul`, `poseidon2` and
-`schnorrCheck`. `langc ir` refuses `ptMulC`, `poseidon2C` and
-`schnorrCheckC` with `REFUSE_LOWER` (Q-S8b2-10 (a), Q-S8b2-30 (a),
-Q-S8b2-36 (a); changed at S9b by Q-S9-1 (a), the 4 HOST-LIMIT rows stay
-in S9a). G1 is `Pt1`: an affine point, with (0, 0) as the point
-at infinity. keccak-256 has no native operation (Q-S8b2-12 (a));
+`schnorrCheck`. In S8b2 and S9a, `langc ir` refused `ptMulC`,
+`poseidon2C` and `schnorrCheckC` with `REFUSE_LOWER` (Q-S8b2-10 (a),
+Q-S8b2-30 (a), Q-S8b2-36 (a)); in S9b they lower to `IR_STMT_KERNEL`
+(Q-S9-1 (a), Q-S9b-2 (a)). G1 is `Pt1`: an affine point, with (0, 0) as
+the point at infinity. keccak-256 has no native operation
+(Q-S8b2-12 (a));
 `kcChallenge` gives the challenge mod r (Q-S8b2-13 (a)). Poseidon is
 the circomlib form with t = 3 (Q-S8b-5 (a)). `Hash` holds an `Fr`
 (Q-S8b2-5 (a)). `Key` holds a `Pt1`, and `Sig` holds R and s
@@ -1347,9 +1387,9 @@ point on the twist) and `Jac2` (a point in Jacobian form), and
 operation `pairingCheckC` (Q-S8c-3 (a)) is a `VIS_WORD` builtin: it
 gives yes when the product of e(Pi, Qi) is 1, and no for a point off
 its curve or for a G2 point outside the subgroup of order r. Its charge
-is fixed: n x 2769416 + 3262176 steps for n pairs (Q-S8c-18 (a)).
-`langc ir` refuses it with `REFUSE_LOWER` (changed at S9b by Q-S9-1 (a);
-the HOST-LIMIT row stays in S9a). The guest def `pairingCheck`
+is fixed: n x 2769416 + 3262176 steps for n pairs (Q-S8c-18 (a)). In S8c
+and S9a, `langc ir` refused it with `REFUSE_LOWER`; in S9b it lowers to
+`IR_STMT_KERNEL` (Q-S9-1 (a), Q-S9b-2 (a)). The guest def `pairingCheck`
 is its specification: a chain of small defs with step rows on fixture
 states (Q-S8c-5 (a)). The Miller loop uses the bits of 6x + 2 and plain
 `Fp12` squares, and the hard part of the final power uses 3 powers by x
@@ -1787,11 +1827,11 @@ gate; logs that are kept come from a serial run.
   infinity (Q-S8b2-43 (a)): the native check and the guest check both
   accept it. The gate rows `poseidon constants`, `poseidon2C table` and
   `fixtures` compare a generator print with its text in the repository.
-  The gate row `ir refusals` (9 files) has `test/ir/ptmulc.lang`,
+  The gate row `ir refusals` (9 files) had `test/ir/ptmulc.lang`,
   `p2c.lang` and `scc.lang` for the three native operations that
-  `langc ir` refuses (changed at S9b by Q-S9-1 (a); these rows stay in
-  S9a). `docs/host/README.md` has one table row for each gate line
-  (Q-S8b2-42 (a)).
+  `langc ir` refused in S8b2 and S9a (changed in S9b by Q-S9-1 (a) and
+  Q-S9b-2 (a): positive lowered and Wasm rows). `docs/host/README.md`
+  has one table row for each gate line (Q-S8b2-42 (a)).
 - Pairing rows (S8c): `build/cryptotool` writes 600 rows: 360 on
   `examples/crypto.lang`, 102 on `test/crypto/crypto.lang`, 10 on
   `test/crypto/keccak.lang`, 94 on `test/crypto/pairing.lang`, 15 on
@@ -1804,9 +1844,10 @@ gate; logs that are kept come from a serial run.
   value 0 for `prF3All`. The gate rows `pairing
   constants` (9 lines), `pairingCheckC table` (28 lines) and `pairing
   fixtures` (35 lines) compare a generator print with its text in the
-  repository. The gate row `ir refusals` (10 files) adds
-  `test/ir/pcc.lang` (changed at S9b by Q-S9-1 (a); stays in S9a), and
-  `test/check/pc-c.lang` gives `REFUSE_WORD`.
+  repository. The gate row `ir refusals` (10 files) added
+  `test/ir/pcc.lang` (changed in S9b by Q-S9-1 (a) and Q-S9b-2 (a):
+  positive lowered and Wasm row), and `test/check/pc-c.lang` gives
+  `REFUSE_WORD`.
 - Word rows (S8b): 35 eval rows in `test/eval/expect.txt`;
   `test/check/word-type.lang` and `test/check/word-op.lang` give
   `REFUSE_WORD`; `test/parse/word-range.lang` gives `LEX_WORD_RANGE`.
@@ -1868,7 +1909,7 @@ gate; logs that are kept come from a serial run.
 | S8c2 | The crypto prelude part 2, second commit (Q-S8c-1 (a)): the survey and the ruling of the proof system (Q-S8c-4 (a)), the Noir verifier (the T2 relations, the TFHE share proof), the fixture proofs, the settle proof check, `badShare`; the run time of the verifier (OI-15) | DONE (2026-12-01) |
 | S8d | The crypto prelude part 3 (Q-S8d-4 (a)): ChaCha20 and the `Seed` expander `sdExpand` (Q-S1-4 (a), Q-S8d-1 (a)), the n-of-n MPC output check `mpcAtt` (Q-S8d-2 (a), Q-S8d-u1-4 (a)), and `zkShare` wired into `settle` (`Share`, `settleShare`, `badShare`, closing OI-23; Q-S8d-3 (b), Q-S8d-u1-1 to 3 (a), Q-S8d-u4-1 to 3 (a)) | DONE (2026-12-02) |
 | S9a | T1 lowering part 1 (Q-S9-2 (a)): host-form ABI, kernel lowering (run-time elim, bounded walk, memory export, fixed slots, status, the `Seed` slot and `sdExpandT1`), local reuse and per-step heap reset; no crypto | DONE (2026-12-03) |
-| S9b | T1 lowering part 2 (Q-S9-1 (a), Q-S9-2 (a)): hand-written Wasm crypto kernels (`feMulC`, `ptMulC`, `poseidon2C`, `schnorrCheckC`, `pairingCheckC`), IR CALL helpers and the `gsAmend` entry with the certificate check | |
+| S9b | T1 lowering part 2 (Q-S9-1 (a), Q-S9-2 (a), Q-S9b-1 to Q-S9b-4 (a)): hand-written Wasm crypto kernels (`feMulC`, `ptMulC`, `poseidon2C`, `schnorrCheckC`, `pairingCheckC`), 4 KiB / 64 KiB scratch, IR CALL helpers (`keyEq`, `smEq`, `smMsg`, `pcIn`, `feAdd`, `feSub`), `word_to_fr`, and `gsAmendT1` (`t1.wasm` 153855 B / 7 pages, `kernel.wasm` 213111 B / 1 page, `pairing.wasm` 142502 B / 2 pages; gate: 10 IR refusals, 11 IR lowerings, 49 valid Wasm modules, 1846 differential, 35 t1 / 82 slot / 67 kernel / 23 pairing rows, 13/13 mutants killed) | DONE (2026-12-03) |
 | S9c | T1 lowering part 3 (Q-S9-2 (a)): the `settle` entry with the Honk share check (and `Share` slot / `L` bound, OI-24) | |
 | S9d | T1 lowering part 4 (Q-S9-2 (a), Q-S9-3 (a)): replay in step form (one call per `Log` entry; host keeps `GovState`) | |
 | S10 | `barterd` replay mode: the C99 interpreter (Q-S0-19 (a)), the ledger replay, the price answer to `langc serve` (Q-S1-7 (a)); no crypto code (Q-S0-17 (b)) | |

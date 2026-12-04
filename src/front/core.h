@@ -327,8 +327,8 @@ typedef struct {
   uint64_t bound_lo;
 } DefInfo;
 
-/* S9a: maximum count of sealed defs for lowering (eval.c LOWER_SEALED_DEFS). */
-#define SEAL_MAX 16u
+/* S9b (Q-S9b-3 (a)): maximum count of sealed defs for lowering (eval.c LOWER_SEALED_DEFS). */
+#define SEAL_MAX 32u
 
 typedef struct {
   uint32_t def;

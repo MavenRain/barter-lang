@@ -388,14 +388,9 @@ echo "ir: $irs lowered"
 # tree.lang folds a tree that exists only at run time (REFUSE_RUNTIME_TREE).
 # spine.lang walks lists that exist only at run time, so its heap use has no
 # static bound (S3).
-# ptmulc.lang uses ptMulC on a run-time scalar: the Wasm host refuses it
-# (HOST-LIMIT, S8b2, USER ruling Q-S8b2-10 (a)).
-# p2c.lang uses poseidon2C on run-time values: the Wasm host refuses it
-# (HOST-LIMIT, S8b2, USER ruling Q-S8b2-30 (a)).
-# scc.lang uses schnorrCheckC on run-time values: the Wasm host refuses it
-# (HOST-LIMIT, S8b2, USER ruling Q-S8b2-36 (a)).
-# pcc.lang uses pairingCheckC on run-time values: the Wasm host refuses it
-# (HOST-LIMIT, as schnorrCheckC).
+# S9b (Q-S9b-2 (a)): the Wasm host lowers ptMulC, poseidon2C,
+# schnorrCheckC and pairingCheckC to kernel calls, so ptmulc.lang,
+# p2c.lang, scc.lang and pcc.lang are IR lowerings, not refusals.
 # S9a refusals: memclash.lang defines an entry named memory next to a host-form
 # entry; amsucc.lang applies amSucc to a run-time Amount; amelim.lang eliminates
 # a run-time Amount; entryparams.lang has 513 parameters (above 512, Q-S9a-3).
@@ -418,10 +413,6 @@ ir_refused tree.lang "REFUSE_RUNTIME_TREE: tips: "
 ir_refused spine.lang "REFUSE_LOWER: trapHead: heap use has no static bound"
 ir_refused lazy.lang "REFUSE_LOWER: lazy: heap use has no static bound"
 ir_refused hop.lang "REFUSE_LOWER: hopDepth: a recursive fold over a block of families"
-ir_refused ptmulc.lang "REFUSE_LOWER: irX: the Wasm host does not lower ptMulC (HOST-LIMIT)"
-ir_refused p2c.lang "REFUSE_LOWER: irX: the Wasm host does not lower poseidon2C (HOST-LIMIT)"
-ir_refused scc.lang "REFUSE_LOWER: irX: the Wasm host does not lower schnorrCheckC (HOST-LIMIT)"
-ir_refused pcc.lang "REFUSE_LOWER: irX: the Wasm host does not lower pairingCheckC (HOST-LIMIT)"
 ir_refused memclash.lang "REFUSE_LOWER: memory: the name memory clashes with the memory export of the host form"
 ir_refused amsucc.lang "REFUSE_LOWER: badSucc: the Wasm host does not lower amSucc on a run-time Amount"
 ir_refused amelim.lang "REFUSE_LOWER: badElim: the Wasm host does not lower an elim over a run-time Amount or Height"
@@ -455,6 +446,14 @@ cmp -s "$tmp/block.lang.ir" test/ir/block.ir || { echo "FAIL block.lang: the IR 
 ir_lowered memnohost.lang
 ir_lowered slot.lang
 ir_lowered domain/t1.lang
+# S9b (Q-S9b-2 (a)): the 4 kernel files of S8b2 and the 2 kernel row
+# modules lower with IR_STMT_KERNEL.
+ir_lowered ptmulc.lang
+ir_lowered p2c.lang
+ir_lowered scc.lang
+ir_lowered pcc.lang
+ir_lowered kernel.lang
+ir_lowered pairing.lang
 echo "ir lowerings: $irlowered lowered"
 
 # The writer (S3): `langc --kit build
@@ -601,7 +600,7 @@ difkit() {
     *) kit examples/kit.txt "$(basename "$1")" ;;
   esac
 }
-for f in examples/*.lang test/ir/natops.lang test/ir/block.lang test/ir/proof-trap.lang test/ir/memnohost.lang test/ir/slot.lang domain/t1.lang; do
+for f in examples/*.lang test/ir/natops.lang test/ir/block.lang test/ir/proof-trap.lang test/ir/memnohost.lang test/ir/slot.lang domain/t1.lang test/ir/ptmulc.lang test/ir/p2c.lang test/ir/scc.lang test/ir/pcc.lang test/ir/kernel.lang test/ir/pairing.lang; do
   w="$tmp/$(basename "$f" .lang).wasm"
   wasms=$((wasms + 1))
   if ! build/langc $(difkit "$f") build "$f" -o "$w" 2>"$tmp/w.err" || ! wasm-validate "$w" 2>>"$tmp/w.err" ||
@@ -611,10 +610,13 @@ for f in examples/*.lang test/ir/natops.lang test/ir/block.lang test/ir/proof-tr
     fail=$((fail + 1))
     continue
   fi
-  # S9a: memnohost.lang, slot.lang and domain/t1.lang do not run grid.awk.
-  # slot.lang and domain/t1.lang run hostrows below.
+  # S9a: memnohost, slot and domain/t1.lang skip grid.awk; slot and
+  # domain/t1.lang run hostrows below. S9b: the 6 kernel modules skip
+  # grid.awk; kernel.lang and pairing.lang run hostrows below.
   case "$f" in
     test/ir/memnohost.lang | test/ir/slot.lang | domain/t1.lang) continue ;;
+    test/ir/ptmulc.lang | test/ir/p2c.lang | test/ir/scc.lang) continue ;;
+    test/ir/pcc.lang | test/ir/kernel.lang | test/ir/pairing.lang) continue ;;
   esac
   # Filter host-form (`slot bytes,`) entries from grid.awk (examples/base.lang
   # sameTok lowers as a 1-slot entry in S9a).
@@ -781,6 +783,14 @@ hostrows() {
 }
 hostrows t1 domain/t1.lang test/ir/t1-rows.txt
 hostrows slot test/ir/slot.lang test/ir/slot-rows.txt
+hostrows kernel test/ir/kernel.lang test/ir/kernel-rows.txt
+hostrows pairing test/ir/pairing.lang test/ir/pairing-rows.txt
+# S9b (Q-S9b-4 (a)): kernel.wasm has 4 KiB of scratch (1 page), and
+# pairing.wasm has 64 KiB of pairing scratch (2 or more pages).
+pg=$(wasm-objdump -x "$tmp/kernel.wasm" 2>/dev/null | awk '/pages: initial=/ { sub(/.*initial=/, ""); sub(/ .*/, ""); print; exit }')
+[ "$pg" = "1" ] || { echo "FAIL kernel pages: want 1, got $pg"; fail=$((fail + 1)); }
+pg=$(wasm-objdump -x "$tmp/pairing.wasm" 2>/dev/null | awk '/pages: initial=/ { sub(/.*initial=/, ""); sub(/ .*/, ""); print; exit }')
+[ "${pg:-0}" -ge 2 ] 2>/dev/null || { echo "FAIL pairing pages: want 2 or more, got $pg"; fail=$((fail + 1)); }
 # A Flag argument larger than 1 (langc eval refuses it with EVAL_ARGS). The
 # ported no-trap writer (S2, Q-S2-2): the entry sets a Flag argument of 2
 # or more to 1 (flag_norm in src/wasm.c), so the module gives 4 and does
