@@ -1,0 +1,9 @@
+-- A statically empty spine reduces to the base case before lowering
+-- the arguments. Each unused argument would require an Amount elim.
+def emptyExponent : Amount -> Fe :=
+  fun (a : Amount) => fePowFrom frMod
+    (natToFr (elim (fun (x : Amount) => Nat) 0 (fun (x : Amount) (ih : Nat) => ih) a)) fbEnd feOne
+
+def emptyHorner : Amount -> Fe :=
+  fun (a : Amount) => hkHorn
+    (natToFr (elim (fun (x : Amount) => Nat) 0 (fun (x : Amount) (ih : Nat) => ih) a)) flNil 1w

@@ -313,3 +313,108 @@ one change at a time in isolated copies of the tree, are each killed
 | m10 | zero high limb in `word_to_fr` (`src/front/lower.c`) | `kernel` (2 mismatches: `kNatToFr` and `kAmToFr` at `4294967301`, want `0 5 1 ...`, got `0 5 0 ...`) |
 | m11 | force `closed_same` to `1` in `helper_find` (`src/front/lower.c`) | `kernel` (4 mismatches: `kFeAddFr` calls `fpMod` helper `0`, `I` row `call 1` and `Fr` D rows fail) |
 | m12 | drop `htLe tMin` and `pcIn` guards in `gsAmendT1` (`domain/t1.lang`) | `t1` (4 mismatches: untrusted `cur.prT = 1` G row want `2 7`, untrusted `next.prPrices` G row want `2 8`, plus `gsAmendT1` IR/locals rows) |
+
+## The S9c1 nested slots, loop forms and shared helpers (S9c1)
+
+Date: 2026-12-04. S9c1 adds one-level bounded nested list slots (`WL` 64,
+`WLL` 44, `Share` slot 5723 words), `IR_STMT_PUT`, shape T tail folds
+(`LOOP_DEFS`, 15 defs) with `HELPER_SLOT` step helpers, per-step heap
+reset and static provenance checks (`step_ptr_safe`), shape N two-pass
+up-walk folds (`LOOP_N_DEFS`, 13 defs), `SEAL_MAX` 64 (52/64 used),
+`LOOP_BOUNDS` (`FeL` 512, `PtL` 128), and four shared `IR_STMT_CALL`
+helpers (`feMul`, `ptMadd`, `ptDbl`, `keccakF`). The measured modules:
+
+| Module | Bytes | Pages | Measurements |
+| --- | --- | --- | --- |
+| `slot.wasm` (`test/ir/slot.lang`) | 66263 | 9 | 20 host-form entries, 1 helper; adds `pShare` (`slot 5723 out 1 err 1`, 45784 slot bytes, 278 IR locals, 17991 heap words) |
+| `t1.wasm` (`domain/t1.lang`) | 153855 | 7 | unchanged from S9b (4 helpers; `sdExpandT1` 36 locals, `gsAmendT1` 86 locals) |
+| `kernel.wasm` (`test/ir/kernel.lang`) | 213136 | 1 | 6 helpers (`feMul` fp, `feAdd` x2, `feSub` x2, `keyEq`); `kSchnorr` 15 locals, `kPtMulFp` 14 locals |
+| `pairing.wasm` (`test/ir/pairing.lang`) | 142502 | 2 | unchanged from S9b (0 helpers) |
+| `honk.wasm` (`test/ir/honk.lang`) | 1407161 | 129 | 25 host-form entries, 36/64 helpers; before `hScGo` and `hPtMadd`: 706405 B / 50 pages / 35 helpers (down 8.7x from 6148247 B before shared helpers); `hScGo` (`slot 2863 out 8 err 1`) 9639 Wasm locals (unblocked from 102537 Wasm locals before `keccakF` helper); `hPtMadd` (`slot 40 out 24 err 0`) 14 Wasm locals; dropped Wasm locals: `hKcWl` 95 -> 46, `hKcWll` 95 -> 46, `hTake` 96 -> 49, `hMonts` 41 -> 14, `hShLag` 61 -> 23; `feMul` callers: `hBInv3` 21, `hShFold` 37, `hHorn` 20, `hDot` 17, `hShGeo` 33, `hShFdSqs` 22 |
+
+Two builds of all five hostrows modules give the same bytes (`cmp -s`).
+All 50 built modules pass `wasm-validate` and `build/notraptool` (zero
+new opcodes in `src/wasmop.h`, no Data section, memory `minimum =
+maximum`).
+
+The full gate (`make -B build`, `make check-clang`, `make check`) passes
+with `gate: 0 failures`: 37 examples (0 failed), 19 parse refusals, 207
+check refusals, 10 kit-only refusals, 226 json refusals, 5 json lines,
+38 fmt idempotent, 184 evals, 994 crypto oracle rows (0 mismatches), 37
+example IR lowerings, 10 IR refusals, 12 IR lowerings (up from 11), 2
+modules with no memory export, 3 refused builds, 4 notrap modules, 7
+notrap bad rows, 10 spine evals, 50 valid Wasm modules (up from 49),
+1846 differential cases (0 mismatches), `t1 rows: 20 diff, 7 golden, 2
+abi, 4 ir, 2 locals, 0 mismatches` (35), `slot rows: 59 diff, 21 golden,
+9 abi, 5 ir, 2 locals, 0 mismatches` (96), `kernel rows: 38 diff, 13
+golden, 7 abi, 7 ir, 2 locals, 0 mismatches` (67), `pairing rows: 14
+diff, 4 golden, 2 abi, 2 ir, 1 locals, 0 mismatches` (23), `honk rows:
+68 diff, 6 golden, 25 abi, 33 ir, 25 locals, 0 mismatches` (157). Review,
+domain and path regressions pass.
+
+## The mutants of the S9c1 rows (S9c1)
+
+Four mutants and two negative refusal checks, each in an isolated copy of
+the tree, all pass:
+
+| Mutant / Check | Change | Result |
+| --- | --- | --- |
+| m5 | skip the last loop step PUT (`src/front/lower.c`) | KILLED by `honk` (`hMsm3` 3-point D rows differ) |
+| m6 | skip `HELPER_SLOT` heap-mark reset (`src/wasm.c`) | KILLED by `honk` (`hKcWll` 10 x 64 word golden row traps) |
+| pass-2 reverse | reverse the shape N pass-2 frame chain before up-walk (`src/front/lower.c`) | KILLED by `honk` (15 D rows differ: `hBInv3` 2, `hHorn` 2, `hPtSeg` 4, `hScGo` 3, `hShFold` 1, `hShGeo` 2, `hWllFes` 1) |
+| m7 | flip round-0 constant in `krAll` (`0x00000001w` to `0x00000003w`, `domain/domain.lang`) | KILLED by `honk` (13 D rows differ vs unmutated eval: `hKcWl` 3, `hKcWll` 3, `hScGo` 4, `hTake` 3; mutant Wasm vs mutant eval: 0 mismatches) |
+| negative provenance | store freshly allocated `flCons` in `hkMsmL` step accumulator | PASS (`REFUSE_LOWER` by `step_ptr_safe`) |
+| negative 2-IH | add 2-IH `hkShSgOn` to `LOOP_N_DEFS` (`src/front/eval.c`, `src/front/lower.c`) | PASS (`REFUSE_RUNTIME_CLOSURE: hkShSgOn`) |
+
+## The S9c2 settleT1 entry and full zkVrf lowering (S9c2)
+
+Date: 2026-12-04. S9c2 adds `settleT1` to `domain/t1.lang` with full
+`zkVrf` lowering (Q-S9c-2 (a), Q-S9c-5 (a), Q-S9c-6 (a), Q-S9c-7 (a),
+Q-S9c-8 (a)). The entry checks the untrusted `Params` laws (`htLe tMin`
+for `belowTMin` and `pcIn` for `badPrice`) and `shN e <= 22`
+(`badShare`) in that order, then runs `settle`. Out word 0 is 1 for
+`settled` or 0 for `unfilled`, and `err 1` carries the reject `Reason`.
+The measured module:
+
+| Module | Bytes | Pages | Measurements |
+| --- | --- | --- | --- |
+| `t1.wasm` (`domain/t1.lang`) | 2438226 | 1524 | 3 host-form entries, 42/64 helpers, 83 funcs, 64 KiB scratch tier; `settleT1` (`slot 29253 out 1 err 1`, 234024 slot bytes, 59547 IR locals, 12446967 heap words, 9668 Wasm locals, 1358032 B body); `sdExpandT1` (36 Wasm locals) and `gsAmendT1` (86 Wasm locals) unchanged |
+
+Two builds of all five hostrows modules give the same bytes (`cmp -s`).
+All 50 built modules pass `wasm-validate` and `build/notraptool` (zero
+new opcodes in `src/wasmop.h`, no Data section, memory `minimum =
+maximum`).
+
+The full gate (`make -B build`, `make check-clang`, `make check`) passes
+with `gate: 0 failures`: 37 examples (0 failed), 19 parse refusals, 207
+check refusals, 10 kit-only refusals, 226 json refusals, 5 json lines,
+38 fmt idempotent, 184 evals, 994 crypto oracle rows (0 mismatches), 37
+example IR lowerings, 10 IR refusals, 12 IR lowerings, 2 modules with no
+memory export, 3 refused builds, 4 notrap modules, 7 notrap bad rows, 10
+spine evals, 50 valid Wasm modules, 1846 differential cases (0
+mismatches), `t1 rows: 29 diff, 15 golden, 3 abi, 7 ir, 3 locals, 0
+mismatches` (57, up from 35), `slot rows: 59 diff, 21 golden, 9 abi, 5
+ir, 2 locals, 0 mismatches` (96), `kernel rows: 38 diff, 13 golden, 7
+abi, 7 ir, 2 locals, 0 mismatches` (67), `pairing rows: 14 diff, 4
+golden, 2 abi, 2 ir, 1 locals, 0 mismatches` (23), `honk rows: 68 diff,
+6 golden, 25 abi, 33 ir, 25 locals, 0 mismatches` (157). Review, domain
+and path regressions pass.
+
+## The mutants of the S9c2 rows (S9c2)
+
+Eight mutants (`m1` to `m4`, `m8` to `m11`), one change at a time in
+isolated copies of the tree, are each killed (8/8 killed: 7 row kills
+and `m4` check kill; 12/12 total S9c mutants killed across S9c1 and
+S9c2; `m0` unmutated control PASS on `slot` 96/96 and `t1` 57/57; max
+child RSS 2529 MB, below the 4096 MB cap):
+
+| Mutant | Change | Killed by |
+| --- | --- | --- |
+| m1 | drop inner `WL` count guard in `slot_list_load` (`src/front/lower.c`) | `slot` (3 mismatches: `G` `pShare` inner count 65, want `1`, got `0 3150351244`, plus 1 D and 1 G `pShare` row) |
+| m2 | use inner cell stride `k` instead of `1 + B*k` for `WLL` (`src/front/lower.c`) | `slot` (10 mismatches: `D` `pShare` 2-cell row, want `0 1003932824`, got `0 12`, plus 9 D/G `pShare` rows) and `t1` (3 `G` `settleT1` rows) |
+| m3 | drop `prFloor` (`htLe tMin (prT p)`) re-check in `settleT1` (`domain/t1.lang`) | `t1` (1 mismatch: `G` `settleT1` `prT = 1`, want `2 7`, got `2 3`) |
+| m4 | swap `badCert` and `badShare` order (`settleCert` / `settleShare`, `domain/domain.lang`) | killed by the checker (law `s1Accept`: `langc --kit build` refuses both `slot` and `t1` with `TYPE_MISMATCH` because the settle laws unfold `settleCert`); the `t1` `D` row `badCert` + bad share (want `2 6`) stays as the row guard |
+| m8 | swap `settled` and `unfilled` out word (`inr unit` / `inl unit`) in `settleT1` (`domain/t1.lang`) | `t1` (2 mismatches: `G` `settleT1` FA accept `settled` want `0 1`, got `0 0`, and `unfilled` want `0 0`, got `0 1`) |
+| m9 | ignore `pairingCheckC` result in `zkVrfF` (`domain/domain.lang`, force `inr unit`) | `t1` (1 mismatch: `G` `settleT1` negated on-curve `W` row, want `2 1`, got `0 1`; the other 2 `settleT1` `G` rows with want `2 1` still reject before pairing: FA proof + FB pub at sumcheck round 0, tampered last word at decode) |
+| m10 | lower `LIST_BOUNDS` `WLL` from 44 to 43 (`src/front/check.c`) | `slot` (5 mismatches: `G` `pShare` 44-cell row, want `0 2601307331`, got `1`, plus 2 D, 1 G and `E` `pShare` ABI row) and `t1` (4 mismatches: 3 `G` and `E` `settleT1` ABI row) |
+| m11 | drop `shN <= 22` guard (`sNot (wLt 22w (shN e))`) in `settleT1` (`domain/t1.lang`) | `t1` (1 mismatch: `D` `settleT1` `shN = 23` with spent nf, want `2 1`, got `2 3`) |

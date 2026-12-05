@@ -60,8 +60,8 @@ I|kFeMulFp|kernel 0
 I|kPtMulFp|kernel 1
 I|kPoseidon2|kernel 2
 I|kSchnorr|kernel 3
-I|kFeAddFp|call 0
-I|kFeAddFr|call 1
-I|kKeyEqFold|call 4 \(.*\) \[mark l[0-9]+\]
+I|kFeAddFp|call 1
+I|kFeAddFr|call 2
+I|kKeyEqFold|call 5 \(.*\) \[mark l[0-9]+\]
 L|kSchnorr|15
 L|kPtMulFp|14

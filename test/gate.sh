@@ -454,6 +454,10 @@ ir_lowered scc.lang
 ir_lowered pcc.lang
 ir_lowered kernel.lang
 ir_lowered pairing.lang
+# S9c1 (Q-S9c-3r (a)): Honk shape T, shape N and shape V loop pieces lower
+# with IR_STMT_PUT, HELPER_SLOT step helpers and LOOP_BOUNDS.
+ir_lowered honk.lang
+ir_lowered empty-fold.lang
 echo "ir lowerings: $irlowered lowered"
 
 # The writer (S3): `langc --kit build
@@ -600,7 +604,7 @@ difkit() {
     *) kit examples/kit.txt "$(basename "$1")" ;;
   esac
 }
-for f in examples/*.lang test/ir/natops.lang test/ir/block.lang test/ir/proof-trap.lang test/ir/memnohost.lang test/ir/slot.lang domain/t1.lang test/ir/ptmulc.lang test/ir/p2c.lang test/ir/scc.lang test/ir/pcc.lang test/ir/kernel.lang test/ir/pairing.lang; do
+for f in examples/*.lang test/ir/natops.lang test/ir/block.lang test/ir/proof-trap.lang test/ir/memnohost.lang test/ir/slot.lang domain/t1.lang test/ir/ptmulc.lang test/ir/p2c.lang test/ir/scc.lang test/ir/pcc.lang test/ir/kernel.lang test/ir/pairing.lang test/ir/honk.lang; do
   w="$tmp/$(basename "$f" .lang).wasm"
   wasms=$((wasms + 1))
   if ! build/langc $(difkit "$f") build "$f" -o "$w" 2>"$tmp/w.err" || ! wasm-validate "$w" 2>>"$tmp/w.err" ||
@@ -617,6 +621,7 @@ for f in examples/*.lang test/ir/natops.lang test/ir/block.lang test/ir/proof-tr
     test/ir/memnohost.lang | test/ir/slot.lang | domain/t1.lang) continue ;;
     test/ir/ptmulc.lang | test/ir/p2c.lang | test/ir/scc.lang) continue ;;
     test/ir/pcc.lang | test/ir/kernel.lang | test/ir/pairing.lang) continue ;;
+    test/ir/honk.lang) continue ;;
   esac
   # Filter host-form (`slot bytes,`) entries from grid.awk (examples/base.lang
   # sameTok lowers as a 1-slot entry in S9a).
@@ -785,6 +790,7 @@ hostrows t1 domain/t1.lang test/ir/t1-rows.txt
 hostrows slot test/ir/slot.lang test/ir/slot-rows.txt
 hostrows kernel test/ir/kernel.lang test/ir/kernel-rows.txt
 hostrows pairing test/ir/pairing.lang test/ir/pairing-rows.txt
+hostrows honk test/ir/honk.lang test/ir/honk-rows.txt
 # S9b (Q-S9b-4 (a)): kernel.wasm has 4 KiB of scratch (1 page), and
 # pairing.wasm has 64 KiB of pairing scratch (2 or more pages).
 pg=$(wasm-objdump -x "$tmp/kernel.wasm" 2>/dev/null | awk '/pages: initial=/ { sub(/.*initial=/, ""); sub(/ .*/, ""); print; exit }')

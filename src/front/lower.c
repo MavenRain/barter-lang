@@ -48,6 +48,39 @@ struct Buf {
 /* S9a: the largest depth of run-time elims that test their `ih` variable at
    one time. */
 #define LOW_WATCH_MAX 8u
+/* S9c1: constructor eta-contraction stack for matched loop/arm scrutinees
+   (rebuilding c(f0..fk) returns the matched pointer directly). */
+#define ETA_MAX 16u
+#define ETA_FIELDS_MAX 8u
+
+typedef struct {
+  uint32_t ctor;
+  uint32_t field_count;
+  uint32_t field_levels[ETA_FIELDS_MAX];
+  Operand op;
+} EtaMatch;
+
+/* S9c1: a nested Shape T loop slot registered inside a step helper so
+   step_ptr_safe can track below-mark provenance through inner HELPER_SLOT
+   calls. */
+#define INNER_LOOPS_MAX 8u
+#define INNER_DEPS_MAX 16u
+
+typedef struct {
+  uint32_t at_local;
+  const IrExpr *deps[INNER_DEPS_MAX];
+  uint32_t dep_count;
+} InnerLoop;
+
+typedef struct StepCtx StepCtx;
+
+/* S9c1: Shape N pass-2 IH replacement stack (App(IH, ..) lowers to op). */
+#define IH_STACK_MAX 8u
+
+typedef struct {
+  uint32_t level;
+  Operand op;
+} IhBind;
 
 typedef struct {
   Machine *m;
@@ -61,6 +94,13 @@ typedef struct {
   uint32_t host; /* S9a: 1 in a host-form entry */
   struct Helpers *helpers; /* S9b: the helper table of the module */
   int in_helper;           /* S9b: 1 while the lowering of a helper runs */
+  int in_step;             /* S9c1: 1 while the lowering of a loop step helper runs */
+  int step_over;           /* S9c1: set to 1 if a step helper can return 2 (nested bound) */
+  StepCtx *step_ctx;       /* S9c1: active step context when in_step != 0 */
+  EtaMatch eta[ETA_MAX];   /* S9c1: matched constructor eta-contraction stack */
+  uint32_t eta_count;
+  IhBind ih_stack[IH_STACK_MAX]; /* S9c1: active Shape N pass-2 IH bindings */
+  uint32_t ih_depth;
 } Low;
 
 /* S9b (Q-S9b-3 (a)): the helper table of one module. A sealed def of
@@ -74,17 +114,25 @@ typedef struct {
 #define HELPER_ARGS_MAX 8u
 #define HELPER_SAME_DEPTH 256u
 /* The flag of a key. HELPER_TAG: the helper gives the tag of a Sum Unit
-   Unit, and the caller makes the block again (flag_block). */
+   Unit, and the caller makes the block again (flag_block). HELPER_SLOT: a
+   loop step helper (writes the slot block, returns 0 continue / 1 exit / 2
+   nested bound overflow, heap mark reset on return). */
 #define HELPER_TAG 1u
+#define HELPER_SLOT 2u
+#define NO_ARM UINT32_MAX
+#define LOOP_ACCS_MAX 8u
 
 typedef struct {
   Op op;
   uint32_t def;  /* the def index of the sealed def */
+  uint32_t arm;  /* NO_ARM for a regular helper, or ctor index for a loop step */
   uint32_t mask; /* bit I: argument I is open */
   const Value *closed[HELPER_ARGS_MAX];
   uint32_t host;     /* the host flag of the entry that made the helper */
   uint32_t building; /* 1 while the lowering of the helper runs */
-  uint32_t flag;     /* 0 or HELPER_TAG */
+  uint32_t flag;     /* 0, HELPER_TAG, or HELPER_SLOT */
+  uint32_t has_exit; /* S9c1: 1 when a loop step helper can early-exit */
+  uint32_t has_over; /* S9c1: 1 when a loop step helper can return 2 */
 } HelperKey;
 
 typedef struct Helpers {
@@ -443,6 +491,15 @@ static const Value *fresh(Low *l, Operand o) {
   return val_var(l->m, l->level_count++);
 }
 
+/* S9c1: a fresh variable whose operand is NULL (poisoned): lowering a read of
+   it refuses with REFUSE_RUNTIME_CLOSURE without consuming a watch slot. */
+static const Value *fresh_poison(Low *l) {
+  if (l->level_count == l->level_cap && !levels_grow(l))
+    return NULL;
+  l->levels[l->level_count].w = NULL;
+  return val_var(l->m, l->level_count++);
+}
+
 static const char *op_word(IrOp op) {
   switch (op) {
   case IR_OP_ADD:
@@ -609,6 +666,13 @@ static void stmt_print(const IrStmt *s, FILE *out, unsigned depth) {
       fprintf(out, " [mark l%u]", (unsigned)s->mark);
     fputs("\n", out);
     return;
+  case IR_STMT_PUT:
+    fputs("put ", out);
+    expr_print(s->field_count == 1u ? s->fields[0] : NULL, out, 0);
+    fprintf(out, " word %u := ", (unsigned)s->local);
+    expr_print(s->expr, out, 0);
+    fputs("\n", out);
+    return;
   case IR_STMT_RETURN:
     fputs("return ", out);
     expr_print(s->expr, out, 0);
@@ -754,21 +818,43 @@ static int closed_same(const Value *a, const Value *b, uint32_t depth) {
   return a == b;
 }
 
-/* S9b: the number of the helper for the sealed def application V with the
-   open mask MASK in an entry with the host flag HOST, or HELPERS_MAX when
-   the table has no such helper. */
-static uint32_t helper_find(const Helpers *h, const Value *v, uint32_t mask, uint32_t host) {
+/* S9b/S9c1: the number of the helper for OP, DEF, ARM with the open mask MASK
+   and host flag HOST, or HELPERS_MAX when the table has no such helper. */
+static uint32_t helper_find(const Helpers *h, Op op, uint32_t def, uint32_t arm, const Value *v, uint32_t argc,
+                            uint32_t mask, uint32_t host) {
   uint32_t k;
   uint32_t i;
   int same;
   for (k = 0u; k < h->count; k++) {
-    same = h->keys[k].op == v->op && h->keys[k].def == v->inst && h->keys[k].mask == mask && h->keys[k].host == host;
-    for (i = 0u; i < v->argc && same; i++)
+    same = h->keys[k].op == op && h->keys[k].def == def && h->keys[k].arm == arm && h->keys[k].mask == mask &&
+           h->keys[k].host == host;
+    for (i = 0u; i < argc && same; i++)
       same = open_at(mask, i) != 0u || closed_same(h->keys[k].closed[i], v->args[i], HELPER_SAME_DEPTH);
     if (same)
       return k;
   }
   return HELPERS_MAX;
+}
+
+/* S9c1: adds a helper row for OP, DEF, ARM, V, ARGC, MASK, HOST and marks it
+   as building. The table has a free row. */
+static uint32_t key_add(Helpers *h, Op op, uint32_t def, uint32_t arm, const Value *v, uint32_t argc, uint32_t mask,
+                        uint32_t host) {
+  uint32_t k = h->count++;
+  HelperKey *key = &h->keys[k];
+  uint32_t i;
+  key->op = op;
+  key->def = def;
+  key->arm = arm;
+  key->mask = mask;
+  key->host = host;
+  key->building = 1u;
+  key->flag = 0u;
+  key->has_exit = 0u;
+  key->has_over = 0u;
+  for (i = 0u; i < HELPER_ARGS_MAX; i++)
+    key->closed[i] = i < argc && open_at(mask, i) == 0u ? v->args[i] : NULL;
+  return k;
 }
 
 /* S9b: lowers helper K one time: the sealed def of V applied to the closed
@@ -815,7 +901,7 @@ static int helper_build(Low *l, uint32_t k, const char *name, const Value *v) {
   /* A flag helper gives word 0 (the tag) of its Sum Unit Unit block, thus
      no heap address goes out of the helper. */
   ok = got(&c, f) && lower(&c, &body, f, &r) &&
-       emit(&c, &body, stmt_expr(&c, IR_STMT_RETURN, key->flag != 0u ? ex_load(&c, r.w, 0u) : r.w));
+       emit(&c, &body, stmt_expr(&c, IR_STMT_RETURN, key->flag == HELPER_TAG ? ex_load(&c, r.w, 0u) : r.w));
   m->depth = depth;
   m->def = def;
   if (!ok)
@@ -845,19 +931,12 @@ static const char *const FLAG_DEFS[] = {"keyEq", "smEq", "pcIn"};
    *K gets the row number. The table has a free row. */
 static int helper_new(Low *l, const Value *v, uint32_t mask, const char *name, uint32_t *k) {
   Helpers *h = l->helpers;
-  HelperKey *key = &h->keys[h->count];
+  uint32_t idx = key_add(h, v->op, v->inst, NO_ARM, v, v->argc, mask, l->host);
+  HelperKey *key = &h->keys[idx];
   uint32_t i;
-  key->op = v->op;
-  key->def = v->inst;
-  key->mask = mask;
-  key->host = l->host;
-  key->building = 1u;
-  key->flag = 0u;
-  for (i = 0u; i < HELPER_ARGS_MAX; i++)
-    key->closed[i] = i < v->argc && open_at(mask, i) == 0u ? v->args[i] : NULL;
   for (i = 0u; i < sizeof FLAG_DEFS / sizeof FLAG_DEFS[0]; i++)
     key->flag = strcmp(name, FLAG_DEFS[i]) == 0 ? HELPER_TAG : key->flag;
-  *k = h->count++;
+  *k = idx;
   return helper_build(l, *k, name, v);
 }
 
@@ -886,7 +965,7 @@ static int helper_call(Low *l, Buf *b, const Value *v, const char *name, uint32_
   Helpers *h = l->helpers;
   const IrExpr **fields = arena_alloc(l->m->arena, (size_t)v->argc * sizeof *fields);
   IrStmt *s = stmt_new(l, IR_STMT_CALL);
-  uint32_t k = h == NULL ? HELPERS_MAX : helper_find(h, v, mask, l->host);
+  uint32_t k = h == NULL ? HELPERS_MAX : helper_find(h, v->op, v->inst, NO_ARM, v, v->argc, mask, l->host);
   uint32_t n = 0u;
   uint32_t i;
   Operand o;
@@ -920,7 +999,8 @@ static int helper_call(Low *l, Buf *b, const Value *v, const char *name, uint32_
 
 /* S9b (Q-S9b-3 (a)): the sealed defs that lower to a helper call when an
    argument is open. */
-static const char *const HELPER_DEFS[] = {"keyEq", "smEq", "smMsg", "pcIn", "feAdd", "feSub"};
+static const char *const HELPER_DEFS[] = {"keyEq", "smEq",  "smMsg",  "pcIn",  "feAdd",
+                                          "feSub", "feMul", "ptMadd", "ptDbl", "keccakF"};
 
 /* S9a: a sealed def on open arguments. Unfold the def when no direct word
    lowering applies. S9b: a def of HELPER_DEFS lowers to a helper call. */
@@ -938,8 +1018,11 @@ static int sealed_spec(Low *l, Buf *b, const Value *v, Operand *out) {
   for (i = 0u; i < sizeof HELPER_DEFS / sizeof HELPER_DEFS[0]; i++)
     helper = helper || strcmp(name, HELPER_DEFS[i]) == 0;
   /* The pontoon 385a233 pattern: keep the closed modulus in the key and pass
-     both data arguments as parameters so one helper serves all calls. */
-  if (mask != 0u && v->argc == 3u && (mask & 1u) == 0u && (strcmp(name, "feAdd") == 0 || strcmp(name, "feSub") == 0))
+     both data arguments as parameters so one helper serves all calls. S9c1:
+     feMul and ptMadd too (feToMont gives a closed second factor). */
+  if (mask != 0u && v->argc == 3u && (mask & 1u) == 0u &&
+      (strcmp(name, "feAdd") == 0 || strcmp(name, "feSub") == 0 || strcmp(name, "feMul") == 0 ||
+       strcmp(name, "ptMadd") == 0))
     mask = 6u;
   if (helper && mask != 0u && v->argc <= HELPER_ARGS_MAX)
     return helper_call(l, b, v, name, mask, out);
@@ -982,11 +1065,38 @@ static int word_ctor(Low *l, Buf *b, const Value *v, uint32_t family, Operand *o
   return out->w != NULL && word_bound(l, b, ex_bin(l, IR_OP_LT, out->w, x.w));
 }
 
+static void eta_push(Low *l, uint32_t ctor, uint32_t field_count, const uint32_t *levels, Operand op) {
+  EtaMatch *e;
+  uint32_t k;
+  if (l->eta_count >= ETA_MAX || field_count > ETA_FIELDS_MAX || op.w == NULL)
+    return;
+  e = &l->eta[l->eta_count++];
+  e->ctor = ctor;
+  e->field_count = field_count;
+  for (k = 0u; k < field_count; k++)
+    e->field_levels[k] = levels[k];
+  e->op = op;
+}
+
 static int lower_ctor(Low *l, Buf *b, const Value *v, Operand *out) {
   const CtorInfo *c = &l->m->ctors[v->inst];
   const FamilyInfo *fam = &l->m->families[c->family];
+  uint32_t i;
+  uint32_t k;
   if (word_family(l->m, c->family) != WORD_FAMILY_NONE)
     return word_ctor(l, b, v, c->family, out);
+  for (i = l->eta_count; i > 0u; i--) {
+    const EtaMatch *e = &l->eta[i - 1u];
+    int same = e->ctor == v->inst && e->field_count == c->field_count && v->argc == fam->param_count + c->field_count;
+    for (k = 0u; same && k < e->field_count; k++) {
+      const Value *a = v->args[fam->param_count + k];
+      same = a != NULL && a->kind == VAL_VAR && a->nat == e->field_levels[k];
+    }
+    if (same) {
+      *out = e->op;
+      return 1;
+    }
+  }
   return ctor_full(l, b, v, fam->param_count, c->field_count, v->inst - fam->first_ctor, out);
 }
 
@@ -1789,6 +1899,16 @@ static int word_to_fr(Low *l, Buf *b, const Value *v, Operand *out) {
   return ops[0].w != NULL && ops[1].w != NULL && block_ops(l, b, 0, ops, 8u, out);
 }
 
+static uint32_t loop_bound(const Machine *m, uint32_t family);
+static int is_loop_n_def(const char *name);
+static int loop_n_lower(Low *l, Buf *b, const Value *h, const Value *const *more, uint32_t m, Operand *out);
+
+/* Unfold an empty loop spine normally, so unused arguments stay erased. */
+static int loop_has_empty_spine(const Value *v) {
+  const Value *list = v->argc != 0u ? v->args[v->argc - 1u] : NULL;
+  return val_is(list, OP_CTOR) && list->argc == 0u;
+}
+
 /* S9a: a sealed application (seal_lowering in eval.c). Word-family ops lower
    directly to word operations; any other sealed def unfolds via sealed_spec. */
 static int amount_op(Low *l, Buf *b, const Value *v, Operand *out) {
@@ -1810,6 +1930,8 @@ static int amount_op(Low *l, Buf *b, const Value *v, Operand *out) {
     return decay_test(l, b, v, out);
   if (v->argc == 1u && (strcmp(name, "amToFr") == 0 || strcmp(name, "htToFr") == 0 || strcmp(name, "natToFr") == 0))
     return word_to_fr(l, b, v, out);
+  if (v->argc >= 1u && is_loop_n_def(name) && !loop_has_empty_spine(v))
+    return loop_n_lower(l, b, v, NULL, 0u, out);
   return sealed_spec(l, b, v, out);
 }
 
@@ -1892,7 +2014,7 @@ static int word_type(const Low *l, const Value *t) {
    heap top back to the saved local, so the heap bound is one step. */
 static int elim_walk(Low *l, Buf *b, const Value *v, Operand x, const uint32_t *rec, Slot acc, int reset) {
   const FamilyInfo *fam = &l->m->families[v->field - 1u];
-  uint64_t bound = l->host != 0u ? family_bound(l->m, v->field - 1u) : 0u;
+  uint64_t bound = l->host != 0u ? (reset ? family_bound(l->m, v->field - 1u) : loop_bound(l->m, v->field - 1u)) : 0u;
   uint64_t fuel = bound != 0u ? bound + 1u : SPINE_FUEL;
   const IrExpr *node;
   Walk w;
@@ -2150,10 +2272,12 @@ static int lower_stuck(Low *l, Buf *b, const Value *v, Operand *out) {
   return internal(l, "an unknown operation");
 }
 
-/* S9a: a neutral application whose head is a stuck elim at Sum, either,
-   option (the extra arguments applied in each arm), or an elim at Unit
-   (case applied to the arguments, no SWITCH). Each other head is a function
-   value at run time. */
+static int family_elim_more(Low *l, Buf *b, const Value *h, const Value *const *more, uint32_t m, Operand *out);
+static int def_more(Low *l, Buf *b, const Value *h, const Value *const *more, uint32_t m, Operand *out);
+
+/* S9a/S9c1: a neutral application whose head is a stuck elim at Sum, either,
+   option, non-recursive family elim (hkUn), sealed loop def (Q-S9c-3r (a)),
+   or an elim at Unit. Each other head is a function value at run time. */
 static int lower_app(Low *l, Buf *b, const Value *v, Operand *out) {
   static const uint32_t OPTION_FIELDS[2] = {0u, 1u};
   const Value **more;
@@ -2163,6 +2287,15 @@ static int lower_app(Low *l, Buf *b, const Value *v, Operand *out) {
   uint32_t i;
   for (; h->kind == VAL_APP; h = h->dom)
     m++;
+  if (h->kind == VAL_VAR) {
+    for (i = l->ih_depth; i > 0u; i--) {
+      if (l->ih_stack[i - 1u].level == h->nat) {
+        *out = l->ih_stack[i - 1u].op;
+        return 1;
+      }
+    }
+    return closure(l);
+  }
   if (h->kind != VAL_STUCK)
     return closure(l);
   more = arena_alloc(l->m->arena, ((size_t)m + 1u) * sizeof *more);
@@ -2176,6 +2309,10 @@ static int lower_app(Low *l, Buf *b, const Value *v, Operand *out) {
     return cases_more(l, b, h->args[2], h->args, SUM_FIELDS, 2, more, m, out);
   if (h->op == OP_OPTION_ELIM && h->argc == 3u)
     return cases_more(l, b, h->args[2], h->args, OPTION_FIELDS, 2, more, m, out);
+  if (h->op == OP_ELIM && h->field != 0u)
+    return family_elim_more(l, b, h, more, m, out);
+  if (h->op == OP_DEF_APP)
+    return def_more(l, b, h, more, m, out);
   if (h->op != OP_ELIM || h->field != 0u || h->inst != 1u || h->argc != 3u || val_is(h->args[2], OP_HCOMP))
     return closure(l);
   for (c = h->args[1], i = 0; i < m && c != NULL; i++)
@@ -2205,6 +2342,8 @@ static int lower_value(Low *l, Buf *b, const Value *v, Operand *out) {
     if (v->nat >= l->level_count)
       return internal(l, "a variable without an operand");
     watch_read(l, v->nat);
+    if (l->levels[v->nat].w == NULL)
+      return closure(l);
     *out = l->levels[v->nat];
     return 1;
   case VAL_OP:
@@ -2260,6 +2399,7 @@ static int heap_stmt(const IrStmt *s, uint64_t *kept, uint64_t *peak) {
   switch (s->kind) {
     case IR_STMT_SET:
     case IR_STMT_STORE:
+    case IR_STMT_PUT:
     case IR_STMT_RETURN:
       return 1;
     case IR_STMT_ALLOC:
@@ -2576,15 +2716,17 @@ static int host_result(Low *l, Buf *b, const Entry *e, Operand r) {
   return host_out_value(l, b, e, base) && emit(l, b, stmt_expr(l, IR_STMT_RETURN, ex_const(l, 0)));
 }
 
-/* S9a (Q-S9-3 (a)): the place of a slot load. BASE NULL is the top-level
-   slots of the entry (byte IR_HOST_HEAP_BASE + 8 * SLOT); list counts go to
-   COUNTS and top-level guards go to TESTS (or B when inside a sum arm).
-   Non-NULL BASE is the byte of a list cell (guards stay in B). */
+/* S9a (Q-S9-3 (a)), S9c1 (Q-S9c-2 (a)): the place of a slot load. BASE NULL
+   is the top-level slots of the entry (byte IR_HOST_HEAP_BASE + 8 * SLOT);
+   list counts go to COUNTS and top-level guards go to TESTS (or B when inside
+   a sum arm). Non-NULL BASE is the byte of a list cell (guards stay in B).
+   CELL is the list nesting depth (0 top-level, 1 outer cell, 2 inner cell). */
 typedef struct {
   Buf *counts;
   Buf *tests;
   const IrExpr *base;
   uint64_t slot;
+  int cell;
 } SlotAt;
 
 static const IrExpr *slot_word(Low *l, SlotAt *at) {
@@ -2657,9 +2799,10 @@ static int slot_flag(Low *l, Buf *b, SlotAt *at, Operand *out) {
   return out->w != NULL;
 }
 
-/* S9a: load a bounded list family (nil | cons fields tail) from slots at AT.
-   Count goes to AT->counts (or B), bound test to AT->tests (or B), and cells
-   are loaded from bound - 1 down to 0 inside if (idx < k). */
+/* S9a, S9c1 (Q-S9c-2 (a)): load a bounded list family (nil | cons fields tail)
+   from slots at AT (up to one nested level, AT->cell < 2). Count goes to
+   AT->counts (or B), bound test to AT->tests (or B), and cells are loaded from
+   bound - 1 down to 0 inside if (idx < k). */
 static int slot_list_load(Low *l, Buf *b, uint32_t family, SlotAt *at, Operand *out) {
   const FamilyInfo *fam = &l->m->families[family];
   const CtorInfo *c = &l->m->ctors[fam->first_ctor];
@@ -2670,6 +2813,7 @@ static int slot_list_load(Low *l, Buf *b, uint32_t family, SlotAt *at, Operand *
   Buf yes = buf_under(b);
   Buf no = buf_under(b);
   SlotAt cell;
+  const IrExpr *end;
   Operand nil;
   Operand block;
   Operand *ops;
@@ -2679,7 +2823,7 @@ static int slot_list_load(Low *l, Buf *b, uint32_t family, SlotAt *at, Operand *
   uint32_t byte;
   uint32_t n;
   uint32_t i;
-  if (bound == 0u || at->base != NULL || fam->ctor_count != 2u || c[0].field_count != 0u || c[1].field_count < 2u)
+  if (bound == 0u || at->cell >= 2 || fam->ctor_count != 2u || c[0].field_count != 0u || c[1].field_count < 2u)
     return internal(l, "a slot family with no slot form");
   n = c[1].field_count - 1u;
   ops = arena_alloc(l->m->arena, ((size_t)n + 1u) * sizeof *ops);
@@ -2695,6 +2839,7 @@ static int slot_list_load(Low *l, Buf *b, uint32_t family, SlotAt *at, Operand *
   cell.tests = NULL;
   cell.base = ex_local(l, byte);
   cell.slot = 0;
+  cell.cell = at->cell + 1;
   if (cell.base == NULL)
     return 0;
   for (i = 0; i < n; i++)
@@ -2703,9 +2848,10 @@ static int slot_list_load(Low *l, Buf *b, uint32_t family, SlotAt *at, Operand *
   ops[n] = operand(ex_local(l, cur));
   *out = operand(ex_local(l, cur));
   at->slot += (uint64_t)bound * cell.slot;
-  return ops[n].w != NULL && out->w != NULL && block_ops(l, b, 0, ops, 0, &nil) && set(l, b, cur, nil.w) &&
-         set(l, b, idx, ex_const(l, bound)) &&
-         set(l, b, byte, ex_const(l, IR_HOST_HEAP_BASE + (uint64_t)8 * at->slot)) &&
+  end = at->base == NULL ? ex_const(l, IR_HOST_HEAP_BASE + (uint64_t)8 * at->slot)
+                         : ex_bin(l, IR_OP_ADD, at->base, ex_const(l, (uint64_t)8 * at->slot));
+  return ops[n].w != NULL && out->w != NULL && end != NULL && block_ops(l, b, 0, ops, 0, &nil) &&
+         set(l, b, cur, nil.w) && set(l, b, idx, ex_const(l, bound)) && set(l, b, byte, end) &&
          block_ops(l, &yes, 1, ops, n + 1u, &block) && set(l, &yes, cur, block.w) &&
          set(l, &body, idx, ex_bin(l, IR_OP_SUB, ex_local(l, idx), ex_const(l, 1))) &&
          set(l, &body, byte, ex_bin(l, IR_OP_SUB, ex_local(l, byte), ex_const(l, (uint64_t)8 * cell.slot))) &&
@@ -2856,6 +3002,7 @@ static int slot_params(Low *l, Buf *b, uint32_t index, const Entry *e, const Val
   at.tests = &tests;
   at.base = NULL;
   at.slot = 0;
+  at.cell = 0;
   for (k = 0; k < e->param_count && *v != NULL; k++) {
     if (t == NULL || t->kind != VAL_PI)
       return internal(l, "a slot entry with no Pi type");
@@ -2868,6 +3015,3309 @@ static int slot_params(Low *l, Buf *b, uint32_t index, const Entry *e, const Val
   if (*v != NULL && at.slot != e->slot_words)
     return internal(l, "slot words that differ from the entry");
   return splice(l, b, &counts) && splice(l, b, &tests) && splice(l, b, &blocks);
+}
+
+/* S9c1 (Q-S9c-3r (a)): shape T loop form (pontoon port + k accumulators +
+   early exit + static list-accumulator provenance check). */
+
+static int is_sum_unit_unit_core(const Core *t) {
+  return t != NULL && t->kind == CORE_OP && t->op == OP_SUM && t->argc == 2u && t->args[0] != NULL &&
+         t->args[1] != NULL && t->args[0]->kind == CORE_OP && t->args[0]->op == OP_UNIT &&
+         t->args[1]->kind == CORE_OP && t->args[1]->op == OP_UNIT;
+}
+
+static int is_sum_unit_unit_val(const Value *t) {
+  return val_is(t, OP_SUM) && t->argc == 2u && val_is(t->args[0], OP_UNIT) && val_is(t->args[1], OP_UNIT);
+}
+
+static int is_verdict_fam(const Machine *m, uint32_t family) {
+  const FamilyInfo *fam;
+  if (family >= m->family_count)
+    return 0;
+  fam = &m->families[family];
+  return fam->origin != ORIGIN_PROGRAM && fam->name != NULL && strcmp(fam->name, "Verdict") == 0 &&
+         fam->param_count == 1u && fam->ctor_count == 2u;
+}
+
+static int family_is_rec(const Machine *m, uint32_t family) {
+  const FamilyInfo *fam = &m->families[family];
+  const CtorInfo *c = &m->ctors[fam->first_ctor];
+  uint32_t i;
+  uint32_t k;
+  for (i = 0u; i < fam->ctor_count; i++)
+    for (k = 0u; k < c[i].field_count; k++)
+      if (c[i].fields[k].recursive)
+        return 1;
+  return 0;
+}
+
+/* S9c1: collected list-pointer PUT statements in a step body for static
+   below-mark provenance checking. */
+typedef struct {
+  const IrStmt **items;
+  size_t count;
+  size_t cap;
+} PtrPuts;
+
+static int ptr_put_add(Low *l, PtrPuts *p, const IrStmt *s) {
+  size_t next;
+  const IrStmt **buf;
+  if (p->count == p->cap) {
+    next = p->cap == 0u ? 8u : p->cap * 2u;
+    buf = arena_alloc(l->m->arena, next * sizeof *buf);
+    if (buf == NULL)
+      return oom(l);
+    if (p->count != 0u)
+      memcpy(buf, p->items, p->count * sizeof *buf);
+    p->items = buf;
+    p->cap = next;
+  }
+  p->items[p->count++] = s;
+  return 1;
+}
+
+/* S9c1: word WORD of the slot block at AT := E (IR_STMT_PUT). When REC_PUTS is
+   non-NULL, record this PUT for the static below-mark provenance check. */
+static int put_word(Low *l, Buf *b, const IrExpr *at, uint32_t word, const IrExpr *e, PtrPuts *rec_puts) {
+  const IrExpr **fields = arena_alloc(l->m->arena, sizeof *fields);
+  IrStmt *s = at == NULL ? NULL : stmt_expr(l, IR_STMT_PUT, e);
+  if (fields == NULL)
+    return oom(l);
+  if (s != NULL) {
+    fields[0] = at;
+    s->local = word;
+    s->fields = fields;
+    s->field_count = 1u;
+  }
+  if (!emit(l, b, s))
+    return 0;
+  return rec_puts == NULL ? 1 : ptr_put_add(l, rec_puts, s);
+}
+
+static int acc_add(uint32_t *total, uint32_t n) {
+  if (n > ACC_SLOT_WORDS_MAX || *total > ACC_SLOT_WORDS_MAX - n)
+    return 0;
+  *total += n;
+  return 1;
+}
+
+static int acc_family_words(const Machine *m, uint32_t family, uint32_t depth, uint32_t *out);
+
+static int acc_core_words(const Machine *m, const Core *t, uint32_t depth, uint32_t *out) {
+  uint32_t in = 0u;
+  t = unfold_core(m, t);
+  if (t != NULL && t->kind == CORE_PATHP) {
+    *out = 0u;
+    return 1;
+  }
+  if (t == NULL || t->kind != CORE_OP || depth > ACC_NEST_DEPTH_MAX)
+    return 0;
+  if (t->op == OP_UNIT) {
+    *out = 0u;
+    return 1;
+  }
+  if (t->op == OP_NAT || t->op == OP_FLAG || t->op == OP_WORD) {
+    *out = 1u;
+    return 1;
+  }
+  if (t->op == OP_SUM) {
+    if (!is_sum_unit_unit_core(t))
+      return 0;
+    *out = 1u;
+    return 1;
+  }
+  if (t->op != OP_FAMILY)
+    return 0;
+  if (is_sealed_fam(m, t->inst))
+    return t->argc == 1u && acc_core_words(m, t->args[0], depth + 1u, out);
+  if (is_verdict_fam(m, t->inst)) {
+    if (t->argc != 1u || !acc_core_words(m, t->args[0], depth + 1u, &in))
+      return 0;
+    if (in < 1u)
+      in = 1u;
+    *out = 0u;
+    return acc_add(out, 1u) && acc_add(out, in);
+  }
+  return t->argc == 0u && acc_family_words(m, t->inst, depth + 1u, out);
+}
+
+/* S9c1: slot word count for a domain family inside a loop accumulator or
+   early-exit result slot. Recursive families occupy 1 address word (checked
+   statically below the step heap mark). */
+static int acc_family_words(const Machine *m, uint32_t family, uint32_t depth, uint32_t *out) {
+  const FamilyInfo *fam;
+  const CtorInfo *c;
+  uint32_t fields = 0u;
+  uint32_t widest = 0u;
+  uint32_t i;
+  uint32_t k;
+  int has_rec = 0;
+  if (depth > ACC_NEST_DEPTH_MAX || family >= m->family_count)
+    return 0;
+  if (word_family(m, family) != WORD_FAMILY_NONE) {
+    *out = 1u;
+    return 1;
+  }
+  fam = &m->families[family];
+  if (fam->origin == ORIGIN_PROGRAM || fam->param_count != 0u || fam->index_count != 0u || fam->ctor_count == 0u)
+    return 0;
+  c = &m->ctors[fam->first_ctor];
+  for (i = 0u; i < fam->ctor_count; i++) {
+    if (c[i].interval_count != 0u)
+      return 0;
+    for (k = 0u; k < c[i].field_count; k++) {
+      if (c[i].fields[k].over_recursive || c[i].fields[k].history)
+        return 0;
+      if (c[i].fields[k].recursive)
+        has_rec = 1;
+    }
+    fields += c[i].field_count;
+  }
+  if (has_rec || fields == 0u) {
+    *out = 1u;
+    return 1;
+  }
+  if (fam->ctor_count == 1u) {
+    uint32_t sum = 0u;
+    for (k = 0u; k < c->field_count; k++) {
+      uint32_t fw = 0u;
+      if (!acc_core_words(m, c->fields[k].type, depth, &fw) || !acc_add(&sum, fw))
+        return 0;
+    }
+    *out = sum;
+    return 1;
+  }
+  for (i = 0u; i < fam->ctor_count; i++) {
+    uint32_t sum = 0u;
+    for (k = 0u; k < c[i].field_count; k++) {
+      uint32_t fw = 0u;
+      if (!acc_core_words(m, c[i].fields[k].type, depth, &fw) || !acc_add(&sum, fw))
+        return 0;
+    }
+    if (sum > widest)
+      widest = sum;
+  }
+  *out = 0u;
+  return acc_add(out, 1u) && acc_add(out, widest);
+}
+
+static int acc_value_words(const Machine *m, const Value *t, uint32_t depth, uint32_t *out) {
+  uint32_t in = 0u;
+  if (t == NULL || depth > ACC_NEST_DEPTH_MAX)
+    return 0;
+  if (t->kind == VAL_PATHP || val_is(t, OP_UNIT)) {
+    *out = 0u;
+    return 1;
+  }
+  if (val_is(t, OP_NAT) || val_is(t, OP_FLAG) || val_is(t, OP_WORD)) {
+    *out = 1u;
+    return 1;
+  }
+  if (val_is(t, OP_SUM)) {
+    if (!is_sum_unit_unit_val(t))
+      return 0;
+    *out = 1u;
+    return 1;
+  }
+  if (!val_is(t, OP_FAMILY))
+    return 0;
+  if (is_sealed_fam(m, t->inst))
+    return t->argc == 1u && acc_value_words(m, t->args[0], depth + 1u, out);
+  if (is_verdict_fam(m, t->inst)) {
+    if (t->argc != 1u || !acc_value_words(m, t->args[0], depth + 1u, &in))
+      return 0;
+    if (in < 1u)
+      in = 1u;
+    *out = 0u;
+    return acc_add(out, 1u) && acc_add(out, in);
+  }
+  return t->argc == 0u && acc_family_words(m, t->inst, depth + 1u, out);
+}
+
+static int acc_family_put(Low *l, Buf *b, const IrExpr *at, uint32_t family, const IrExpr *val, uint32_t *w,
+                          PtrPuts *rec_puts);
+
+static int acc_core_put(Low *l, Buf *b, const IrExpr *at, const Core *t, const IrExpr *val, uint32_t *w,
+                        PtrPuts *rec_puts) {
+  t = unfold_core(l->m, t);
+  if (t != NULL && t->kind == CORE_PATHP)
+    return 1;
+  if (t == NULL || t->kind != CORE_OP || val == NULL)
+    return internal(l, "an accumulator field with no slot form");
+  if (t->op == OP_UNIT)
+    return 1;
+  if (t->op == OP_NAT || t->op == OP_FLAG || t->op == OP_WORD)
+    return *w < ACC_SLOT_WORDS_MAX && put_word(l, b, at, (*w)++, val, NULL);
+  if (t->op == OP_SUM)
+    return *w < ACC_SLOT_WORDS_MAX && put_word(l, b, at, (*w)++, ex_load(l, val, 0u), NULL);
+  if (t->op != OP_FAMILY)
+    return internal(l, "an accumulator field with no slot form");
+  if (is_sealed_fam(l->m, t->inst))
+    return t->argc == 1u && acc_core_put(l, b, at, t->args[0], ex_load(l, val, 1u), w, rec_puts);
+  if (is_verdict_fam(l->m, t->inst)) {
+    const IrExpr *blk = atom(l, b, val);
+    uint32_t width = 0u;
+    uint32_t start = *w;
+    uint32_t aw;
+    IrBlock *arms;
+    Buf a0;
+    Buf a1;
+    if (blk == NULL || t->argc != 1u || !acc_core_words(l->m, t, 0u, &width) || start + width > ACC_SLOT_WORDS_MAX)
+      return 0;
+    arms = arena_alloc(l->m->arena, 2u * sizeof *arms);
+    if (arms == NULL)
+      return oom(l);
+    a0 = buf_under(b);
+    a1 = buf_under(b);
+    aw = start + 1u;
+    if (!put_word(l, &a0, at, start, ex_const(l, 0u), NULL) ||
+        !acc_core_put(l, &a0, at, t->args[0], ex_load(l, blk, 1u), &aw, rec_puts) ||
+        !put_word(l, &a1, at, start, ex_const(l, 1u), NULL) ||
+        !put_word(l, &a1, at, start + 1u, ex_load(l, ex_load(l, blk, 1u), 0u), NULL))
+      return 0;
+    arms[0] = block_of(&a0);
+    arms[1] = block_of(&a1);
+    *w = start + width;
+    return st_switch(l, b, ex_load(l, blk, 0u), arms, 2u);
+  }
+  return acc_family_put(l, b, at, t->inst, val, w, rec_puts);
+}
+
+static int acc_family_put(Low *l, Buf *b, const IrExpr *at, uint32_t family, const IrExpr *val, uint32_t *w,
+                          PtrPuts *rec_puts) {
+  const FamilyInfo *fam = &l->m->families[family];
+  const CtorInfo *c = &l->m->ctors[fam->first_ctor];
+  const IrExpr *blk;
+  IrBlock *arms;
+  Buf arm;
+  uint32_t fields = 0u;
+  uint32_t width = 0u;
+  uint32_t start;
+  uint32_t aw;
+  uint32_t i;
+  uint32_t k;
+  if (val == NULL)
+    return 0;
+  if (word_family(l->m, family) != WORD_FAMILY_NONE)
+    return *w < ACC_SLOT_WORDS_MAX && put_word(l, b, at, (*w)++, val, NULL);
+  if (family_is_rec(l->m, family))
+    return *w < ACC_SLOT_WORDS_MAX && put_word(l, b, at, (*w)++, val, rec_puts);
+  for (i = 0u; i < fam->ctor_count; i++)
+    fields += c[i].field_count;
+  if (fields == 0u)
+    return *w < ACC_SLOT_WORDS_MAX && put_word(l, b, at, (*w)++, ex_load(l, val, 0u), NULL);
+  blk = atom(l, b, val);
+  if (blk == NULL)
+    return 0;
+  if (fam->ctor_count == 1u) {
+    for (k = 0u; k < c->field_count; k++)
+      if (!acc_core_put(l, b, at, c->fields[k].type, ex_load(l, blk, 1u + k), w, rec_puts))
+        return 0;
+    return 1;
+  }
+  if (!acc_family_words(l->m, family, 0u, &width) || *w + width > ACC_SLOT_WORDS_MAX)
+    return 0;
+  start = *w;
+  arms = arena_alloc(l->m->arena, ((size_t)fam->ctor_count + 1u) * sizeof *arms);
+  if (arms == NULL)
+    return oom(l);
+  for (i = 0u; i < fam->ctor_count; i++) {
+    arm = buf_under(b);
+    aw = start;
+    if (!put_word(l, &arm, at, aw++, ex_const(l, i), NULL))
+      return 0;
+    for (k = 0u; k < c[i].field_count; k++)
+      if (!acc_core_put(l, &arm, at, c[i].fields[k].type, ex_load(l, blk, 1u + k), &aw, rec_puts))
+        return 0;
+    arms[i] = block_of(&arm);
+  }
+  *w = start + width;
+  return st_switch(l, b, ex_load(l, blk, 0u), arms, fam->ctor_count);
+}
+
+static int acc_value_put(Low *l, Buf *b, const IrExpr *at, const Value *t, const IrExpr *val, uint32_t *w,
+                         PtrPuts *rec_puts) {
+  if (val == NULL || t == NULL)
+    return 0;
+  if (t->kind == VAL_PATHP || val_is(t, OP_UNIT))
+    return 1;
+  if (val_is(t, OP_NAT) || val_is(t, OP_FLAG) || val_is(t, OP_WORD))
+    return *w < ACC_SLOT_WORDS_MAX && put_word(l, b, at, (*w)++, val, NULL);
+  if (val_is(t, OP_SUM))
+    return *w < ACC_SLOT_WORDS_MAX && put_word(l, b, at, (*w)++, ex_load(l, val, 0u), NULL);
+  if (!val_is(t, OP_FAMILY))
+    return internal(l, "an accumulator value with no slot form");
+  if (is_sealed_fam(l->m, t->inst))
+    return t->argc == 1u && acc_value_put(l, b, at, t->args[0], ex_load(l, val, 1u), w, rec_puts);
+  if (is_verdict_fam(l->m, t->inst)) {
+    const IrExpr *blk = atom(l, b, val);
+    uint32_t width = 0u;
+    uint32_t start = *w;
+    uint32_t aw;
+    IrBlock *arms;
+    Buf a0;
+    Buf a1;
+    if (blk == NULL || t->argc != 1u || !acc_value_words(l->m, t, 0u, &width) || start + width > ACC_SLOT_WORDS_MAX)
+      return 0;
+    arms = arena_alloc(l->m->arena, 2u * sizeof *arms);
+    if (arms == NULL)
+      return oom(l);
+    a0 = buf_under(b);
+    a1 = buf_under(b);
+    aw = start + 1u;
+    if (!put_word(l, &a0, at, start, ex_const(l, 0u), NULL) ||
+        !acc_value_put(l, &a0, at, t->args[0], ex_load(l, blk, 1u), &aw, rec_puts) ||
+        !put_word(l, &a1, at, start, ex_const(l, 1u), NULL) ||
+        !put_word(l, &a1, at, start + 1u, ex_load(l, ex_load(l, blk, 1u), 0u), NULL))
+      return 0;
+    arms[0] = block_of(&a0);
+    arms[1] = block_of(&a1);
+    *w = start + width;
+    return st_switch(l, b, ex_load(l, blk, 0u), arms, 2u);
+  }
+  return acc_family_put(l, b, at, t->inst, val, w, rec_puts);
+}
+
+static int acc_family_get(Low *l, Buf *b, const IrExpr *at, uint32_t family, uint32_t *w, Operand *out);
+
+static int acc_core_get(Low *l, Buf *b, const IrExpr *at, const Core *t, uint32_t *w, Operand *out) {
+  Operand in;
+  t = unfold_core(l->m, t);
+  if (t != NULL && t->kind == CORE_PATHP)
+    return give(l, out, 0u);
+  if (t == NULL || t->kind != CORE_OP)
+    return internal(l, "an accumulator field with no slot form");
+  if (t->op == OP_UNIT)
+    return give(l, out, 0u);
+  if (t->op == OP_NAT || t->op == OP_FLAG || t->op == OP_WORD) {
+    *out = operand(ex_load(l, at, (*w)++));
+    return out->w != NULL;
+  }
+  if (t->op == OP_SUM)
+    return slot_tagged(l, b, ex_load(l, at, (*w)++), 1u, out);
+  if (t->op != OP_FAMILY)
+    return internal(l, "an accumulator field with no slot form");
+  if (is_sealed_fam(l->m, t->inst))
+    return t->argc == 1u && acc_core_get(l, b, at, t->args[0], w, &in) && block_ops(l, b, 0u, &in, 1u, out);
+  if (is_verdict_fam(l->m, t->inst)) {
+    uint32_t width = 0u;
+    uint32_t start = *w;
+    uint32_t aw;
+    Slot res;
+    IrBlock *arms;
+    Buf a0;
+    Buf a1;
+    Operand blk;
+    if (t->argc != 1u || !acc_core_words(l->m, t, 0u, &width))
+      return 0;
+    arms = arena_alloc(l->m->arena, 2u * sizeof *arms);
+    if (arms == NULL)
+      return oom(l);
+    res = slot_new(l);
+    *out = slot_get(l, res);
+    a0 = buf_under(b);
+    a1 = buf_under(b);
+    aw = start + 1u;
+    if (!acc_core_get(l, &a0, at, t->args[0], &aw, &in) || !block_ops(l, &a0, 0u, &in, 1u, &blk) ||
+        !store(l, &a0, res, blk) || !slot_tagged(l, &a1, ex_load(l, at, start + 1u), 0u, &in) ||
+        !block_ops(l, &a1, 1u, &in, 1u, &blk) || !store(l, &a1, res, blk))
+      return 0;
+    arms[0] = block_of(&a0);
+    arms[1] = block_of(&a1);
+    *w = start + width;
+    return st_switch(l, b, ex_load(l, at, start), arms, 2u);
+  }
+  return acc_family_get(l, b, at, t->inst, w, out);
+}
+
+static int acc_family_get(Low *l, Buf *b, const IrExpr *at, uint32_t family, uint32_t *w, Operand *out) {
+  const FamilyInfo *fam = &l->m->families[family];
+  const CtorInfo *c = &l->m->ctors[fam->first_ctor];
+  Operand *ops;
+  IrBlock *arms;
+  Slot res;
+  Buf arm;
+  Operand blk;
+  uint32_t fields = 0u;
+  uint32_t width = 0u;
+  uint32_t start;
+  uint32_t aw;
+  uint32_t i;
+  uint32_t k;
+  if (word_family(l->m, family) != WORD_FAMILY_NONE || family_is_rec(l->m, family)) {
+    *out = operand(ex_load(l, at, (*w)++));
+    return out->w != NULL;
+  }
+  for (i = 0u; i < fam->ctor_count; i++)
+    fields += c[i].field_count;
+  if (fields == 0u)
+    return slot_tagged(l, b, ex_load(l, at, (*w)++), 0u, out);
+  if (fam->ctor_count == 1u) {
+    ops = arena_alloc(l->m->arena, ((size_t)c->field_count + 1u) * sizeof *ops);
+    if (ops == NULL)
+      return oom(l);
+    for (k = 0u; k < c->field_count; k++)
+      if (!acc_core_get(l, b, at, c->fields[k].type, w, &ops[k]))
+        return 0;
+    return block_ops(l, b, 0u, ops, c->field_count, out);
+  }
+  if (!acc_family_words(l->m, family, 0u, &width))
+    return 0;
+  start = *w;
+  arms = arena_alloc(l->m->arena, ((size_t)fam->ctor_count + 1u) * sizeof *arms);
+  if (arms == NULL)
+    return oom(l);
+  res = slot_new(l);
+  *out = slot_get(l, res);
+  for (i = 0u; i < fam->ctor_count; i++) {
+    arm = buf_under(b);
+    ops = arena_alloc(l->m->arena, ((size_t)c[i].field_count + 1u) * sizeof *ops);
+    if (ops == NULL)
+      return oom(l);
+    aw = start + 1u;
+    for (k = 0u; k < c[i].field_count; k++)
+      if (!acc_core_get(l, &arm, at, c[i].fields[k].type, &aw, &ops[k]))
+        return 0;
+    if (!block_ops(l, &arm, i, ops, c[i].field_count, &blk) || !store(l, &arm, res, blk))
+      return 0;
+    arms[i] = block_of(&arm);
+  }
+  *w = start + width;
+  return st_switch(l, b, ex_load(l, at, start), arms, fam->ctor_count);
+}
+
+static int acc_value_get(Low *l, Buf *b, const IrExpr *at, const Value *t, uint32_t *w, Operand *out) {
+  Operand in;
+  if (t == NULL)
+    return 0;
+  if (t->kind == VAL_PATHP || val_is(t, OP_UNIT))
+    return give(l, out, 0u);
+  if (val_is(t, OP_NAT) || val_is(t, OP_FLAG) || val_is(t, OP_WORD)) {
+    *out = operand(ex_load(l, at, (*w)++));
+    return out->w != NULL;
+  }
+  if (val_is(t, OP_SUM))
+    return slot_tagged(l, b, ex_load(l, at, (*w)++), 1u, out);
+  if (!val_is(t, OP_FAMILY))
+    return internal(l, "an accumulator value with no slot form");
+  if (is_sealed_fam(l->m, t->inst))
+    return t->argc == 1u && acc_value_get(l, b, at, t->args[0], w, &in) && block_ops(l, b, 0u, &in, 1u, out);
+  if (is_verdict_fam(l->m, t->inst)) {
+    uint32_t width = 0u;
+    uint32_t start = *w;
+    uint32_t aw;
+    Slot res;
+    IrBlock *arms;
+    Buf a0;
+    Buf a1;
+    Operand blk;
+    if (t->argc != 1u || !acc_value_words(l->m, t, 0u, &width))
+      return 0;
+    arms = arena_alloc(l->m->arena, 2u * sizeof *arms);
+    if (arms == NULL)
+      return oom(l);
+    res = slot_new(l);
+    *out = slot_get(l, res);
+    a0 = buf_under(b);
+    a1 = buf_under(b);
+    aw = start + 1u;
+    if (!acc_value_get(l, &a0, at, t->args[0], &aw, &in) || !block_ops(l, &a0, 0u, &in, 1u, &blk) ||
+        !store(l, &a0, res, blk) || !slot_tagged(l, &a1, ex_load(l, at, start + 1u), 0u, &in) ||
+        !block_ops(l, &a1, 1u, &in, 1u, &blk) || !store(l, &a1, res, blk))
+      return 0;
+    arms[0] = block_of(&a0);
+    arms[1] = block_of(&a1);
+    *w = start + width;
+    return st_switch(l, b, ex_load(l, at, start), arms, 2u);
+  }
+  return acc_family_get(l, b, at, t->inst, w, out);
+}
+
+/* S9c1: static below-mark provenance checker for list-typed slot writes in a
+   shape T step helper. A heap pointer stored into the slot block survives the
+   per-step heap mark reset iff it is statically proven to come from a step
+   parameter or a load chain from one (bump-allocated immutable heap). */
+#define PV_UNDEF (-1)
+#define PV_SAFE (-2)
+#define PV_UNSAFE (-3)
+#define PV_SAFE_LOAD (-4)
+#define PV_TAGS_MAX 4u
+#define PV_FIELDS_MAX 8u
+#define PV_BOXES_MAX 8192u
+
+typedef struct {
+  uint8_t has_tag[PV_TAGS_MAX];
+  uint8_t other_tag;
+  int32_t field[PV_TAGS_MAX][PV_FIELDS_MAX];
+} PvBox;
+
+typedef struct {
+  uint32_t local;
+  int32_t val;
+} PvPair;
+
+typedef struct {
+  Arena *arena;
+  PvBox *boxes;
+  uint32_t box_count;
+  uint32_t local_count;
+  uint32_t slot_param;
+  int32_t *env;
+  uint32_t *seen_gen;
+  uint32_t *mod_cnt;
+  int32_t *join_val;
+  uint32_t gen;
+  PvPair *undo;
+  size_t undo_count;
+  size_t undo_cap;
+  const IrStmt *const *ptr_puts;
+  size_t ptr_put_count;
+  const InnerLoop *inner_loops;
+  uint32_t inner_loop_count;
+  int ok;
+} PvCtx;
+
+static void pv_set(PvCtx *c, uint32_t local, int32_t val) {
+  if (local >= c->local_count || c->env[local] == val)
+    return;
+  if (c->undo_count == c->undo_cap) {
+    size_t next = c->undo_cap == 0u ? 256u : c->undo_cap * 2u;
+    PvPair *buf = arena_alloc(c->arena, next * sizeof *buf);
+    if (buf == NULL) {
+      c->ok = 0;
+      return;
+    }
+    if (c->undo_count != 0u)
+      memcpy(buf, c->undo, c->undo_count * sizeof *buf);
+    c->undo = buf;
+    c->undo_cap = next;
+  }
+  c->undo[c->undo_count].local = local;
+  c->undo[c->undo_count].val = c->env[local];
+  c->undo_count++;
+  c->env[local] = val;
+}
+
+static void pv_rollback(PvCtx *c, size_t mark) {
+  while (c->undo_count > mark) {
+    c->undo_count--;
+    c->env[c->undo[c->undo_count].local] = c->undo[c->undo_count].val;
+  }
+}
+
+static int32_t pv_box_new(PvCtx *c, const PvBox *init) {
+  uint32_t t;
+  uint32_t k;
+  uint32_t single_tag = PV_TAGS_MAX;
+  int has_useful = 0;
+  if (!init->other_tag) {
+    for (t = 0u; t < PV_TAGS_MAX; t++) {
+      if (init->has_tag[t]) {
+        single_tag = single_tag == PV_TAGS_MAX ? t : PV_TAGS_MAX + 1u;
+        for (k = 1u; k < PV_FIELDS_MAX; k++)
+          if (init->field[t][k] == PV_SAFE || init->field[t][k] >= (int32_t)PV_TAGS_MAX)
+            has_useful = 1;
+      }
+    }
+    if (!has_useful && single_tag < PV_TAGS_MAX)
+      return (int32_t)single_tag;
+    if (!has_useful)
+      return PV_UNSAFE;
+  }
+  if (c->box_count >= PV_BOXES_MAX)
+    return PV_UNSAFE;
+  c->boxes[c->box_count] = *init;
+  return (int32_t)(c->box_count++);
+}
+
+static int32_t pv_join(PvCtx *c, int32_t a, int32_t b, unsigned depth) {
+  PvBox merged;
+  uint32_t t;
+  uint32_t k;
+  if (a == b)
+    return a;
+  if (a == PV_UNDEF)
+    return b;
+  if (b == PV_UNDEF)
+    return a;
+  if (a == PV_UNSAFE || b == PV_UNSAFE || a == PV_SAFE || b == PV_SAFE || a == PV_SAFE_LOAD || b == PV_SAFE_LOAD ||
+      depth >= 4u)
+    return PV_UNSAFE;
+  memset(&merged, 0, sizeof merged);
+  merged.other_tag = (uint8_t)(c->boxes[a].other_tag || c->boxes[b].other_tag);
+  for (t = 0u; t < PV_TAGS_MAX; t++) {
+    uint8_t ha = c->boxes[a].has_tag[t];
+    uint8_t hb = c->boxes[b].has_tag[t];
+    merged.has_tag[t] = (uint8_t)(ha || hb);
+    for (k = 0u; k < PV_FIELDS_MAX; k++) {
+      if (ha && hb)
+        merged.field[t][k] = pv_join(c, c->boxes[a].field[t][k], c->boxes[b].field[t][k], depth + 1u);
+      else if (ha)
+        merged.field[t][k] = c->boxes[a].field[t][k];
+      else if (hb)
+        merged.field[t][k] = c->boxes[b].field[t][k];
+      else
+        merged.field[t][k] = PV_UNDEF;
+    }
+  }
+  return pv_box_new(c, &merged);
+}
+
+static int32_t pv_eval(PvCtx *c, const IrExpr *e) {
+  int32_t base;
+  int32_t acc;
+  uint32_t t;
+  if (e == NULL)
+    return PV_UNSAFE;
+  switch (e->kind) {
+  case IR_EXPR_LOCAL:
+    if (e->local >= c->local_count || c->env[e->local] == PV_SAFE_LOAD)
+      return PV_UNSAFE;
+    return c->env[e->local];
+  case IR_EXPR_LOAD:
+    if (e->left != NULL && e->left->kind == IR_EXPR_LOCAL && e->left->local < c->local_count &&
+        c->env[e->left->local] == PV_SAFE_LOAD)
+      return PV_SAFE;
+    base = pv_eval(c, e->left);
+    if (base == PV_SAFE)
+      return PV_SAFE;
+    if (base < 0 || e->field >= PV_FIELDS_MAX || c->boxes[base].other_tag)
+      return PV_UNSAFE;
+    acc = PV_UNDEF;
+    for (t = 0u; t < PV_TAGS_MAX; t++)
+      if (c->boxes[base].has_tag[t])
+        acc = pv_join(c, acc, c->boxes[base].field[t][e->field], 0u);
+    return acc == PV_UNDEF ? PV_UNSAFE : acc;
+  case IR_EXPR_CONST:
+  case IR_EXPR_BINARY:
+    return PV_UNSAFE;
+  }
+  return PV_UNSAFE;
+}
+
+static const InnerLoop *pv_find_inner(const PvCtx *c, uint32_t local) {
+  uint32_t i;
+  for (i = 0u; i < c->inner_loop_count; i++)
+    if (c->inner_loops[i].at_local == local)
+      return &c->inner_loops[i];
+  return NULL;
+}
+
+static void pv_havoc_block(PvCtx *c, const IrBlock *b);
+
+static void pv_havoc_stmt(PvCtx *c, const IrStmt *s) {
+  size_t k;
+  switch (s->kind) {
+  case IR_STMT_SET:
+  case IR_STMT_ALLOC:
+  case IR_STMT_KERNEL:
+  case IR_STMT_CALL:
+    pv_set(c, s->local, PV_UNSAFE);
+    return;
+  case IR_STMT_IF:
+    pv_havoc_block(c, &s->body);
+    pv_havoc_block(c, &s->otherwise);
+    return;
+  case IR_STMT_SWITCH:
+    for (k = 0u; k < s->arm_count; k++)
+      pv_havoc_block(c, &s->arms[k]);
+    return;
+  case IR_STMT_REPEAT:
+  case IR_STMT_WHILE:
+    pv_set(c, s->counter, PV_UNSAFE);
+    pv_havoc_block(c, &s->body);
+    return;
+  case IR_STMT_RETURN:
+  case IR_STMT_STORE:
+  case IR_STMT_PUT:
+    return;
+  }
+}
+
+static void pv_havoc_block(PvCtx *c, const IrBlock *b) {
+  size_t i;
+  for (i = 0u; i < b->count; i++)
+    pv_havoc_stmt(c, b->items[i]);
+}
+
+static int pv_is_ptr_put(const PvCtx *c, const IrStmt *s) {
+  size_t i;
+  for (i = 0u; i < c->ptr_put_count; i++)
+    if (c->ptr_puts[i] == s)
+      return 1;
+  return 0;
+}
+
+static int pv_block(PvCtx *c, const IrBlock *b);
+
+/* S9c1: capture deduplicated final (local, val) pairs for all locals written
+   since ARM_MARK in O(writes) time using seen_gen. */
+static PvPair *pv_capture(PvCtx *c, size_t arm_mark, size_t *out_count) {
+  size_t n = 0u;
+  size_t i;
+  uint32_t g;
+  PvPair *out;
+  *out_count = 0u;
+  if (c->undo_count <= arm_mark)
+    return NULL;
+  g = ++c->gen;
+  for (i = arm_mark; i < c->undo_count; i++) {
+    uint32_t loc = c->undo[i].local;
+    if (c->seen_gen[loc] != g) {
+      c->seen_gen[loc] = g;
+      n++;
+    }
+  }
+  out = arena_alloc(c->arena, n * sizeof *out);
+  if (out == NULL) {
+    c->ok = 0;
+    return NULL;
+  }
+  g = ++c->gen;
+  n = 0u;
+  for (i = arm_mark; i < c->undo_count; i++) {
+    uint32_t loc = c->undo[i].local;
+    if (c->seen_gen[loc] != g) {
+      c->seen_gen[loc] = g;
+      out[n].local = loc;
+      out[n].val = c->env[loc];
+      n++;
+    }
+  }
+  *out_count = n;
+  return out;
+}
+
+/* S9c1: merge FALL_COUNT falling-through arm delta lists into c->env in
+   O(sum of arm deltas) time. */
+static void pv_merge_arms(PvCtx *c, PvPair *const *deltas, const size_t *counts, size_t fall_count) {
+  uint32_t g = ++c->gen;
+  size_t total = 0u;
+  size_t k;
+  size_t i;
+  uint32_t *touched;
+  size_t nt = 0u;
+  for (k = 0u; k < fall_count; k++)
+    total += counts[k];
+  if (total == 0u)
+    return;
+  touched = arena_alloc(c->arena, total * sizeof *touched);
+  if (touched == NULL) {
+    c->ok = 0;
+    return;
+  }
+  for (k = 0u; k < fall_count; k++) {
+    for (i = 0u; i < counts[k]; i++) {
+      uint32_t loc = deltas[k][i].local;
+      int32_t val = deltas[k][i].val;
+      if (c->seen_gen[loc] != g) {
+        c->seen_gen[loc] = g;
+        c->mod_cnt[loc] = 1u;
+        c->join_val[loc] = val;
+        touched[nt++] = loc;
+      } else {
+        c->mod_cnt[loc]++;
+        c->join_val[loc] = pv_join(c, c->join_val[loc], val, 0u);
+      }
+    }
+  }
+  for (i = 0u; i < nt; i++) {
+    uint32_t loc = touched[i];
+    int32_t val = c->join_val[loc];
+    if ((size_t)c->mod_cnt[loc] < fall_count)
+      val = pv_join(c, val, c->env[loc], 0u);
+    pv_set(c, loc, val);
+  }
+}
+
+static int pv_stmt(PvCtx *c, const IrStmt *s) {
+  PvBox box;
+  size_t k;
+  switch (s->kind) {
+  case IR_STMT_SET:
+    pv_set(c, s->local, pv_eval(c, s->expr));
+    return 0;
+  case IR_STMT_ALLOC: {
+    const InnerLoop *il = pv_find_inner(c, s->local);
+    if (il != NULL) {
+      int deps_safe = 1;
+      for (k = 0u; k < il->dep_count && deps_safe; k++)
+        if (pv_eval(c, il->deps[k]) != PV_SAFE)
+          deps_safe = 0;
+      if (deps_safe) {
+        pv_set(c, s->local, PV_SAFE_LOAD);
+        return 0;
+      }
+    }
+    if (s->field_count >= 1u && s->fields[0]->kind == IR_EXPR_CONST && s->fields[0]->value < PV_TAGS_MAX) {
+      uint32_t tag = (uint32_t)s->fields[0]->value;
+      memset(&box, 0, sizeof box);
+      box.has_tag[tag] = 1u;
+      for (k = 0u; k < PV_FIELDS_MAX; k++)
+        box.field[tag][k] = k < s->field_count ? pv_eval(c, s->fields[k]) : PV_UNSAFE;
+      pv_set(c, s->local, pv_box_new(c, &box));
+    } else {
+      pv_set(c, s->local, PV_UNSAFE);
+    }
+    return 0;
+  }
+  case IR_STMT_KERNEL:
+    pv_set(c, s->local, PV_UNSAFE);
+    return 0;
+  case IR_STMT_CALL:
+    if (s->callee_flag == HELPER_SLOT && s->field_count >= 1u &&
+        s->fields[s->field_count - 1u]->kind == IR_EXPR_LOCAL) {
+      uint32_t at_loc = s->fields[s->field_count - 1u]->local;
+      if (at_loc < c->local_count && c->env[at_loc] == PV_SAFE_LOAD) {
+        int args_safe = 1;
+        for (k = 0u; k + 1u < s->field_count && args_safe; k++)
+          if (pv_eval(c, s->fields[k]) != PV_SAFE)
+            args_safe = 0;
+        if (!args_safe)
+          pv_set(c, at_loc, PV_UNSAFE);
+      }
+    }
+    pv_set(c, s->local, PV_UNSAFE);
+    return 0;
+  case IR_STMT_STORE:
+    return 0;
+  case IR_STMT_RETURN:
+    return 1;
+  case IR_STMT_PUT:
+    if (pv_is_ptr_put(c, s) && pv_eval(c, s->expr) != PV_SAFE)
+      c->ok = 0;
+    if (s->field_count == 1u && s->fields[0]->kind == IR_EXPR_LOCAL && s->fields[0]->local == c->slot_param)
+      pv_set(c, c->slot_param, PV_UNSAFE);
+    return 0;
+  case IR_STMT_IF: {
+    PvPair *deltas[2];
+    size_t counts[2];
+    size_t fall = 0u;
+    size_t mark = c->undo_count;
+    if (!pv_block(c, &s->body)) {
+      deltas[fall] = pv_capture(c, mark, &counts[fall]);
+      fall++;
+    }
+    pv_rollback(c, mark);
+    if (c->ok && !pv_block(c, &s->otherwise)) {
+      deltas[fall] = pv_capture(c, mark, &counts[fall]);
+      fall++;
+    }
+    pv_rollback(c, mark);
+    if (!c->ok || fall == 0u)
+      return 1;
+    pv_merge_arms(c, deltas, counts, fall);
+    return 0;
+  }
+  case IR_STMT_SWITCH: {
+    uint32_t scrut = UINT32_MAX;
+    PvPair **deltas;
+    size_t *counts;
+    size_t fall = 0u;
+    if (s->expr != NULL && s->expr->kind == IR_EXPR_LOAD && s->expr->field == 0u && s->expr->left != NULL &&
+        s->expr->left->kind == IR_EXPR_LOCAL && s->expr->left->local < c->local_count)
+      scrut = s->expr->left->local;
+    deltas = arena_alloc(c->arena, (s->arm_count + 1u) * sizeof *deltas);
+    counts = arena_alloc(c->arena, (s->arm_count + 1u) * sizeof *counts);
+    if (deltas == NULL || counts == NULL) {
+      c->ok = 0;
+      return 1;
+    }
+    for (k = 0u; k < s->arm_count && c->ok; k++) {
+      size_t pre_mark = c->undo_count;
+      size_t arm_mark;
+      if (scrut != UINT32_MAX && c->env[scrut] >= 0 && k < PV_TAGS_MAX) {
+        const PvBox *sb = &c->boxes[c->env[scrut]];
+        if (!sb->has_tag[k] && !sb->other_tag)
+          continue;
+        if (sb->has_tag[k]) {
+          memset(&box, 0, sizeof box);
+          box.has_tag[k] = 1u;
+          memcpy(box.field[k], sb->field[k], sizeof box.field[k]);
+          pv_set(c, scrut, pv_box_new(c, &box));
+        }
+      }
+      arm_mark = c->undo_count;
+      if (!pv_block(c, &s->arms[k])) {
+        deltas[fall] = pv_capture(c, arm_mark, &counts[fall]);
+        fall++;
+      }
+      pv_rollback(c, pre_mark);
+    }
+    if (!c->ok || fall == 0u)
+      return 1;
+    pv_merge_arms(c, deltas, counts, fall);
+    return 0;
+  }
+  case IR_STMT_REPEAT:
+  case IR_STMT_WHILE: {
+    size_t iter;
+    size_t mark;
+    if (s->counter < c->local_count)
+      pv_set(c, s->counter, PV_UNSAFE);
+    for (iter = 0u; iter < 4u && c->ok; iter++) {
+      PvPair *delta;
+      size_t dcount = 0u;
+      size_t i;
+      int changed = 0;
+      mark = c->undo_count;
+      (void)pv_block(c, &s->body);
+      if (!c->ok) {
+        pv_rollback(c, mark);
+        return 0;
+      }
+      delta = pv_capture(c, mark, &dcount);
+      pv_rollback(c, mark);
+      for (i = 0u; i < dcount; i++) {
+        int32_t cur_v = c->env[delta[i].local];
+        int32_t next_v = pv_join(c, cur_v, delta[i].val, 0u);
+        if (next_v != cur_v) {
+          pv_set(c, delta[i].local, next_v);
+          changed = 1;
+        }
+      }
+      if (!changed)
+        return 0;
+    }
+    pv_havoc_stmt(c, s);
+    mark = c->undo_count;
+    (void)pv_block(c, &s->body);
+    pv_rollback(c, mark);
+    return 0;
+  }
+  }
+  return 0;
+}
+
+static int pv_block(PvCtx *c, const IrBlock *b) {
+  size_t i;
+  for (i = 0u; i < b->count && c->ok; i++)
+    if (pv_stmt(c, b->items[i]))
+      return 1;
+  return 0;
+}
+
+static int step_ptr_safe(Arena *arena, const IrBlock *body, uint32_t local_count, uint32_t param_count,
+                         uint32_t slot_param, const PtrPuts *puts, const InnerLoop *inner_loops,
+                         uint32_t inner_loop_count) {
+  PvCtx c;
+  uint32_t i;
+  if (puts->count == 0u)
+    return 1;
+  memset(&c, 0, sizeof c);
+  c.arena = arena;
+  c.boxes = arena_alloc(arena, PV_BOXES_MAX * sizeof *c.boxes);
+  c.env = arena_alloc(arena, ((size_t)local_count + 1u) * sizeof *c.env);
+  c.seen_gen = arena_alloc(arena, ((size_t)local_count + 1u) * sizeof *c.seen_gen);
+  c.mod_cnt = arena_alloc(arena, ((size_t)local_count + 1u) * sizeof *c.mod_cnt);
+  c.join_val = arena_alloc(arena, ((size_t)local_count + 1u) * sizeof *c.join_val);
+  if (c.boxes == NULL || c.env == NULL || c.seen_gen == NULL || c.mod_cnt == NULL || c.join_val == NULL)
+    return 0;
+  c.local_count = local_count;
+  c.slot_param = slot_param;
+  c.ptr_puts = puts->items;
+  c.ptr_put_count = puts->count;
+  c.inner_loops = inner_loops;
+  c.inner_loop_count = inner_loop_count;
+  c.ok = 1;
+  /* Boxes 0..PV_TAGS_MAX-1 are canonical single-tag boxes with all unsafe fields. */
+  for (i = 0u; i < PV_TAGS_MAX; i++) {
+    uint32_t k;
+    memset(&c.boxes[i], 0, sizeof c.boxes[i]);
+    c.boxes[i].has_tag[i] = 1u;
+    for (k = 0u; k < PV_FIELDS_MAX; k++)
+      c.boxes[i].field[i][k] = PV_UNSAFE;
+  }
+  c.box_count = PV_TAGS_MAX;
+  for (i = 0u; i < local_count; i++)
+    c.env[i] = i < param_count ? PV_SAFE : PV_UNDEF;
+  (void)pv_block(&c, body);
+  return c.ok;
+}
+
+/* S9c1: a non-recursive family elim with a function motive applied to extra
+   arguments MORE (e.g. hkUn over FeL). Uses a poisoned variable for any
+   recursive field's ih so reading ih refuses with REFUSE_RUNTIME_CLOSURE
+   without consuming a watch slot. */
+static int family_elim_more(Low *l, Buf *b, const Value *h, const Value *const *more, uint32_t m, Operand *out) {
+  const FamilyInfo *fam;
+  const CtorInfo *c;
+  IrBlock *arms;
+  Operand x;
+  Operand fld;
+  Slot res;
+  Buf arm;
+  const Value *f;
+  const Value *arg;
+  uint32_t i;
+  uint32_t k;
+  uint32_t j;
+  int has_rec;
+  if (h->field == 0u || h->field > l->m->family_count)
+    return closure(l);
+  fam = &l->m->families[h->field - 1u];
+  if (word_family(l->m, h->field - 1u) != WORD_FAMILY_NONE || fam->block_count > 1u || fam->index_count != 0u ||
+      h->argc != fam->ctor_count + 2u || val_is(h->args[h->argc - 1u], OP_HCOMP))
+    return closure(l);
+  for (i = 0u; i < fam->ctor_count; i++) {
+    c = &l->m->ctors[fam->first_ctor + i];
+    has_rec = 0;
+    if (c->interval_count != 0u)
+      return closure(l);
+    for (k = 0u; k < c->field_count; k++) {
+      if (c->fields[k].recursive && has_rec)
+        return closure(l);
+      if (c->fields[k].recursive)
+        has_rec = 1;
+    }
+  }
+  arms = arena_alloc(l->m->arena, ((size_t)fam->ctor_count + 1u) * sizeof *arms);
+  if (arms == NULL)
+    return oom(l);
+  if (!lower(l, b, h->args[h->argc - 1u], &x))
+    return 0;
+  x.w = atom(l, b, x.w);
+  if (x.w == NULL)
+    return 0;
+  res = slot_new(l);
+  *out = slot_get(l, res);
+  for (i = 0u; i < fam->ctor_count; i++) {
+    c = &l->m->ctors[fam->first_ctor + i];
+    arm = buf_under(b);
+    f = h->args[1u + i];
+    for (k = 0u; k < c->field_count && f != NULL; k++) {
+      if (!field_at(l, &arm, x.w, k, &fld))
+        return 0;
+      arg = fresh(l, fld);
+      f = arg == NULL ? NULL : apply_value(l->m, f, arg);
+      if (c->fields[k].recursive && f != NULL) {
+        arg = fresh_poison(l);
+        f = arg == NULL ? NULL : apply_value(l->m, f, arg);
+      }
+    }
+    for (j = 0u; j < m && f != NULL; j++)
+      f = apply_value(l->m, f, more[j]);
+    if (!got(l, f) || !lower_into(l, &arm, f, res))
+      return 0;
+    arms[i] = block_of(&arm);
+  }
+  return st_switch(l, b, ex_load(l, x.w, 0u), arms, fam->ctor_count);
+}
+
+/* S9c1: small arena-allocated open-addressing pointer map for strictly O(DAG)
+   traversals of Value graphs (val_mentions, scan_inv, find_ih_app). */
+typedef struct {
+  const Value **keys;
+  uint32_t *vals;
+  size_t count;
+  size_t cap;
+} ValMap;
+
+static uint32_t *valmap_slot(Arena *arena, ValMap *s, const Value *v, int *is_new) {
+  size_t mask;
+  size_t idx;
+  if (v == NULL) {
+    *is_new = 0;
+    return NULL;
+  }
+  if (s->count * 2u >= s->cap) {
+    size_t ncap = s->cap == 0u ? 64u : s->cap * 2u;
+    const Value **nk = arena_alloc(arena, ncap * sizeof *nk);
+    uint32_t *nv = arena_alloc(arena, ncap * sizeof *nv);
+    size_t i;
+    if (nk == NULL || nv == NULL) {
+      *is_new = 0;
+      return NULL;
+    }
+    memset(nk, 0, ncap * sizeof *nk);
+    memset(nv, 0, ncap * sizeof *nv);
+    for (i = 0u; i < s->cap; i++) {
+      if (s->keys[i] != NULL) {
+        size_t j = ((uintptr_t)s->keys[i] >> 4) & (ncap - 1u);
+        while (nk[j] != NULL)
+          j = (j + 1u) & (ncap - 1u);
+        nk[j] = s->keys[i];
+        nv[j] = s->vals[i];
+      }
+    }
+    s->keys = nk;
+    s->vals = nv;
+    s->cap = ncap;
+  }
+  mask = s->cap - 1u;
+  idx = ((uintptr_t)v >> 4) & mask;
+  while (s->keys[idx] != NULL) {
+    if (s->keys[idx] == v) {
+      *is_new = 0;
+      return &s->vals[idx];
+    }
+    idx = (idx + 1u) & mask;
+  }
+  s->keys[idx] = v;
+  s->vals[idx] = 0u;
+  s->count++;
+  *is_new = 1;
+  return &s->vals[idx];
+}
+
+/* Returns bitmask of target levels mentioned in runtime positions of V:
+   bit 0..n-1 = targets[0..n-1]. Caches (result | 0x80000000u) in SEEN so every
+   Value pointer in a shared DAG is visited at most once. */
+static uint32_t val_mask_in(Machine *m, const uint32_t *targets, uint32_t ntargets, uint32_t next_lvl,
+                            const Value *v, ValMap *seen, unsigned depth) {
+  int is_new = 0;
+  uint32_t *slot;
+  uint32_t res = 0u;
+  uint32_t i;
+  uint32_t start;
+  if (v == NULL)
+    return 0u;
+  if (depth >= EVAL_DEPTH_LIMIT)
+    return (1u << ntargets) - 1u;
+  slot = valmap_slot(m->arena, seen, v, &is_new);
+  if (slot == NULL)
+    return (1u << ntargets) - 1u;
+  if (!is_new)
+    return *slot & 0x7fffffffu;
+  *slot = 0x80000000u;
+  switch (v->kind) {
+  case VAL_NAT:
+  case VAL_WORD:
+  case VAL_UNIV:
+  case VAL_PI:
+  case VAL_SIGMA:
+  case VAL_PLAM:
+  case VAL_PATHP:
+  case VAL_IVAL:
+    break;
+  case VAL_VAR:
+    for (i = 0u; i < ntargets; i++)
+      if (v->nat == targets[i])
+        res |= 1u << i;
+    break;
+  case VAL_APP:
+  case VAL_PAPP:
+    res = val_mask_in(m, targets, ntargets, next_lvl, v->dom, seen, depth + 1u) |
+          val_mask_in(m, targets, ntargets, next_lvl, v->arg, seen, depth + 1u);
+    break;
+  case VAL_OP:
+  case VAL_STUCK:
+    start = v->op == OP_ELIM ? 1u : 0u;
+    if (v->op == OP_CTOR && v->inst < m->ctor_count)
+      start = m->families[m->ctors[v->inst].family].param_count;
+    for (i = start; i < v->argc; i++)
+      res |= val_mask_in(m, targets, ntargets, next_lvl, v->args[i], seen, depth + 1u);
+    break;
+  case VAL_LAM:
+    if (v->tag == CLOS_CORE) {
+      const Env *e;
+      uint32_t em = 0u;
+      for (e = v->env; e != NULL; e = e->next)
+        em |= val_mask_in(m, targets, ntargets, next_lvl, e->value, seen, depth + 1u);
+      if (em != 0u) {
+        const Value *body = apply_value(m, v, val_var(m, next_lvl));
+        res = body == NULL ? ((1u << ntargets) - 1u)
+                           : val_mask_in(m, targets, ntargets, next_lvl + 1u, body, seen, depth + 1u);
+      }
+    } else {
+      for (i = 0u; i < v->argc; i++)
+        res |= val_mask_in(m, targets, ntargets, next_lvl, v->args[i], seen, depth + 1u);
+    }
+    break;
+  }
+  /* Re-lookup slot because recursive calls may have resized seen->vals. */
+  slot = valmap_slot(m->arena, seen, v, &is_new);
+  if (slot != NULL)
+    *slot = res | 0x80000000u;
+  return res;
+}
+
+static void scan_inv(Machine *m, const uint32_t *targets, uint32_t acc_count, uint32_t next_lvl, const Value *v,
+                     int skip_exits, uint32_t *used_mask, uint32_t *bad_mask, ValMap *seen, ValMap *mask_seen,
+                     unsigned depth) {
+  uint32_t all_mask = (1u << acc_count) - 1u;
+  uint32_t ih_lvl = targets[acc_count];
+  uint32_t ih_bit = 1u << acc_count;
+  const Value *h;
+  uint32_t m_args = 0u;
+  uint32_t i;
+  uint32_t j;
+  uint32_t start;
+  int is_new = 0;
+  if (((*used_mask | *bad_mask) & all_mask) == all_mask)
+    return;
+  if (v == NULL || depth >= EVAL_DEPTH_LIMIT) {
+    *bad_mask |= all_mask;
+    return;
+  }
+  if (skip_exits != 0) {
+    if ((val_mask_in(m, targets, acc_count + 1u, next_lvl, v, mask_seen, 0u) & ih_bit) == 0u)
+      return;
+    h = v;
+    for (; h->kind == VAL_APP; h = h->dom)
+      m_args++;
+    if (h->kind == VAL_STUCK) {
+      const Value **more = NULL;
+      if (m_args != 0u) {
+        const Value *p = v;
+        more = arena_alloc(m->arena, (size_t)m_args * sizeof *more);
+        if (more == NULL) {
+          *bad_mask |= all_mask;
+          return;
+        }
+        for (i = m_args; i > 0u; i--, p = p->dom)
+          more[i - 1u] = p->arg;
+      }
+      if ((h->op == OP_ELIM && h->field == 0u && h->inst == 2u && h->argc == 4u && !val_is(h->args[3], OP_HCOMP)) ||
+          (h->op == OP_EITHER && h->argc == 3u) || (h->op == OP_OPTION_ELIM && h->argc == 3u)) {
+        const Value *scr = h->op == OP_ELIM ? h->args[3] : h->args[2];
+        const Value *const *cases = h->op == OP_ELIM ? h->args + 1 : h->args;
+        if ((val_mask_in(m, targets, acc_count + 1u, next_lvl, scr, mask_seen, 0u) & ih_bit) == 0u) {
+          scan_inv(m, targets, acc_count, next_lvl, scr, 0, used_mask, bad_mask, seen, mask_seen, depth + 1u);
+          for (i = 0u; i < 2u; i++) {
+            const Value *f = cases[i];
+            if (h->op != OP_OPTION_ELIM || i == 1u)
+              f = f == NULL ? NULL : apply_value(m, f, val_var(m, next_lvl));
+            for (j = 0u; j < m_args && f != NULL; j++)
+              f = apply_value(m, f, more[j]);
+            scan_inv(m, targets, acc_count, next_lvl + 1u, f, 1, used_mask, bad_mask, seen, mask_seen, depth + 1u);
+          }
+          return;
+        }
+      }
+      if (h->op == OP_FLAG_IF && h->argc == 3u &&
+          (val_mask_in(m, targets, acc_count + 1u, next_lvl, h->args[0], mask_seen, 0u) & ih_bit) == 0u) {
+        scan_inv(m, targets, acc_count, next_lvl, h->args[0], 0, used_mask, bad_mask, seen, mask_seen, depth + 1u);
+        for (i = 0u; i < 2u; i++) {
+          const Value *f = h->args[1u + i];
+          for (j = 0u; j < m_args && f != NULL; j++)
+            f = apply_value(m, f, more[j]);
+          scan_inv(m, targets, acc_count, next_lvl, f, 1, used_mask, bad_mask, seen, mask_seen, depth + 1u);
+        }
+        return;
+      }
+      if (h->op == OP_ELIM && h->field != 0u && h->field <= m->family_count) {
+        const FamilyInfo *fam = &m->families[h->field - 1u];
+        if (h->argc == fam->ctor_count + 2u &&
+            (val_mask_in(m, targets, acc_count + 1u, next_lvl, h->args[h->argc - 1u], mask_seen, 0u) & ih_bit) == 0u) {
+          scan_inv(m, targets, acc_count, next_lvl, h->args[h->argc - 1u], 0, used_mask, bad_mask, seen, mask_seen,
+                   depth + 1u);
+          for (i = 0u; i < fam->ctor_count; i++) {
+            const CtorInfo *c = &m->ctors[fam->first_ctor + i];
+            const Value *f = h->args[1u + i];
+            uint32_t nl = next_lvl;
+            uint32_t k;
+            for (k = 0u; k < c->field_count && f != NULL; k++) {
+              f = apply_value(m, f, val_var(m, nl++));
+              if (c->fields[k].recursive && f != NULL)
+                f = apply_value(m, f, val_var(m, nl++));
+            }
+            for (j = 0u; j < m_args && f != NULL; j++)
+              f = apply_value(m, f, more[j]);
+            scan_inv(m, targets, acc_count, nl, f, 1, used_mask, bad_mask, seen, mask_seen, depth + 1u);
+          }
+          return;
+        }
+      }
+    }
+  }
+  if (valmap_slot(m->arena, seen, v, &is_new) == NULL || !is_new)
+    return;
+  switch (v->kind) {
+  case VAL_NAT:
+  case VAL_WORD:
+  case VAL_UNIV:
+  case VAL_PI:
+  case VAL_SIGMA:
+  case VAL_PLAM:
+  case VAL_PATHP:
+  case VAL_IVAL:
+    return;
+  case VAL_VAR:
+    for (j = 0u; j < acc_count; j++)
+      if (v->nat == targets[j])
+        *used_mask |= 1u << j;
+    return;
+  case VAL_PAPP:
+    scan_inv(m, targets, acc_count, next_lvl, v->dom, 0, used_mask, bad_mask, seen, mask_seen, depth + 1u);
+    scan_inv(m, targets, acc_count, next_lvl, v->arg, 0, used_mask, bad_mask, seen, mask_seen, depth + 1u);
+    return;
+  case VAL_APP: {
+    h = v;
+    m_args = 0u;
+    for (; h->kind == VAL_APP; h = h->dom)
+      m_args++;
+    if (h->kind == VAL_VAR && h->nat == ih_lvl) {
+      const Value *p = v;
+      if (m_args != acc_count) {
+        *bad_mask |= all_mask;
+        return;
+      }
+      for (i = m_args; i > 0u; i--, p = p->dom) {
+        uint32_t idx = i - 1u;
+        if (p->arg != NULL && p->arg->kind == VAL_VAR && p->arg->nat == targets[idx])
+          continue;
+        *bad_mask |= 1u << idx;
+      }
+      if (((*used_mask | *bad_mask) & all_mask) == all_mask)
+        return;
+      p = v;
+      for (i = m_args; i > 0u; i--, p = p->dom) {
+        uint32_t idx = i - 1u;
+        if (p->arg != NULL && p->arg->kind == VAL_VAR && p->arg->nat == targets[idx])
+          continue;
+        scan_inv(m, targets, acc_count, next_lvl, p->arg, 0, used_mask, bad_mask, seen, mask_seen, depth + 1u);
+      }
+      return;
+    }
+    scan_inv(m, targets, acc_count, next_lvl, v->dom, 0, used_mask, bad_mask, seen, mask_seen, depth + 1u);
+    scan_inv(m, targets, acc_count, next_lvl, v->arg, 0, used_mask, bad_mask, seen, mask_seen, depth + 1u);
+    return;
+  }
+  case VAL_OP:
+  case VAL_STUCK:
+    start = v->op == OP_ELIM ? 1u : 0u;
+    if (v->op == OP_CTOR && v->inst < m->ctor_count)
+      start = m->families[m->ctors[v->inst].family].param_count;
+    for (i = start; i < v->argc; i++)
+      scan_inv(m, targets, acc_count, next_lvl, v->args[i], 0, used_mask, bad_mask, seen, mask_seen, depth + 1u);
+    return;
+  case VAL_LAM:
+    if (v->tag == CLOS_CORE) {
+      const Env *e;
+      uint32_t em = 0u;
+      uint32_t want = ih_bit | (all_mask & ~(*used_mask | *bad_mask));
+      for (e = v->env; e != NULL; e = e->next)
+        em |= val_mask_in(m, targets, acc_count + 1u, next_lvl, e->value, mask_seen, depth + 1u);
+      if ((em & want) == 0u)
+        return;
+      scan_inv(m, targets, acc_count, next_lvl + 1u, apply_value(m, v, val_var(m, next_lvl)), 0, used_mask, bad_mask,
+               seen, mask_seen, depth + 1u);
+      return;
+    }
+    for (i = 0u; i < v->argc; i++)
+      scan_inv(m, targets, acc_count, next_lvl, v->args[i], 0, used_mask, bad_mask, seen, mask_seen, depth + 1u);
+    return;
+  }
+}
+
+static uint32_t loop_inv_mask(Low *l, const Value *f, const FamilyInfo *fam, uint32_t m_accs, int skip_exits) {
+  Machine *m = l->m;
+  uint32_t used_mask = 0u;
+  uint32_t bad_mask = 0u;
+  uint32_t i;
+  uint32_t k;
+  uint32_t base = l->level_count + 1024u;
+  for (i = 0u; i < fam->ctor_count; i++) {
+    const CtorInfo *c = &m->ctors[fam->first_ctor + i];
+    const Value *x;
+    uint32_t nl = base;
+    uint32_t targets[LOOP_ACCS_MAX + 1u];
+    uint32_t ih_lvl = 0u;
+    ValMap seen;
+    ValMap mask_seen;
+    int has_rec = 0;
+    for (k = 0u; k < c->field_count; k++)
+      if (c->fields[k].recursive)
+        has_rec = 1;
+    if (!has_rec)
+      continue;
+    x = f->args[1u + i];
+    for (k = 0u; k < c->field_count && x != NULL; k++) {
+      x = apply_value(m, x, val_var(m, nl++));
+      if (c->fields[k].recursive && x != NULL) {
+        ih_lvl = nl++;
+        x = apply_value(m, x, val_var(m, ih_lvl));
+      }
+    }
+    for (k = 0u; k < m_accs && x != NULL; k++) {
+      targets[k] = nl++;
+      x = apply_value(m, x, val_var(m, targets[k]));
+    }
+    targets[m_accs] = ih_lvl;
+    if (x == NULL)
+      return 0u;
+    memset(&seen, 0, sizeof seen);
+    memset(&mask_seen, 0, sizeof mask_seen);
+    scan_inv(m, targets, m_accs, nl, x, skip_exits, &used_mask, &bad_mask, &seen, &mask_seen, 0u);
+  }
+  return ((1u << m_accs) - 1u) & ~(used_mask | bad_mask);
+}
+
+/* S9c1 (Q-S9c-u3b-2 (a)): static loop bounds for open FeL/PtL lists, read only
+   by loop drivers and non-word elim_walk list builders (LIST_BOUNDS unchanged). */
+typedef struct {
+  const char *name;
+  uint32_t bound;
+} LoopBound;
+
+static const LoopBound LOOP_BOUNDS[] = {{"FeL", 512u}, {"PtL", 128u}};
+
+static uint32_t loop_bound(const Machine *m, uint32_t family) {
+  const char *name = family < m->family_count ? m->families[family].name : NULL;
+  uint32_t i;
+  for (i = 0u; name != NULL && i < sizeof LOOP_BOUNDS / sizeof LOOP_BOUNDS[0]; i++)
+    if (strcmp(name, LOOP_BOUNDS[i].name) == 0)
+      return LOOP_BOUNDS[i].bound;
+  return family_bound(m, family);
+}
+
+/* S9c1 (Q-S9c-3r (a)): the sealed shape T loop defs. */
+static const char *const LOOP_DEFS[] = {
+  "kcPutWl", "kcPutWll", "hkPtAt", "hkMsmL", "hkSrGo",
+  "kcPutFes", "hkTake", "hkLenIs", "hkBatGo", "hkDlNd",
+  "hkDropW", "hkShCtaOn", "hkLastOr", "hkShSgOf", "fePowFrom"
+};
+
+/* S9c1: shape of one shape T loop's accumulator and result slot block:
+   word 0 = done flag (0 = continue / nil, 1 = early exit),
+   words 1.. = non-invariant accumulators at acc_off[0..acc_count-1], or
+   early-exit result at word 1 when done = 1. Bit i of inv_mask = accumulator i
+   is passed unchanged to ih and unused in the step (kept as a Value). */
+typedef struct {
+  uint32_t acc_count;
+  uint32_t inv_mask;
+  const Value *acc_types[LOOP_ACCS_MAX];
+  uint32_t acc_off[LOOP_ACCS_MAX];
+  const Value *ret_type;
+  uint32_t ret_words;
+  uint32_t slot_words;
+} LoopShape;
+
+struct StepCtx {
+  const LoopShape *shape;
+  uint32_t ih_level;
+  uint32_t inv_levels[LOOP_ACCS_MAX];
+  const IrExpr *at;
+  int has_exit;
+  PtrPuts ptr_puts;
+  InnerLoop inner_loops[INNER_LOOPS_MAX];
+  uint32_t inner_loop_count;
+};
+
+/* S9c1: open argument mask of the sealed loop def app V, excluding the list
+   (the last argument of V). */
+static uint32_t loop_mask(const Value *v) {
+  uint32_t mask = 0u;
+  uint32_t nodes;
+  uint32_t i;
+  for (i = 0u; i + 1u < v->argc; i++) {
+    nodes = 0u;
+    mask |= val_closed(v->args[i], &nodes) != 0 ? 0u : 1u << i;
+  }
+  return mask;
+}
+
+/* S9c1: the recursive field index of constructor C, or UINT32_MAX. */
+static uint32_t ctor_rec(const CtorInfo *c) {
+  uint32_t rec = UINT32_MAX;
+  uint32_t k;
+  for (k = 0u; k < c->field_count; k++)
+    rec = c->fields[k].recursive ? k : rec;
+  return rec;
+}
+
+/* S9c1: count of cons nodes of a closed-spine list V of family FAM, or
+   UINT32_MAX when V does not end at a nil node. */
+static uint32_t closed_count(const Machine *m, const FamilyInfo *fam, const Value *v) {
+  uint32_t n;
+  uint32_t rec;
+  for (n = 0u; n < UINT32_MAX; n++) {
+    if (v == NULL || !val_is(v, OP_CTOR) || v->inst < fam->first_ctor || v->inst - fam->first_ctor >= fam->ctor_count)
+      return UINT32_MAX;
+    rec = ctor_rec(&m->ctors[v->inst]);
+    if (rec == UINT32_MAX)
+      return n;
+    v = fam->param_count + rec < v->argc ? v->args[fam->param_count + rec] : NULL;
+  }
+  return UINT32_MAX;
+}
+
+/* S9c1: the stuck OP_ELIM of the sealed loop def app H on fresh list variable
+   E, or NULL. */
+static const Value *loop_elim(Low *l, const Value *h, const Value *e) {
+  const Value *f = def_value(l->m, h->inst);
+  const Value *y;
+  uint32_t i;
+  for (i = 0u; i + 1u < h->argc && f != NULL; i++)
+    f = apply_value(l->m, f, h->args[i]);
+  f = f == NULL ? NULL : apply_value(l->m, f, e);
+  f = f != NULL && f->kind == VAL_STUCK && f->op == OP_DEF_APP ? seal_unfold(l->m, f) : f;
+  if (f == NULL || f->kind != VAL_STUCK || f->op != OP_ELIM || f->field == 0u || f->field > l->m->family_count ||
+      f->argc != l->m->families[f->field - 1u].ctor_count + 2u)
+    return NULL;
+  y = f->args[f->argc - 1u];
+  return y->kind == VAL_VAR && y->nat == e->nat ? f : NULL;
+}
+
+static int step_tail(Low *s, Buf *b, const Value *x, StepCtx *ctx);
+
+/* S9c1: SWITCH in tail position of a shape T step body (Sum, either, Option). */
+static int step_cases_tail(Low *s, Buf *b, const Value *xv, const Value *const *cases, const uint32_t *fields,
+                           uint32_t n, const Value *const *more, uint32_t m, StepCtx *ctx) {
+  IrBlock *arms = arena_alloc(s->m->arena, ((size_t)n + 1u) * sizeof *arms);
+  Operand x;
+  Operand fld;
+  Buf arm;
+  const Value *f;
+  const Value *arg;
+  uint32_t i;
+  uint32_t k;
+  uint32_t j;
+  if (arms == NULL)
+    return oom(s);
+  if (!lower(s, b, xv, &x))
+    return 0;
+  x.w = atom(s, b, x.w);
+  if (x.w == NULL)
+    return 0;
+  for (i = 0u; i < n; i++) {
+    arm = buf_under(b);
+    f = cases[i];
+    for (k = 0u; k < fields[i] && f != NULL; k++) {
+      if (!field_at(s, &arm, x.w, k, &fld))
+        return 0;
+      arg = fresh(s, fld);
+      f = arg == NULL ? NULL : apply_value(s->m, f, arg);
+    }
+    for (j = 0u; j < m && f != NULL; j++)
+      f = apply_value(s->m, f, more[j]);
+    if (!got(s, f) || !step_tail(s, &arm, f, ctx))
+      return 0;
+    arms[i] = block_of(&arm);
+  }
+  return st_switch(s, b, ex_load(s, x.w, 0u), arms, n);
+}
+
+/* S9c1 (Q-S9c-3r (a)): lower a shape T cons-arm body X in tail position.
+   Tail branches (either, Sum, Option, Unit, Flag if, non-recursive family
+   case splits like hkUn/vdThen) recurse in tail mode; `ih X1..Xk` writes the
+   k next accumulators to the slot block and returns 0; any other closed-in-ih
+   leaf is an early exit that writes the result at word 1, sets word 0 := 1,
+   and returns 1. Reads of e, rest, or non-tail ih hit fresh_poison and refuse. */
+static int step_tail(Low *s, Buf *b, const Value *x, StepCtx *ctx) {
+  static const uint32_t OPTION_FIELDS[2] = {0u, 1u};
+  const Value *h = x;
+  const Value **more;
+  uint32_t m = 0u;
+  uint32_t i;
+  if (x == NULL)
+    return 0;
+  for (; h->kind == VAL_APP; h = h->dom)
+    m++;
+  more = arena_alloc(s->m->arena, ((size_t)m + 1u) * sizeof *more);
+  if (more == NULL)
+    return oom(s);
+  for (i = m, h = x; i > 0u; i--, h = h->dom)
+    more[i - 1u] = h->arg;
+  if (h->kind == VAL_VAR && h->nat == ctx->ih_level) {
+    Operand vals[LOOP_ACCS_MAX];
+    if (m != ctx->shape->acc_count)
+      return closure(s);
+    for (i = 0u; i < m; i++) {
+      if ((ctx->shape->inv_mask & (1u << i)) != 0u) {
+        if (more[i] == NULL || more[i]->kind != VAL_VAR || more[i]->nat != ctx->inv_levels[i])
+          return closure(s);
+        continue;
+      }
+      if (!lower(s, b, more[i], &vals[i]))
+        return 0;
+      vals[i].w = atom(s, b, vals[i].w);
+      if (vals[i].w == NULL)
+        return 0;
+    }
+    for (i = 0u; i < m; i++) {
+      uint32_t w;
+      if ((ctx->shape->inv_mask & (1u << i)) != 0u)
+        continue;
+      w = ctx->shape->acc_off[i];
+      if (!acc_value_put(s, b, ctx->at, ctx->shape->acc_types[i], vals[i].w, &w, &ctx->ptr_puts))
+        return 0;
+    }
+    return emit(s, b, stmt_expr(s, IR_STMT_RETURN, ex_const(s, 0u)));
+  }
+  if (h->kind == VAL_STUCK) {
+    if (h->op == OP_ELIM && h->field == 0u && h->inst == 2u && h->argc == 4u && !val_is(h->args[3], OP_HCOMP))
+      return step_cases_tail(s, b, h->args[3], h->args + 1, SUM_FIELDS, 2u, more, m, ctx);
+    if (h->op == OP_EITHER && h->argc == 3u)
+      return step_cases_tail(s, b, h->args[2], h->args, SUM_FIELDS, 2u, more, m, ctx);
+    if (h->op == OP_OPTION_ELIM && h->argc == 3u)
+      return step_cases_tail(s, b, h->args[2], h->args, OPTION_FIELDS, 2u, more, m, ctx);
+    if (h->op == OP_ELIM && h->field == 0u && h->inst == 1u && h->argc == 3u && !val_is(h->args[2], OP_HCOMP)) {
+      const Value *c = h->args[1];
+      for (i = 0u; i < m && c != NULL; i++)
+        c = apply_value(s->m, c, more[i]);
+      return got(s, c) && step_tail(s, b, c, ctx);
+    }
+    if (h->op == OP_FLAG_IF && h->argc == 3u) {
+      Operand cond;
+      Buf yes = buf_under(b);
+      Buf no = buf_under(b);
+      const Value *c1 = h->args[1];
+      const Value *c2 = h->args[2];
+      for (i = 0u; i < m && c1 != NULL && c2 != NULL; i++) {
+        c1 = apply_value(s->m, c1, more[i]);
+        c2 = apply_value(s->m, c2, more[i]);
+      }
+      return lower(s, b, h->args[0], &cond) && got(s, c1) && got(s, c2) && step_tail(s, &yes, c1, ctx) &&
+             step_tail(s, &no, c2, ctx) && if_flag(s, b, cond.w, &yes, &no);
+    }
+    if (h->op == OP_ELIM && h->field != 0u && h->field <= s->m->family_count) {
+      const FamilyInfo *fam = &s->m->families[h->field - 1u];
+      int is_rec = family_is_rec(s->m, h->field - 1u);
+      if ((m > 0u || !is_rec) && word_family(s->m, h->field - 1u) == WORD_FAMILY_NONE && fam->block_count <= 1u &&
+          fam->index_count == 0u && h->argc == fam->ctor_count + 2u && !val_is(h->args[h->argc - 1u], OP_HCOMP)) {
+        const CtorInfo *c;
+        IrBlock *arms;
+        Operand scr;
+        Operand fld;
+        Buf arm;
+        const Value *f;
+        const Value *arg;
+        uint32_t k;
+        uint32_t j;
+        int ok_fam = 1;
+        for (i = 0u; i < fam->ctor_count && ok_fam; i++) {
+          int rec_seen = 0;
+          c = &s->m->ctors[fam->first_ctor + i];
+          if (c->interval_count != 0u)
+            ok_fam = 0;
+          for (k = 0u; k < c->field_count && ok_fam; k++) {
+            if (c->fields[k].recursive && rec_seen)
+              ok_fam = 0;
+            if (c->fields[k].recursive)
+              rec_seen = 1;
+          }
+        }
+        if (ok_fam) {
+          arms = arena_alloc(s->m->arena, ((size_t)fam->ctor_count + 1u) * sizeof *arms);
+          if (arms == NULL)
+            return oom(s);
+          if (!lower(s, b, h->args[h->argc - 1u], &scr))
+            return 0;
+          scr.w = atom(s, b, scr.w);
+          if (scr.w == NULL)
+            return 0;
+          for (i = 0u; i < fam->ctor_count; i++) {
+            uint32_t eta_save = s->eta_count;
+            uint32_t arg_lvls[ETA_FIELDS_MAX];
+            c = &s->m->ctors[fam->first_ctor + i];
+            arm = buf_under(b);
+            f = h->args[1u + i];
+            for (k = 0u; k < c->field_count && f != NULL; k++) {
+              if (!field_at(s, &arm, scr.w, k, &fld))
+                return 0;
+              arg = fresh(s, fld);
+              if (arg != NULL && k < ETA_FIELDS_MAX)
+                arg_lvls[k] = (uint32_t)arg->nat;
+              f = arg == NULL ? NULL : apply_value(s->m, f, arg);
+              if (c->fields[k].recursive && f != NULL) {
+                arg = fresh_poison(s);
+                f = arg == NULL ? NULL : apply_value(s->m, f, arg);
+              }
+            }
+            for (j = 0u; j < m && f != NULL; j++)
+              f = apply_value(s->m, f, more[j]);
+            eta_push(s, fam->first_ctor + i, c->field_count, arg_lvls, scr);
+            if (!got(s, f) || !step_tail(s, &arm, f, ctx)) {
+              s->eta_count = eta_save;
+              return 0;
+            }
+            s->eta_count = eta_save;
+            arms[i] = block_of(&arm);
+          }
+          return st_switch(s, b, ex_load(s, scr.w, 0u), arms, fam->ctor_count);
+        }
+      }
+    }
+  }
+  {
+    Operand res;
+    uint32_t w = 1u;
+    if (ctx->shape->ret_words == 0u)
+      return closure(s);
+    if (!lower(s, b, x, &res))
+      return 0;
+    res.w = atom(s, b, res.w);
+    if (res.w == NULL || !acc_value_put(s, b, ctx->at, ctx->shape->ret_type, res.w, &w, &ctx->ptr_puts) ||
+        !put_word(s, b, ctx->at, 0u, ex_const(s, 1u), NULL))
+      return 0;
+    ctx->has_exit = 1;
+    return emit(s, b, stmt_expr(s, IR_STMT_RETURN, ex_const(s, 1u)));
+  }
+}
+
+/* S9c1: body of a shape T step helper. Loads node fields (including rest) from
+   the current node parameter, registers constructor eta-contraction for cur,
+   copies non-invariant accumulators from slot_at, lowers in tail mode via
+   step_tail, and collects ptr_puts and inner_loops for below-mark verification. */
+static int step_body(Low *s, Buf *body, const Value *f, const Value *v, uint32_t arity, uint32_t mask, uint32_t ctor,
+                     const LoopShape *shape, StepCtx *ctx) {
+  Machine *m = s->m;
+  const CtorInfo *c = &m->ctors[ctor];
+  const FamilyInfo *fam = &m->families[c->family];
+  const Value *e = fresh_poison(s);
+  const Value *ih = fresh_poison(s);
+  const Value *x;
+  const Value *y;
+  Operand cur_op;
+  Operand fld;
+  Operand acc;
+  uint32_t fld_lvls[ETA_FIELDS_MAX];
+  uint32_t eta_save;
+  uint32_t n = 0u;
+  uint32_t i;
+  int ok;
+  if (!got(s, e) || !got(s, ih))
+    return 0;
+  for (i = 0u; i + 1u < arity && f != NULL; i++) {
+    x = open_at(mask, i) != 0u ? fresh(s, operand(ex_local(s, n++))) : v->args[i];
+    f = x == NULL ? NULL : apply_value(m, f, x);
+  }
+  f = f == NULL ? NULL : apply_value(m, f, e);
+  f = f != NULL && f->kind == VAL_STUCK && f->op == OP_DEF_APP ? seal_unfold(m, f) : f;
+  if (!got(s, f))
+    return 0;
+  y = f->kind == VAL_STUCK && f->op == OP_ELIM && f->argc >= 2u ? f->args[f->argc - 1u] : NULL;
+  if (y == NULL || y->kind != VAL_VAR || y->nat != e->nat || f->field != c->family + 1u ||
+      1u + (ctor - fam->first_ctor) >= f->argc - 1u)
+    return closure(s);
+  cur_op = operand(ex_local(s, n++));
+  if (cur_op.w == NULL)
+    return 0;
+  x = f->args[1u + (ctor - fam->first_ctor)];
+  for (i = 0u; i < c->field_count && x != NULL; i++) {
+    const Value *arg;
+    if (!field_at(s, body, cur_op.w, i, &fld))
+      return 0;
+    arg = fresh(s, fld);
+    if (arg != NULL && i < ETA_FIELDS_MAX)
+      fld_lvls[i] = (uint32_t)arg->nat;
+    x = arg == NULL ? NULL : apply_value(m, x, arg);
+    x = c->fields[i].recursive && x != NULL ? apply_value(m, x, ih) : x;
+  }
+  memset(ctx, 0, sizeof *ctx);
+  ctx->shape = shape;
+  ctx->ih_level = (uint32_t)ih->nat;
+  ctx->at = ex_local(s, n);
+  if (ctx->at == NULL || !got(s, x))
+    return 0;
+  for (i = 0u; i < shape->acc_count && x != NULL; i++) {
+    if ((shape->inv_mask & (1u << i)) != 0u) {
+      const Value *inv = fresh_poison(s);
+      if (!got(s, inv))
+        return 0;
+      ctx->inv_levels[i] = (uint32_t)inv->nat;
+      x = apply_value(m, x, inv);
+    } else {
+      uint32_t w = shape->acc_off[i];
+      if (!acc_value_get(s, body, ctx->at, shape->acc_types[i], &w, &acc))
+        return 0;
+      x = apply_value(m, x, fresh(s, acc));
+    }
+  }
+  eta_save = s->eta_count;
+  eta_push(s, ctor, c->field_count, fld_lvls, cur_op);
+  s->step_ctx = ctx;
+  ok = got(s, x) && step_tail(s, body, x, ctx);
+  s->step_ctx = NULL;
+  s->eta_count = eta_save;
+  if (!ok)
+    return 0;
+  /* Wasm requires a fall-through value after a SWITCH or IF whose arms all
+     return; emit a trap-free trailing return 0 (never reached). */
+  if (body->count == 0u || body->items[body->count - 1u]->kind != IR_STMT_RETURN)
+    return emit(s, body, stmt_expr(s, IR_STMT_RETURN, ex_const(s, 0u)));
+  return 1;
+}
+
+/* S9c1: lowers loop step helper K one time. Copies l->host (not 0) so nested
+   open loops such as kcPutWl inside kcPutWll keep host bounds. */
+static int step_build(Low *l, uint32_t k, const char *name, const Value *f, const Value *v, uint32_t arity,
+                      uint32_t ctor, const LoopShape *shape) {
+  Helpers *h = l->helpers;
+  HelperKey *key = &h->keys[k];
+  IrFunc *fn = &h->fns[k];
+  Machine *m = l->m;
+  Low s;
+  Buf body = buf_under(NULL);
+  StepCtx ctx;
+  IrScalar *params;
+  unsigned depth = m->depth;
+  const char *def = m->def;
+  uint32_t count = 2u;
+  uint32_t i;
+  int ok;
+  for (i = 0u; i + 1u < arity; i++)
+    count += open_at(key->mask, i);
+  params = arena_alloc(m->arena, (size_t)count * sizeof *params);
+  if (params == NULL)
+    return oom(l);
+  for (i = 0u; i < count; i++)
+    params[i] = IR_SCALAR_NAT;
+  memset(&s, 0, sizeof s);
+  s.m = m;
+  s.helpers = h;
+  s.host = l->host;
+  s.in_helper = 1;
+  s.in_step = 1;
+  s.step_over = 0;
+  s.local_count = count;
+  m->depth = 0u;
+  m->def = name;
+  ok = step_body(&s, &body, f, v, arity, key->mask, ctor, shape, &ctx);
+  m->depth = depth;
+  m->def = def;
+  if (!ok)
+    return 0;
+  fn->name = name;
+  fn->params = params;
+  fn->param_count = count;
+  fn->result = IR_SCALAR_NAT;
+  fn->local_count = s.local_count;
+  fn->body = block_of(&body);
+  fn->heap_words = 0;
+  fn->out_words = 0u;
+  fn->slot_words = 0u;
+  fn->err_words = 0u;
+  fn->heap_base = 0u;
+  key->building = 0u;
+  key->has_exit = ctx.has_exit ? 1u : 0u;
+  key->has_over = s.step_over ? 1u : 0u;
+  if (!step_ptr_safe(m->arena, &fn->body, fn->local_count, count, count - 1u, &ctx.ptr_puts, ctx.inner_loops,
+                     ctx.inner_loop_count))
+    return refuse(l, "a loop accumulator list not proven below the step heap mark");
+  if (!heap_block(&fn->body, &fn->heap_words) || fn->heap_words > IR_HEAP_WORDS_MAX)
+    return diag_fail(m->diag, "REFUSE_LOWER", name, "heap use has no static bound");
+  return 1;
+}
+
+static int step_call(Low *l, Buf *b, const Value *v, uint32_t ctor, const LoopShape *shape, const IrExpr *const *ops,
+                     uint32_t nops, const IrExpr *cur_expr, const IrExpr *at, uint32_t *ret_local, int *has_exit,
+                     int *has_over) {
+  Helpers *h = l->helpers;
+  Value *u = arena_alloc(l->m->arena, sizeof *u);
+  const Value **args = arena_alloc(l->m->arena, ((size_t)v->argc + 1u) * sizeof *args);
+  const IrExpr **ws = arena_alloc(l->m->arena, ((size_t)nops + 2u) * sizeof *ws);
+  IrStmt *s = stmt_new(l, IR_STMT_CALL);
+  uint32_t mask = loop_mask(v);
+  uint32_t k;
+  uint32_t i;
+  if (u == NULL || args == NULL || ws == NULL || s == NULL)
+    return oom(l);
+  if (h == NULL)
+    return internal(l, "a call with no helper table");
+  if (v->argc == 0u || v->argc > HELPER_ARGS_MAX)
+    return closure(l);
+  *u = *v;
+  for (i = 0u; i < v->argc; i++)
+    args[i] = i + 1u < v->argc ? v->args[i] : NULL;
+  u->args = args;
+  k = helper_find(h, OP_ELIM, v->inst, ctor, u, v->argc, mask, l->host);
+  if (k < HELPERS_MAX && h->keys[k].building != 0u)
+    return refuse(l, "a helper that calls itself");
+  if (k == HELPERS_MAX && h->count == HELPERS_MAX)
+    return refuse(l, "more than 64 helpers in one module");
+  k = k == HELPERS_MAX ? key_add(h, OP_ELIM, v->inst, ctor, u, v->argc, mask, l->host) : k;
+  h->keys[k].flag = HELPER_SLOT;
+  if (h->keys[k].building != 0u &&
+      !step_build(l, k, l->m->defs[v->inst].name, def_value(l->m, v->inst), u, v->argc, ctor, shape))
+    return 0;
+  for (i = 0u; i < nops; i++)
+    ws[i] = ops[i];
+  ws[nops] = cur_expr;
+  ws[nops + 1u] = at;
+  s->local = local_new(l);
+  s->fields = ws;
+  s->field_count = nops + 2u;
+  s->callee = k;
+  s->callee_heap = h->fns[k].heap_words;
+  s->callee_flag = HELPER_SLOT;
+  s->mark = local_new(l);
+  *ret_local = s->local;
+  *has_exit = h->keys[k].has_exit != 0u;
+  *has_over = h->keys[k].has_over != 0u;
+  return emit(l, b, s);
+}
+
+static int loop_walk(Low *l, Buf *b, const Value *h, uint32_t lf, uint32_t cur, uint32_t cont, uint64_t fuel,
+                     const IrExpr *const *ops, uint32_t nops, const LoopShape *shape, const IrExpr *at,
+                     int *any_exit) {
+  const FamilyInfo *fam = &l->m->families[lf];
+  IrBlock *arms = arena_alloc(l->m->arena, ((size_t)fam->ctor_count + 1u) * sizeof *arms);
+  const CtorInfo *c;
+  Buf body = buf_under(b);
+  Buf arm;
+  uint32_t rec;
+  uint32_t i;
+  uint32_t ret = 0u;
+  int arm_exit = 0;
+  int arm_over = 0;
+  int ok = 1;
+  *any_exit = 0;
+  if (arms == NULL)
+    return oom(l);
+  for (i = 0u; ok && i < fam->ctor_count; i++) {
+    c = &l->m->ctors[fam->first_ctor + i];
+    rec = ctor_rec(c);
+    arm = buf_under(&body);
+    if (rec == UINT32_MAX) {
+      ok = set(l, &arm, cont, ex_const(l, 0u));
+    } else {
+      ok = step_call(l, &arm, h, fam->first_ctor + i, shape, ops, nops, ex_local(l, cur), at, &ret, &arm_exit,
+                     &arm_over);
+      if (ok) {
+        *any_exit = *any_exit || arm_exit;
+        if (!arm_exit && !arm_over) {
+          ok = set(l, &arm, cur, ex_load(l, ex_local(l, cur), 1u + rec));
+        } else if (arm_exit && !arm_over) {
+          Buf stop = buf_under(&arm);
+          Buf go = buf_under(&arm);
+          ok = set(l, &stop, cont, ex_const(l, 0u)) &&
+               set(l, &go, cur, ex_load(l, ex_local(l, cur), 1u + rec)) &&
+               st_if(l, &arm, ex_local(l, ret), &stop, &go);
+        } else if (!arm_exit && arm_over) {
+          Buf stop = buf_under(&arm);
+          Buf go = buf_under(&arm);
+          if (l->in_step != 0)
+            l->step_over = 1;
+          ok = emit(l, &stop, stmt_expr(l, IR_STMT_RETURN, ex_const(l, l->in_step != 0 ? 2u : 1u))) &&
+               set(l, &go, cur, ex_load(l, ex_local(l, cur), 1u + rec)) &&
+               st_if(l, &arm, ex_local(l, ret), &stop, &go);
+        } else {
+          Buf nonzero = buf_under(&arm);
+          Buf go = buf_under(&arm);
+          Buf ex = buf_under(&nonzero);
+          Buf ov = buf_under(&nonzero);
+          if (l->in_step != 0)
+            l->step_over = 1;
+          ok = set(l, &ex, cont, ex_const(l, 0u)) &&
+               emit(l, &ov, stmt_expr(l, IR_STMT_RETURN, ex_const(l, l->in_step != 0 ? 2u : 1u))) &&
+               st_if(l, &nonzero, ex_bin(l, IR_OP_EQ, ex_local(l, ret), ex_const(l, 1u)), &ex, &ov) &&
+               set(l, &go, cur, ex_load(l, ex_local(l, cur), 1u + rec)) &&
+               st_if(l, &arm, ex_local(l, ret), &nonzero, &go);
+        }
+      }
+    }
+    arms[i] = block_of(&arm);
+  }
+  return ok && st_switch(l, &body, ex_load(l, ex_local(l, cur), 0u), arms, fam->ctor_count) &&
+         st_while(l, b, ex_const(l, fuel), cont, &body);
+}
+
+/* S9c1 (Q-S9c-3r (a)): lower a shape T sealed loop def app H applied to k
+   initial accumulators MORE[0..M-1]. Allocates a single slot block (word 0 =
+   done flag, words 1.. = accumulators / early-exit result), runs WHILE with
+   HELPER_SLOT step calls (per-step heap mark reset), and dispatches on done
+   vs nil arm after the loop. */
+static int loop_lower(Low *l, Buf *b, const Value *h, const Value *const *more, uint32_t m, Operand *out) {
+  Machine *m_ = l->m;
+  const Value *list = h->args[h->argc - 1u];
+  const Value *e = fresh_poison(l);
+  const Value *f = got(l, e) ? loop_elim(l, h, e) : NULL;
+  const FamilyInfo *fam = f != NULL ? &m_->families[f->field - 1u] : NULL;
+  const IrExpr **ops = arena_alloc(m_->arena, ((size_t)h->argc + 1u) * sizeof *ops);
+  const Value *ty;
+  const Value *dummy;
+  const Value *x;
+  const IrExpr *at = NULL;
+  LoopShape shape;
+  Operand *zero;
+  Operand r;
+  Operand s;
+  Operand accs[LOOP_ACCS_MAX];
+  PtrPuts *init_puts;
+  uint32_t mask = loop_mask(h);
+  uint32_t nil = UINT32_MAX;
+  uint32_t nils = 0u;
+  uint32_t nops = 0u;
+  uint32_t count;
+  uint32_t closed;
+  uint32_t bound;
+  uint32_t bounded_open;
+  uint32_t cur;
+  uint32_t cont;
+  uint32_t acc_total = 0u;
+  uint32_t payload;
+  uint32_t eta_save;
+  uint32_t i;
+  uint64_t fuel;
+  int any_exit = 0;
+  int ok = 1;
+  if (ops == NULL)
+    return oom(l);
+  if (fam == NULL || m == 0u || m > LOOP_ACCS_MAX)
+    return closure(l);
+  for (i = 0u; i < fam->ctor_count; i++) {
+    nil = ctor_rec(&m_->ctors[fam->first_ctor + i]) == UINT32_MAX ? i : nil;
+    nils += ctor_rec(&m_->ctors[fam->first_ctor + i]) == UINT32_MAX ? 1u : 0u;
+  }
+  if (nils != 1u || m_->ctors[fam->first_ctor + nil].field_count != 0u)
+    return closure(l);
+  ty = apply_value(m_, f->args[0], e);
+  if (!got(l, ty))
+    return 0;
+  memset(&shape, 0, sizeof shape);
+  shape.acc_count = m;
+  shape.inv_mask = loop_inv_mask(l, f, fam, m, 0);
+  for (i = 0u; i < m; i++) {
+    uint32_t aw = 0u;
+    if (ty == NULL || ty->kind != VAL_PI)
+      return closure(l);
+    if ((shape.inv_mask & (1u << i)) == 0u) {
+      if (!acc_value_words(m_, ty->dom, 0u, &aw) || !acc_add(&acc_total, aw))
+        return closure(l);
+      shape.acc_types[i] = ty->dom;
+      shape.acc_off[i] = 1u + acc_total - aw;
+    }
+    dummy = fresh_poison(l);
+    if (!got(l, dummy))
+      return 0;
+    ty = closure_apply(m_, ty, dummy);
+    if (!got(l, ty))
+      return 0;
+  }
+  shape.ret_type = ty;
+  if (!acc_value_words(m_, ty, 0u, &shape.ret_words))
+    shape.ret_words = 0u;
+  payload = acc_total > shape.ret_words ? acc_total : shape.ret_words;
+  shape.slot_words = 1u;
+  if (!acc_add(&shape.slot_words, payload))
+    return closure(l);
+  count = closed_count(m_, fam, list);
+  closed = count != UINT32_MAX ? 1u : 0u;
+  bound = closed == 0u && l->host != 0u ? loop_bound(m_, f->field - 1u) : 0u;
+  bounded_open = closed == 0u && bound != 0u ? 1u : 0u;
+  if (bounded_open != 0u && l->in_helper != 0 && l->in_step == 0)
+    return refuse(l, "a loop over a bounded family in a helper");
+  fuel = closed != 0u ? (uint64_t)count + 1u : (bounded_open != 0u ? (uint64_t)bound + 1u : SPINE_FUEL);
+  zero = arena_alloc(m_->arena, (size_t)shape.slot_words * sizeof *zero);
+  if (zero == NULL)
+    return oom(l);
+  for (i = 0u; ok && i + 1u < h->argc; i++) {
+    ok = open_at(mask, i) == 0u || (lower(l, b, h->args[i], &r) && (ops[nops] = atom(l, b, r.w)) != NULL);
+    nops += open_at(mask, i);
+  }
+  for (i = 0u; ok && i < m; i++) {
+    if ((shape.inv_mask & (1u << i)) != 0u)
+      continue;
+    ok = lower(l, b, more[i], &accs[i]) && (accs[i].w = atom(l, b, accs[i].w)) != NULL;
+  }
+  ok = ok && lower(l, b, list, &r) && (r.w = atom(l, b, r.w)) != NULL;
+  for (i = 0u; i + 1u < shape.slot_words; i++)
+    zero[i] = operand(ex_const(l, 0u));
+  ok = ok && block_ops(l, b, 0u, zero, shape.slot_words - 1u, &s) && (at = atom(l, b, s.w)) != NULL;
+  if (ok && l->in_step != 0 && l->step_ctx != NULL && at->kind == IR_EXPR_LOCAL &&
+      l->step_ctx->inner_loop_count < INNER_LOOPS_MAX) {
+    InnerLoop *il = &l->step_ctx->inner_loops[l->step_ctx->inner_loop_count++];
+    il->at_local = at->local;
+    il->dep_count = 0u;
+    il->deps[il->dep_count++] = r.w;
+    for (i = 0u; i < nops && il->dep_count < INNER_DEPS_MAX; i++)
+      il->deps[il->dep_count++] = ops[i];
+  }
+  init_puts = l->in_step != 0 && l->step_ctx != NULL ? &l->step_ctx->ptr_puts : NULL;
+  for (i = 0u; ok && i < m; i++) {
+    uint32_t w;
+    if ((shape.inv_mask & (1u << i)) != 0u)
+      continue;
+    w = shape.acc_off[i];
+    ok = acc_value_put(l, b, at, shape.acc_types[i], accs[i].w, &w, init_puts);
+  }
+  cur = local_new(l);
+  cont = local_new(l);
+  ok = ok && set(l, b, cur, r.w) && set(l, b, cont, ex_const(l, 1u)) &&
+       loop_walk(l, b, h, f->field - 1u, cur, cont, fuel, ops, nops, &shape, at, &any_exit);
+  if (!ok)
+    return 0;
+  if (bounded_open != 0u) {
+    Buf stop = buf_under(b);
+    Buf go = buf_under(b);
+    if (l->in_step != 0)
+      l->step_over = 1;
+    if (!emit(l, &stop, stmt_expr(l, IR_STMT_RETURN, ex_const(l, l->in_step != 0 ? 2u : 1u))) ||
+        !st_if(l, b, ex_local(l, cont), &stop, &go))
+      return 0;
+  }
+  if (any_exit) {
+    Slot res = slot_new(l);
+    Buf done_arm = buf_under(b);
+    Buf nil_arm = buf_under(b);
+    uint32_t w = 1u;
+    Operand o;
+    *out = slot_get(l, res);
+    if (!acc_value_get(l, &done_arm, at, shape.ret_type, &w, &o) || !store(l, &done_arm, res, o))
+      return 0;
+    x = f->args[1u + nil];
+    for (i = 0u; i < m && x != NULL; i++) {
+      if ((shape.inv_mask & (1u << i)) != 0u) {
+        x = apply_value(m_, x, more[i]);
+      } else {
+        w = shape.acc_off[i];
+        if (!acc_value_get(l, &nil_arm, at, shape.acc_types[i], &w, &o))
+          return 0;
+        x = apply_value(m_, x, fresh(l, o));
+      }
+    }
+    eta_save = l->eta_count;
+    eta_push(l, fam->first_ctor + nil, 0u, NULL, operand(ex_local(l, cur)));
+    ok = got(l, x) && lower_into(l, &nil_arm, x, res);
+    l->eta_count = eta_save;
+    if (!ok)
+      return 0;
+    return st_if(l, b, ex_load(l, at, 0u), &done_arm, &nil_arm);
+  }
+  x = f->args[1u + nil];
+  for (i = 0u; i < m && x != NULL; i++) {
+    if ((shape.inv_mask & (1u << i)) != 0u) {
+      x = apply_value(m_, x, more[i]);
+    } else {
+      uint32_t w = shape.acc_off[i];
+      Operand o;
+      if (!acc_value_get(l, b, at, shape.acc_types[i], &w, &o))
+        return 0;
+      x = apply_value(m_, x, fresh(l, o));
+    }
+  }
+  eta_save = l->eta_count;
+  eta_push(l, fam->first_ctor + nil, 0u, NULL, operand(ex_local(l, cur)));
+  ok = got(l, x) && lower(l, b, x, out);
+  l->eta_count = eta_save;
+  return ok;
+}
+
+/* S9c1 (Q-S9c-3r (a)): the sealed shape N loop defs (two-pass up-walk: pass 1
+   pushes frames on driver heap via HELPER_SLOT down-step helper; base case
+   runs nil or early exit in driver; pass 2 pops frames inline in driver with
+   App(IH, ..) lowered to the previous result). */
+static const char *const LOOP_N_DEFS[] = {
+  "wlFesOn", "hkScGo", "hkSqs", "hkCat", "hkShSqOn",
+  "hkHorn", "hkShFd", "hkBInvOn", "hkShFoldOn", "hkShGeo",
+  "hkShScFo", "hkDot", "hkPtSeg"
+};
+
+static int is_loop_n_def(const char *name) {
+  uint32_t i;
+  for (i = 0u; name != NULL && i < sizeof LOOP_N_DEFS / sizeof LOOP_N_DEFS[0]; i++)
+    if (strcmp(name, LOOP_N_DEFS[i]) == 0)
+      return 1;
+  return 0;
+}
+
+/* S9c1: unfold sealed shape N def app H on fresh list variable E, stripping
+   any inner VAL_APP accumulator spine (e.g. wlFesOn applies feZero and 0w
+   inside its body) into INIT_ACCS[0..*INIT_COUNT-1]. */
+static const Value *loop_n_elim(Low *l, const Value *h, const Value *e, const Value **init_accs, uint32_t *init_count) {
+  const Value *f = def_value(l->m, h->inst);
+  const Value *head;
+  const Value *p;
+  const Value *y;
+  uint32_t k = 0u;
+  uint32_t i;
+  *init_count = 0u;
+  for (i = 0u; i + 1u < h->argc && f != NULL; i++)
+    f = apply_value(l->m, f, h->args[i]);
+  f = f == NULL ? NULL : apply_value(l->m, f, e);
+  f = f != NULL && f->kind == VAL_STUCK && f->op == OP_DEF_APP ? seal_unfold(l->m, f) : f;
+  if (f == NULL)
+    return NULL;
+  for (head = f; head->kind == VAL_APP; head = head->dom)
+    k++;
+  if (k > LOOP_ACCS_MAX)
+    return NULL;
+  for (i = k, p = f; i > 0u; i--, p = p->dom)
+    init_accs[i - 1u] = p->arg;
+  *init_count = k;
+  if (head->kind != VAL_STUCK || head->op != OP_ELIM || head->field == 0u || head->field > l->m->family_count ||
+      head->argc != l->m->families[head->field - 1u].ctor_count + 2u)
+    return NULL;
+  y = head->args[head->argc - 1u];
+  return y->kind == VAL_VAR && y->nat == e->nat ? head : NULL;
+}
+
+typedef struct {
+  const Value *found;
+  int bad;
+  ValMap seen;
+} IhFind;
+
+/* S9c1: locate the unique IH application spine inside a shape N cons-arm leaf.
+   Refuses bare IH, nested IH inside IH arguments, wrong arity, or 2+ distinct
+   IH applications (such as hkShSgOn). */
+static void find_ih_app(Machine *m, uint32_t ih_lvl, uint32_t acc_count, uint32_t next_lvl, const Value *v, IhFind *st,
+                        ValMap *mask_seen, unsigned depth) {
+  int is_new = 0;
+  uint32_t i;
+  uint32_t start;
+  if (v == NULL || st->bad)
+    return;
+  if (depth >= EVAL_DEPTH_LIMIT) {
+    st->bad = 1;
+    return;
+  }
+  if (valmap_slot(m->arena, &st->seen, v, &is_new) == NULL) {
+    st->bad = 1;
+    return;
+  }
+  if (!is_new)
+    return;
+  switch (v->kind) {
+  case VAL_NAT:
+  case VAL_WORD:
+  case VAL_UNIV:
+  case VAL_PI:
+  case VAL_SIGMA:
+  case VAL_PLAM:
+  case VAL_PATHP:
+  case VAL_IVAL:
+    return;
+  case VAL_VAR:
+    if (v->nat == ih_lvl)
+      st->bad = 1;
+    return;
+  case VAL_PAPP:
+    find_ih_app(m, ih_lvl, acc_count, next_lvl, v->dom, st, mask_seen, depth + 1u);
+    find_ih_app(m, ih_lvl, acc_count, next_lvl, v->arg, st, mask_seen, depth + 1u);
+    return;
+  case VAL_APP: {
+    const Value *h = v;
+    uint32_t k = 0u;
+    for (; h->kind == VAL_APP; h = h->dom)
+      k++;
+    if (h->kind == VAL_VAR && h->nat == ih_lvl) {
+      const Value *p = v;
+      if (k != acc_count) {
+        st->bad = 1;
+        return;
+      }
+      for (i = 0u; i < k; i++, p = p->dom) {
+        if ((val_mask_in(m, &ih_lvl, 1u, next_lvl, p->arg, mask_seen, 0u) & 1u) != 0u) {
+          st->bad = 1;
+          return;
+        }
+      }
+      if (st->found == NULL)
+        st->found = v;
+      else if (st->found != v)
+        st->bad = 1;
+      return;
+    }
+    find_ih_app(m, ih_lvl, acc_count, next_lvl, v->dom, st, mask_seen, depth + 1u);
+    find_ih_app(m, ih_lvl, acc_count, next_lvl, v->arg, st, mask_seen, depth + 1u);
+    return;
+  }
+  case VAL_OP:
+  case VAL_STUCK:
+    start = v->op == OP_ELIM ? 1u : 0u;
+    if (v->op == OP_CTOR && v->inst < m->ctor_count)
+      start = m->families[m->ctors[v->inst].family].param_count;
+    for (i = start; i < v->argc && !st->bad; i++)
+      find_ih_app(m, ih_lvl, acc_count, next_lvl, v->args[i], st, mask_seen, depth + 1u);
+    return;
+  case VAL_LAM:
+    if (v->tag == CLOS_CORE) {
+      const Env *e;
+      int in_env = 0;
+      for (e = v->env; e != NULL && !in_env; e = e->next)
+        in_env = (val_mask_in(m, &ih_lvl, 1u, next_lvl, e->value, mask_seen, depth + 1u) & 1u) != 0u;
+      if (!in_env)
+        return;
+      find_ih_app(m, ih_lvl, acc_count, next_lvl + 1u, apply_value(m, v, val_var(m, next_lvl)), st, mask_seen,
+                  depth + 1u);
+      return;
+    }
+    for (i = 0u; i < v->argc && !st->bad; i++)
+      find_ih_app(m, ih_lvl, acc_count, next_lvl, v->args[i], st, mask_seen, depth + 1u);
+    return;
+  }
+}
+
+static int step_n_down(Low *s, Buf *b, const Value *x, StepCtx *ctx, ValMap *ih_seen);
+
+static int step_n_cases_down(Low *s, Buf *b, const Value *xv, const Value *const *cases, const uint32_t *fields,
+                             uint32_t n, const Value *const *more, uint32_t m, StepCtx *ctx, ValMap *ih_seen) {
+  IrBlock *arms = arena_alloc(s->m->arena, ((size_t)n + 1u) * sizeof *arms);
+  Operand x;
+  Operand fld;
+  Buf arm;
+  const Value *f;
+  const Value *arg;
+  uint32_t i;
+  uint32_t k;
+  uint32_t j;
+  if (arms == NULL)
+    return oom(s);
+  if (!lower(s, b, xv, &x))
+    return 0;
+  x.w = atom(s, b, x.w);
+  if (x.w == NULL)
+    return 0;
+  for (i = 0u; i < n; i++) {
+    arm = buf_under(b);
+    f = cases[i];
+    for (k = 0u; k < fields[i] && f != NULL; k++) {
+      if (!field_at(s, &arm, x.w, k, &fld))
+        return 0;
+      arg = fresh(s, fld);
+      f = arg == NULL ? NULL : apply_value(s->m, f, arg);
+    }
+    for (j = 0u; j < m && f != NULL; j++)
+      f = apply_value(s->m, f, more[j]);
+    if (!got(s, f) || !step_n_down(s, &arm, f, ctx, ih_seen))
+      return 0;
+    arms[i] = block_of(&arm);
+  }
+  return st_switch(s, b, ex_load(s, x.w, 0u), arms, n);
+}
+
+/* S9c1 (Q-S9c-3r (a)): lower a shape N cons-arm body X for pass 1 (down step).
+   A branch that does not mention IH is an early exit (returns 1 without
+   touching the accumulator slot; the driver evaluates the exit leaf). A case
+   split whose scrutinee does not mention IH descends both arms. A leaf that
+   mentions IH extracts the unique IH application spine, writes its k next
+   accumulators to slot_at, and returns 0. */
+static int step_n_down(Low *s, Buf *b, const Value *x, StepCtx *ctx, ValMap *ih_seen) {
+  static const uint32_t OPTION_FIELDS[2] = {0u, 1u};
+  uint32_t next_lvl = s->level_count + 2048u;
+  const Value *h = x;
+  const Value **more;
+  uint32_t m = 0u;
+  uint32_t i;
+  if (x == NULL)
+    return 0;
+  if ((val_mask_in(s->m, &ctx->ih_level, 1u, next_lvl, x, ih_seen, 0u) & 1u) == 0u) {
+    ctx->has_exit = 1;
+    return emit(s, b, stmt_expr(s, IR_STMT_RETURN, ex_const(s, 1u)));
+  }
+  for (; h->kind == VAL_APP; h = h->dom)
+    m++;
+  more = arena_alloc(s->m->arena, ((size_t)m + 1u) * sizeof *more);
+  if (more == NULL)
+    return oom(s);
+  for (i = m, h = x; i > 0u; i--, h = h->dom)
+    more[i - 1u] = h->arg;
+  if (h->kind == VAL_STUCK) {
+    if (h->op == OP_ELIM && h->field == 0u && h->inst == 2u && h->argc == 4u && !val_is(h->args[3], OP_HCOMP) &&
+        (val_mask_in(s->m, &ctx->ih_level, 1u, next_lvl, h->args[3], ih_seen, 0u) & 1u) == 0u)
+      return step_n_cases_down(s, b, h->args[3], h->args + 1, SUM_FIELDS, 2u, more, m, ctx, ih_seen);
+    if (h->op == OP_EITHER && h->argc == 3u &&
+        (val_mask_in(s->m, &ctx->ih_level, 1u, next_lvl, h->args[2], ih_seen, 0u) & 1u) == 0u)
+      return step_n_cases_down(s, b, h->args[2], h->args, SUM_FIELDS, 2u, more, m, ctx, ih_seen);
+    if (h->op == OP_OPTION_ELIM && h->argc == 3u &&
+        (val_mask_in(s->m, &ctx->ih_level, 1u, next_lvl, h->args[2], ih_seen, 0u) & 1u) == 0u)
+      return step_n_cases_down(s, b, h->args[2], h->args, OPTION_FIELDS, 2u, more, m, ctx, ih_seen);
+    if (h->op == OP_ELIM && h->field == 0u && h->inst == 1u && h->argc == 3u && !val_is(h->args[2], OP_HCOMP)) {
+      const Value *c = h->args[1];
+      for (i = 0u; i < m && c != NULL; i++)
+        c = apply_value(s->m, c, more[i]);
+      return got(s, c) && step_n_down(s, b, c, ctx, ih_seen);
+    }
+    if (h->op == OP_FLAG_IF && h->argc == 3u &&
+        (val_mask_in(s->m, &ctx->ih_level, 1u, next_lvl, h->args[0], ih_seen, 0u) & 1u) == 0u) {
+      Operand cond;
+      Buf yes = buf_under(b);
+      Buf no = buf_under(b);
+      const Value *c1 = h->args[1];
+      const Value *c2 = h->args[2];
+      for (i = 0u; i < m && c1 != NULL && c2 != NULL; i++) {
+        c1 = apply_value(s->m, c1, more[i]);
+        c2 = apply_value(s->m, c2, more[i]);
+      }
+      return lower(s, b, h->args[0], &cond) && got(s, c1) && got(s, c2) &&
+             step_n_down(s, &yes, c1, ctx, ih_seen) && step_n_down(s, &no, c2, ctx, ih_seen) &&
+             if_flag(s, b, cond.w, &yes, &no);
+    }
+    if (h->op == OP_ELIM && h->field != 0u && h->field <= s->m->family_count) {
+      const FamilyInfo *fam = &s->m->families[h->field - 1u];
+      int is_rec = family_is_rec(s->m, h->field - 1u);
+      if ((m > 0u || !is_rec) && word_family(s->m, h->field - 1u) == WORD_FAMILY_NONE && fam->block_count <= 1u &&
+          fam->index_count == 0u && h->argc == fam->ctor_count + 2u && !val_is(h->args[h->argc - 1u], OP_HCOMP) &&
+          (val_mask_in(s->m, &ctx->ih_level, 1u, next_lvl, h->args[h->argc - 1u], ih_seen, 0u) & 1u) == 0u) {
+        const CtorInfo *c;
+        IrBlock *arms;
+        Operand scr;
+        Operand fld;
+        Buf arm;
+        const Value *f;
+        const Value *arg;
+        uint32_t k;
+        uint32_t j;
+        int ok_fam = 1;
+        for (i = 0u; i < fam->ctor_count && ok_fam; i++) {
+          int rec_seen = 0;
+          c = &s->m->ctors[fam->first_ctor + i];
+          if (c->interval_count != 0u)
+            ok_fam = 0;
+          for (k = 0u; k < c->field_count && ok_fam; k++) {
+            if (c->fields[k].recursive && rec_seen)
+              ok_fam = 0;
+            if (c->fields[k].recursive)
+              rec_seen = 1;
+          }
+        }
+        if (ok_fam) {
+          arms = arena_alloc(s->m->arena, ((size_t)fam->ctor_count + 1u) * sizeof *arms);
+          if (arms == NULL)
+            return oom(s);
+          if (!lower(s, b, h->args[h->argc - 1u], &scr))
+            return 0;
+          scr.w = atom(s, b, scr.w);
+          if (scr.w == NULL)
+            return 0;
+          for (i = 0u; i < fam->ctor_count; i++) {
+            uint32_t eta_save = s->eta_count;
+            uint32_t arg_lvls[ETA_FIELDS_MAX];
+            c = &s->m->ctors[fam->first_ctor + i];
+            arm = buf_under(b);
+            f = h->args[1u + i];
+            for (k = 0u; k < c->field_count && f != NULL; k++) {
+              if (!field_at(s, &arm, scr.w, k, &fld))
+                return 0;
+              arg = fresh(s, fld);
+              if (arg != NULL && k < ETA_FIELDS_MAX)
+                arg_lvls[k] = (uint32_t)arg->nat;
+              f = arg == NULL ? NULL : apply_value(s->m, f, arg);
+              if (c->fields[k].recursive && f != NULL) {
+                arg = fresh_poison(s);
+                f = arg == NULL ? NULL : apply_value(s->m, f, arg);
+              }
+            }
+            for (j = 0u; j < m && f != NULL; j++)
+              f = apply_value(s->m, f, more[j]);
+            eta_push(s, fam->first_ctor + i, c->field_count, arg_lvls, scr);
+            if (!got(s, f) || !step_n_down(s, &arm, f, ctx, ih_seen)) {
+              s->eta_count = eta_save;
+              return 0;
+            }
+            s->eta_count = eta_save;
+            arms[i] = block_of(&arm);
+          }
+          return st_switch(s, b, ex_load(s, scr.w, 0u), arms, fam->ctor_count);
+        }
+      }
+    }
+  }
+  {
+    IhFind st;
+    const Value *ih_args[LOOP_ACCS_MAX];
+    const Value *p;
+    Operand vals[LOOP_ACCS_MAX];
+    uint32_t ac = ctx->shape->acc_count;
+    memset(&st, 0, sizeof st);
+    find_ih_app(s->m, ctx->ih_level, ac, next_lvl, x, &st, ih_seen, 0u);
+    if (st.bad || st.found == NULL)
+      return closure(s);
+    for (i = ac, p = st.found; i > 0u; i--, p = p->dom)
+      ih_args[i - 1u] = p->arg;
+    for (i = 0u; i < ac; i++) {
+      if ((ctx->shape->inv_mask & (1u << i)) != 0u) {
+        if (ih_args[i] == NULL || ih_args[i]->kind != VAL_VAR || ih_args[i]->nat != ctx->inv_levels[i])
+          return closure(s);
+        continue;
+      }
+      if (!lower(s, b, ih_args[i], &vals[i]))
+        return 0;
+      vals[i].w = atom(s, b, vals[i].w);
+      if (vals[i].w == NULL)
+        return 0;
+    }
+    for (i = 0u; i < ac; i++) {
+      uint32_t w;
+      if ((ctx->shape->inv_mask & (1u << i)) != 0u)
+        continue;
+      w = ctx->shape->acc_off[i];
+      if (!acc_value_put(s, b, ctx->at, ctx->shape->acc_types[i], vals[i].w, &w, &ctx->ptr_puts))
+        return 0;
+    }
+    return emit(s, b, stmt_expr(s, IR_STMT_RETURN, ex_const(s, 0u)));
+  }
+}
+
+static int step_n_body(Low *s, Buf *body, const Value *f, const Value *v, uint32_t arity, uint32_t mask, uint32_t ctor,
+                       const LoopShape *shape, StepCtx *ctx) {
+  Machine *m = s->m;
+  const CtorInfo *c = &m->ctors[ctor];
+  const FamilyInfo *fam = &m->families[c->family];
+  const Value *e = fresh_poison(s);
+  const Value *ih = fresh_poison(s);
+  const Value *x;
+  const Value *head;
+  const Value *y;
+  Operand cur_op;
+  Operand fld;
+  Operand acc;
+  ValMap ih_seen;
+  uint32_t fld_lvls[ETA_FIELDS_MAX];
+  uint32_t eta_save;
+  uint32_t n = 0u;
+  uint32_t i;
+  int ok;
+  if (!got(s, e) || !got(s, ih))
+    return 0;
+  for (i = 0u; i + 1u < arity && f != NULL; i++) {
+    x = open_at(mask, i) != 0u ? fresh(s, operand(ex_local(s, n++))) : v->args[i];
+    f = x == NULL ? NULL : apply_value(m, f, x);
+  }
+  f = f == NULL ? NULL : apply_value(m, f, e);
+  f = f != NULL && f->kind == VAL_STUCK && f->op == OP_DEF_APP ? seal_unfold(m, f) : f;
+  if (!got(s, f))
+    return 0;
+  for (head = f; head->kind == VAL_APP; head = head->dom)
+    ;
+  y = head->kind == VAL_STUCK && head->op == OP_ELIM && head->argc >= 2u ? head->args[head->argc - 1u] : NULL;
+  if (y == NULL || y->kind != VAL_VAR || y->nat != e->nat || head->field != c->family + 1u ||
+      1u + (ctor - fam->first_ctor) >= head->argc - 1u)
+    return closure(s);
+  cur_op = operand(ex_local(s, n++));
+  if (cur_op.w == NULL)
+    return 0;
+  x = head->args[1u + (ctor - fam->first_ctor)];
+  for (i = 0u; i < c->field_count && x != NULL; i++) {
+    const Value *arg;
+    if (!field_at(s, body, cur_op.w, i, &fld))
+      return 0;
+    arg = fresh(s, fld);
+    if (arg != NULL && i < ETA_FIELDS_MAX)
+      fld_lvls[i] = (uint32_t)arg->nat;
+    x = arg == NULL ? NULL : apply_value(m, x, arg);
+    x = c->fields[i].recursive && x != NULL ? apply_value(m, x, ih) : x;
+  }
+  memset(ctx, 0, sizeof *ctx);
+  ctx->shape = shape;
+  ctx->ih_level = (uint32_t)ih->nat;
+  ctx->at = ex_local(s, n);
+  if (ctx->at == NULL || !got(s, x))
+    return 0;
+  for (i = 0u; i < shape->acc_count && x != NULL; i++) {
+    if ((shape->inv_mask & (1u << i)) != 0u) {
+      const Value *inv = fresh_poison(s);
+      if (!got(s, inv))
+        return 0;
+      ctx->inv_levels[i] = (uint32_t)inv->nat;
+      x = apply_value(m, x, inv);
+    } else {
+      uint32_t w = shape->acc_off[i];
+      if (!acc_value_get(s, body, ctx->at, shape->acc_types[i], &w, &acc))
+        return 0;
+      x = apply_value(m, x, fresh(s, acc));
+    }
+  }
+  memset(&ih_seen, 0, sizeof ih_seen);
+  eta_save = s->eta_count;
+  eta_push(s, ctor, c->field_count, fld_lvls, cur_op);
+  s->step_ctx = ctx;
+  ok = got(s, x) && step_n_down(s, body, x, ctx, &ih_seen);
+  s->step_ctx = NULL;
+  s->eta_count = eta_save;
+  if (!ok)
+    return 0;
+  if (body->count == 0u || body->items[body->count - 1u]->kind != IR_STMT_RETURN)
+    return emit(s, body, stmt_expr(s, IR_STMT_RETURN, ex_const(s, 0u)));
+  return 1;
+}
+
+static int step_n_build(Low *l, uint32_t k, const char *name, const Value *f, const Value *v, uint32_t arity,
+                        uint32_t ctor, const LoopShape *shape) {
+  Helpers *h = l->helpers;
+  HelperKey *key = &h->keys[k];
+  IrFunc *fn = &h->fns[k];
+  Machine *m = l->m;
+  Low s;
+  Buf body = buf_under(NULL);
+  StepCtx ctx;
+  IrScalar *params;
+  unsigned depth = m->depth;
+  const char *def = m->def;
+  uint32_t count = 2u;
+  uint32_t i;
+  int ok;
+  for (i = 0u; i + 1u < arity; i++)
+    count += open_at(key->mask, i);
+  params = arena_alloc(m->arena, (size_t)count * sizeof *params);
+  if (params == NULL)
+    return oom(l);
+  for (i = 0u; i < count; i++)
+    params[i] = IR_SCALAR_NAT;
+  memset(&s, 0, sizeof s);
+  s.m = m;
+  s.helpers = h;
+  s.host = l->host;
+  s.in_helper = 1;
+  s.in_step = 1;
+  s.step_over = 0;
+  s.local_count = count;
+  m->depth = 0u;
+  m->def = name;
+  ok = step_n_body(&s, &body, f, v, arity, key->mask, ctor, shape, &ctx);
+  m->depth = depth;
+  m->def = def;
+  if (!ok)
+    return 0;
+  fn->name = name;
+  fn->params = params;
+  fn->param_count = count;
+  fn->result = IR_SCALAR_NAT;
+  fn->local_count = s.local_count;
+  fn->body = block_of(&body);
+  fn->heap_words = 0;
+  fn->out_words = 0u;
+  fn->slot_words = 0u;
+  fn->err_words = 0u;
+  fn->heap_base = 0u;
+  key->building = 0u;
+  key->has_exit = ctx.has_exit ? 1u : 0u;
+  key->has_over = s.step_over ? 1u : 0u;
+  if (!step_ptr_safe(m->arena, &fn->body, fn->local_count, count, count - 1u, &ctx.ptr_puts, ctx.inner_loops,
+                     ctx.inner_loop_count))
+    return refuse(l, "a loop accumulator list not proven below the step heap mark");
+  if (!heap_block(&fn->body, &fn->heap_words) || fn->heap_words > IR_HEAP_WORDS_MAX)
+    return diag_fail(m->diag, "REFUSE_LOWER", name, "heap use has no static bound");
+  return 1;
+}
+
+static int step_n_call(Low *l, Buf *b, const Value *v, uint32_t ctor, const LoopShape *shape, const IrExpr *const *ops,
+                       uint32_t nops, const IrExpr *cur_expr, const IrExpr *at, uint32_t *ret_local, int *has_exit,
+                       int *has_over) {
+  Helpers *h = l->helpers;
+  Value *u = arena_alloc(l->m->arena, sizeof *u);
+  const Value **args = arena_alloc(l->m->arena, ((size_t)v->argc + 1u) * sizeof *args);
+  const IrExpr **ws = arena_alloc(l->m->arena, ((size_t)nops + 2u) * sizeof *ws);
+  IrStmt *s = stmt_new(l, IR_STMT_CALL);
+  uint32_t mask = loop_mask(v);
+  uint32_t k;
+  uint32_t i;
+  if (u == NULL || args == NULL || ws == NULL || s == NULL)
+    return oom(l);
+  if (h == NULL)
+    return internal(l, "a call with no helper table");
+  if (v->argc == 0u || v->argc > HELPER_ARGS_MAX)
+    return closure(l);
+  *u = *v;
+  for (i = 0u; i < v->argc; i++)
+    args[i] = i + 1u < v->argc ? v->args[i] : NULL;
+  u->args = args;
+  k = helper_find(h, OP_ELIM, v->inst, ctor, u, v->argc, mask, l->host);
+  if (k < HELPERS_MAX && h->keys[k].building != 0u)
+    return refuse(l, "a helper that calls itself");
+  if (k == HELPERS_MAX && h->count == HELPERS_MAX)
+    return refuse(l, "more than 64 helpers in one module");
+  k = k == HELPERS_MAX ? key_add(h, OP_ELIM, v->inst, ctor, u, v->argc, mask, l->host) : k;
+  h->keys[k].flag = HELPER_SLOT;
+  if (h->keys[k].building != 0u &&
+      !step_n_build(l, k, l->m->defs[v->inst].name, def_value(l->m, v->inst), u, v->argc, ctor, shape))
+    return 0;
+  for (i = 0u; i < nops; i++)
+    ws[i] = ops[i];
+  ws[nops] = cur_expr;
+  ws[nops + 1u] = at;
+  s->local = local_new(l);
+  s->fields = ws;
+  s->field_count = nops + 2u;
+  s->callee = k;
+  s->callee_heap = h->fns[k].heap_words;
+  s->callee_flag = HELPER_SLOT;
+  s->mark = local_new(l);
+  *ret_local = s->local;
+  *has_exit = h->keys[k].has_exit != 0u;
+  *has_over = h->keys[k].has_over != 0u;
+  return emit(l, b, s);
+}
+
+/* S9c1: allocate one shape N pass-1 stack frame on the driver heap:
+   [prev_frame, node_ptr, slot_word_1, ..., slot_word_acc_total]. */
+static int frame_alloc(Low *l, Buf *b, uint32_t head, uint32_t cur, const IrExpr *at, uint32_t acc_total,
+                       uint32_t *out_local) {
+  size_t n = (size_t)2u + acc_total;
+  const IrExpr **fields = arena_alloc(l->m->arena, n * sizeof *fields);
+  IrStmt *s = stmt_new(l, IR_STMT_ALLOC);
+  uint32_t i;
+  if (fields == NULL)
+    return oom(l);
+  if (s == NULL)
+    return 0;
+  fields[0] = ex_local(l, head);
+  fields[1] = ex_local(l, cur);
+  if (fields[0] == NULL || fields[1] == NULL)
+    return 0;
+  for (i = 0u; i < acc_total; i++) {
+    fields[2u + i] = ex_load(l, at, 1u + i);
+    if (fields[2u + i] == NULL)
+      return 0;
+  }
+  s->local = local_new(l);
+  s->fields = fields;
+  s->field_count = n;
+  *out_local = s->local;
+  return emit(l, b, s);
+}
+
+static int loop_n_walk(Low *l, Buf *b, const Value *h, uint32_t lf, uint32_t cur, uint32_t cont, uint32_t head,
+                       uint32_t depth, uint32_t done, uint32_t exit_frame, uint64_t fuel, const IrExpr *const *ops,
+                       uint32_t nops, const LoopShape *shape, uint32_t acc_total, const IrExpr *at, int *any_exit) {
+  const FamilyInfo *fam = &l->m->families[lf];
+  IrBlock *arms = arena_alloc(l->m->arena, ((size_t)fam->ctor_count + 1u) * sizeof *arms);
+  const CtorInfo *c;
+  Buf body = buf_under(b);
+  Buf arm;
+  uint32_t rec;
+  uint32_t i;
+  uint32_t frame = 0u;
+  uint32_t ret = 0u;
+  int arm_exit = 0;
+  int arm_over = 0;
+  int ok = 1;
+  *any_exit = 0;
+  if (arms == NULL)
+    return oom(l);
+  for (i = 0u; ok && i < fam->ctor_count; i++) {
+    c = &l->m->ctors[fam->first_ctor + i];
+    rec = ctor_rec(c);
+    arm = buf_under(&body);
+    if (rec == UINT32_MAX) {
+      ok = set(l, &arm, cont, ex_const(l, 0u));
+    } else {
+      ok = frame_alloc(l, &arm, head, cur, at, acc_total, &frame) &&
+           step_n_call(l, &arm, h, fam->first_ctor + i, shape, ops, nops, ex_local(l, cur), at, &ret, &arm_exit,
+                       &arm_over);
+      if (ok) {
+        *any_exit = *any_exit || arm_exit;
+        if (!arm_exit && !arm_over) {
+          ok = set(l, &arm, head, ex_local(l, frame)) &&
+               set(l, &arm, depth, ex_bin(l, IR_OP_ADD, ex_local(l, depth), ex_const(l, 1u))) &&
+               set(l, &arm, cur, ex_load(l, ex_local(l, cur), 1u + rec));
+        } else if (arm_exit && !arm_over) {
+          Buf stop = buf_under(&arm);
+          Buf go = buf_under(&arm);
+          ok = set(l, &stop, done, ex_const(l, 1u)) && set(l, &stop, exit_frame, ex_local(l, frame)) &&
+               set(l, &stop, cont, ex_const(l, 0u)) && set(l, &go, head, ex_local(l, frame)) &&
+               set(l, &go, depth, ex_bin(l, IR_OP_ADD, ex_local(l, depth), ex_const(l, 1u))) &&
+               set(l, &go, cur, ex_load(l, ex_local(l, cur), 1u + rec)) &&
+               st_if(l, &arm, ex_local(l, ret), &stop, &go);
+        } else if (!arm_exit && arm_over) {
+          Buf stop = buf_under(&arm);
+          Buf go = buf_under(&arm);
+          if (l->in_step != 0)
+            l->step_over = 1;
+          ok = emit(l, &stop, stmt_expr(l, IR_STMT_RETURN, ex_const(l, l->in_step != 0 ? 2u : 1u))) &&
+               set(l, &go, head, ex_local(l, frame)) &&
+               set(l, &go, depth, ex_bin(l, IR_OP_ADD, ex_local(l, depth), ex_const(l, 1u))) &&
+               set(l, &go, cur, ex_load(l, ex_local(l, cur), 1u + rec)) &&
+               st_if(l, &arm, ex_local(l, ret), &stop, &go);
+        } else {
+          Buf nonzero = buf_under(&arm);
+          Buf go = buf_under(&arm);
+          Buf ex = buf_under(&nonzero);
+          Buf ov = buf_under(&nonzero);
+          if (l->in_step != 0)
+            l->step_over = 1;
+          ok = set(l, &ex, done, ex_const(l, 1u)) && set(l, &ex, exit_frame, ex_local(l, frame)) &&
+               set(l, &ex, cont, ex_const(l, 0u)) &&
+               emit(l, &ov, stmt_expr(l, IR_STMT_RETURN, ex_const(l, l->in_step != 0 ? 2u : 1u))) &&
+               st_if(l, &nonzero, ex_bin(l, IR_OP_EQ, ex_local(l, ret), ex_const(l, 1u)), &ex, &ov) &&
+               set(l, &go, head, ex_local(l, frame)) &&
+               set(l, &go, depth, ex_bin(l, IR_OP_ADD, ex_local(l, depth), ex_const(l, 1u))) &&
+               set(l, &go, cur, ex_load(l, ex_local(l, cur), 1u + rec)) &&
+               st_if(l, &arm, ex_local(l, ret), &nonzero, &go);
+        }
+      }
+    }
+    arms[i] = block_of(&arm);
+  }
+  return ok && st_switch(l, &body, ex_load(l, ex_local(l, cur), 0u), arms, fam->ctor_count) &&
+         st_while(l, b, ex_const(l, fuel), cont, &body);
+}
+
+static int phase_lower(Low *l, Buf *b, const Value *x, uint32_t ih_lvl, Slot res, ValMap *ih_seen, int want_ih);
+
+static int phase_cases(Low *l, Buf *b, const Value *xv, const Value *const *cases, const uint32_t *fields, uint32_t n,
+                       const Value *const *more, uint32_t m, uint32_t ih_lvl, Slot res, ValMap *ih_seen, int want_ih) {
+  IrBlock *arms = arena_alloc(l->m->arena, ((size_t)n + 1u) * sizeof *arms);
+  Operand x;
+  Operand fld;
+  Buf arm;
+  const Value *f;
+  const Value *arg;
+  uint32_t i;
+  uint32_t k;
+  uint32_t j;
+  if (arms == NULL)
+    return oom(l);
+  if (!lower(l, b, xv, &x))
+    return 0;
+  x.w = atom(l, b, x.w);
+  if (x.w == NULL)
+    return 0;
+  for (i = 0u; i < n; i++) {
+    arm = buf_under(b);
+    f = cases[i];
+    for (k = 0u; k < fields[i] && f != NULL; k++) {
+      if (!field_at(l, &arm, x.w, k, &fld))
+        return 0;
+      arg = fresh(l, fld);
+      f = arg == NULL ? NULL : apply_value(l->m, f, arg);
+    }
+    for (j = 0u; j < m && f != NULL; j++)
+      f = apply_value(l->m, f, more[j]);
+    if (!got(l, f) || !phase_lower(l, &arm, f, ih_lvl, res, ih_seen, want_ih))
+      return 0;
+    arms[i] = block_of(&arm);
+  }
+  return st_switch(l, b, ex_load(l, x.w, 0u), arms, n);
+}
+
+/* S9c1 (Q-S9c-3r (a)): dual lowering for shape N base-case early exit
+   (WANT_IH == 0: lower non-IH exit leaves, skip unreachable IH arms) and
+   pass-2 up-walk (WANT_IH == 1: lower IH leaves with App(IH, ..) -> ih_val,
+   skip unreachable non-IH exit arms). */
+static int phase_lower(Low *l, Buf *b, const Value *x, uint32_t ih_lvl, Slot res, ValMap *ih_seen, int want_ih) {
+  static const uint32_t OPTION_FIELDS[2] = {0u, 1u};
+  uint32_t next_lvl = l->level_count + 2048u;
+  const Value *h = x;
+  const Value **more;
+  uint32_t m = 0u;
+  uint32_t i;
+  int has_ih;
+  if (x == NULL)
+    return 0;
+  has_ih = (val_mask_in(l->m, &ih_lvl, 1u, next_lvl, x, ih_seen, 0u) & 1u) != 0u;
+  if (!has_ih)
+    return want_ih != 0 ? 1 : lower_into(l, b, x, res);
+  for (; h->kind == VAL_APP; h = h->dom)
+    m++;
+  more = arena_alloc(l->m->arena, ((size_t)m + 1u) * sizeof *more);
+  if (more == NULL)
+    return oom(l);
+  for (i = m, h = x; i > 0u; i--, h = h->dom)
+    more[i - 1u] = h->arg;
+  if (h->kind == VAL_STUCK) {
+    if (h->op == OP_ELIM && h->field == 0u && h->inst == 2u && h->argc == 4u && !val_is(h->args[3], OP_HCOMP) &&
+        (val_mask_in(l->m, &ih_lvl, 1u, next_lvl, h->args[3], ih_seen, 0u) & 1u) == 0u)
+      return phase_cases(l, b, h->args[3], h->args + 1, SUM_FIELDS, 2u, more, m, ih_lvl, res, ih_seen, want_ih);
+    if (h->op == OP_EITHER && h->argc == 3u &&
+        (val_mask_in(l->m, &ih_lvl, 1u, next_lvl, h->args[2], ih_seen, 0u) & 1u) == 0u)
+      return phase_cases(l, b, h->args[2], h->args, SUM_FIELDS, 2u, more, m, ih_lvl, res, ih_seen, want_ih);
+    if (h->op == OP_OPTION_ELIM && h->argc == 3u &&
+        (val_mask_in(l->m, &ih_lvl, 1u, next_lvl, h->args[2], ih_seen, 0u) & 1u) == 0u)
+      return phase_cases(l, b, h->args[2], h->args, OPTION_FIELDS, 2u, more, m, ih_lvl, res, ih_seen, want_ih);
+    if (h->op == OP_ELIM && h->field == 0u && h->inst == 1u && h->argc == 3u && !val_is(h->args[2], OP_HCOMP)) {
+      const Value *c = h->args[1];
+      for (i = 0u; i < m && c != NULL; i++)
+        c = apply_value(l->m, c, more[i]);
+      return got(l, c) && phase_lower(l, b, c, ih_lvl, res, ih_seen, want_ih);
+    }
+    if (h->op == OP_FLAG_IF && h->argc == 3u &&
+        (val_mask_in(l->m, &ih_lvl, 1u, next_lvl, h->args[0], ih_seen, 0u) & 1u) == 0u) {
+      Operand cond;
+      Buf yes = buf_under(b);
+      Buf no = buf_under(b);
+      const Value *c1 = h->args[1];
+      const Value *c2 = h->args[2];
+      for (i = 0u; i < m && c1 != NULL && c2 != NULL; i++) {
+        c1 = apply_value(l->m, c1, more[i]);
+        c2 = apply_value(l->m, c2, more[i]);
+      }
+      return lower(l, b, h->args[0], &cond) && got(l, c1) && got(l, c2) &&
+             phase_lower(l, &yes, c1, ih_lvl, res, ih_seen, want_ih) &&
+             phase_lower(l, &no, c2, ih_lvl, res, ih_seen, want_ih) && if_flag(l, b, cond.w, &yes, &no);
+    }
+    if (h->op == OP_ELIM && h->field != 0u && h->field <= l->m->family_count) {
+      const FamilyInfo *fam = &l->m->families[h->field - 1u];
+      int is_rec = family_is_rec(l->m, h->field - 1u);
+      if ((m > 0u || !is_rec) && word_family(l->m, h->field - 1u) == WORD_FAMILY_NONE && fam->block_count <= 1u &&
+          fam->index_count == 0u && h->argc == fam->ctor_count + 2u && !val_is(h->args[h->argc - 1u], OP_HCOMP) &&
+          (val_mask_in(l->m, &ih_lvl, 1u, next_lvl, h->args[h->argc - 1u], ih_seen, 0u) & 1u) == 0u) {
+        const CtorInfo *c;
+        IrBlock *arms;
+        Operand scr;
+        Operand fld;
+        Buf arm;
+        const Value *f;
+        const Value *arg;
+        uint32_t k;
+        uint32_t j;
+        int ok_fam = 1;
+        for (i = 0u; i < fam->ctor_count && ok_fam; i++) {
+          int rec_seen = 0;
+          c = &l->m->ctors[fam->first_ctor + i];
+          if (c->interval_count != 0u)
+            ok_fam = 0;
+          for (k = 0u; k < c->field_count && ok_fam; k++) {
+            if (c->fields[k].recursive && rec_seen)
+              ok_fam = 0;
+            if (c->fields[k].recursive)
+              rec_seen = 1;
+          }
+        }
+        if (ok_fam) {
+          arms = arena_alloc(l->m->arena, ((size_t)fam->ctor_count + 1u) * sizeof *arms);
+          if (arms == NULL)
+            return oom(l);
+          if (!lower(l, b, h->args[h->argc - 1u], &scr))
+            return 0;
+          scr.w = atom(l, b, scr.w);
+          if (scr.w == NULL)
+            return 0;
+          for (i = 0u; i < fam->ctor_count; i++) {
+            uint32_t eta_save = l->eta_count;
+            uint32_t arg_lvls[ETA_FIELDS_MAX];
+            c = &l->m->ctors[fam->first_ctor + i];
+            arm = buf_under(b);
+            f = h->args[1u + i];
+            for (k = 0u; k < c->field_count && f != NULL; k++) {
+              if (!field_at(l, &arm, scr.w, k, &fld))
+                return 0;
+              arg = fresh(l, fld);
+              if (arg != NULL && k < ETA_FIELDS_MAX)
+                arg_lvls[k] = (uint32_t)arg->nat;
+              f = arg == NULL ? NULL : apply_value(l->m, f, arg);
+              if (c->fields[k].recursive && f != NULL) {
+                arg = fresh_poison(l);
+                f = arg == NULL ? NULL : apply_value(l->m, f, arg);
+              }
+            }
+            for (j = 0u; j < m && f != NULL; j++)
+              f = apply_value(l->m, f, more[j]);
+            eta_push(l, fam->first_ctor + i, c->field_count, arg_lvls, scr);
+            if (!got(l, f) || !phase_lower(l, &arm, f, ih_lvl, res, ih_seen, want_ih)) {
+              l->eta_count = eta_save;
+              return 0;
+            }
+            l->eta_count = eta_save;
+            arms[i] = block_of(&arm);
+          }
+          return st_switch(l, b, ex_load(l, scr.w, 0u), arms, fam->ctor_count);
+        }
+      }
+    }
+  }
+  return want_ih != 0 ? lower_into(l, b, x, res) : 1;
+}
+
+/* S9c1 (Q-S9c-3r (a)): lower a shape N sealed loop def app H applied to outer
+   accumulators MORE[0..M-1] (plus any inner accumulators from H's body, e.g.
+   wlFesOn). Pass 1 pushes frames on the driver heap and runs HELPER_SLOT down
+   steps; base case lowers nil or early exit in the driver (keeping invariant
+   function Values like hkShGeo/hkShScFo k in scope); pass 2 pops frames inline
+   in the driver without heap reset under the static CONST fuel bound. */
+static int loop_n_lower(Low *l, Buf *b, const Value *h, const Value *const *more, uint32_t m, Operand *out) {
+  Machine *m_ = l->m;
+  const Value *list = h->args[h->argc - 1u];
+  const Value *e = fresh_poison(l);
+  const Value *init_accs[LOOP_ACCS_MAX];
+  const Value *all_accs[LOOP_ACCS_MAX];
+  uint32_t init_count = 0u;
+  uint32_t total_m;
+  const Value *f = got(l, e) ? loop_n_elim(l, h, e, init_accs, &init_count) : NULL;
+  const FamilyInfo *fam = f != NULL ? &m_->families[f->field - 1u] : NULL;
+  const IrExpr **ops = arena_alloc(m_->arena, ((size_t)h->argc + 1u) * sizeof *ops);
+  const Value *ty;
+  const Value *dummy;
+  const Value *x;
+  const IrExpr *at = NULL;
+  LoopShape shape;
+  Operand *zero;
+  Operand r;
+  Operand s;
+  Operand accs[LOOP_ACCS_MAX];
+  Slot res;
+  uint32_t mask = loop_mask(h);
+  uint32_t nil = UINT32_MAX;
+  uint32_t nils = 0u;
+  uint32_t nops = 0u;
+  uint32_t count;
+  uint32_t closed;
+  uint32_t bound;
+  uint32_t bounded_open;
+  uint32_t cur;
+  uint32_t cont;
+  uint32_t head;
+  uint32_t depth;
+  uint32_t done;
+  uint32_t exit_frame;
+  uint32_t acc_total = 0u;
+  uint32_t eta_save;
+  uint32_t i;
+  uint32_t k;
+  uint64_t fuel;
+  int any_exit = 0;
+  int ok = 1;
+  if (ops == NULL)
+    return oom(l);
+  total_m = init_count + m;
+  if (fam == NULL || total_m == 0u || total_m > LOOP_ACCS_MAX)
+    return closure(l);
+  for (i = 0u; i < init_count; i++)
+    all_accs[i] = init_accs[i];
+  for (i = 0u; i < m; i++)
+    all_accs[init_count + i] = more[i];
+  for (i = 0u; i < fam->ctor_count; i++) {
+    nil = ctor_rec(&m_->ctors[fam->first_ctor + i]) == UINT32_MAX ? i : nil;
+    nils += ctor_rec(&m_->ctors[fam->first_ctor + i]) == UINT32_MAX ? 1u : 0u;
+  }
+  if (nils != 1u || m_->ctors[fam->first_ctor + nil].field_count != 0u)
+    return closure(l);
+  ty = apply_value(m_, f->args[0], e);
+  if (!got(l, ty))
+    return 0;
+  memset(&shape, 0, sizeof shape);
+  shape.acc_count = total_m;
+  shape.inv_mask = loop_inv_mask(l, f, fam, total_m, 1);
+  for (i = 0u; i < total_m; i++) {
+    uint32_t aw = 0u;
+    if (ty == NULL || ty->kind != VAL_PI)
+      return closure(l);
+    if ((shape.inv_mask & (1u << i)) == 0u) {
+      if (!acc_value_words(m_, ty->dom, 0u, &aw) || !acc_add(&acc_total, aw))
+        return closure(l);
+      shape.acc_types[i] = ty->dom;
+      shape.acc_off[i] = 1u + acc_total - aw;
+    }
+    dummy = fresh_poison(l);
+    if (!got(l, dummy))
+      return 0;
+    ty = closure_apply(m_, ty, dummy);
+    if (!got(l, ty))
+      return 0;
+  }
+  if (acc_total + 2u > ACC_SLOT_WORDS_MAX)
+    return closure(l);
+  shape.ret_type = ty;
+  shape.slot_words = 1u + acc_total;
+  count = closed_count(m_, fam, list);
+  closed = count != UINT32_MAX ? 1u : 0u;
+  bound = closed == 0u && l->host != 0u ? loop_bound(m_, f->field - 1u) : 0u;
+  bounded_open = closed == 0u && bound != 0u ? 1u : 0u;
+  if (bounded_open != 0u && l->in_helper != 0 && l->in_step == 0)
+    return refuse(l, "a loop over a bounded family in a helper");
+  fuel = closed != 0u ? (uint64_t)count + 1u : (bounded_open != 0u ? (uint64_t)bound + 1u : SPINE_FUEL);
+  zero = arena_alloc(m_->arena, (size_t)shape.slot_words * sizeof *zero);
+  if (zero == NULL)
+    return oom(l);
+  for (i = 0u; ok && i + 1u < h->argc; i++) {
+    ok = open_at(mask, i) == 0u || (lower(l, b, h->args[i], &r) && (ops[nops] = atom(l, b, r.w)) != NULL);
+    nops += open_at(mask, i);
+  }
+  for (i = 0u; ok && i < total_m; i++) {
+    if ((shape.inv_mask & (1u << i)) != 0u)
+      continue;
+    ok = lower(l, b, all_accs[i], &accs[i]) && (accs[i].w = atom(l, b, accs[i].w)) != NULL;
+  }
+  ok = ok && lower(l, b, list, &r) && (r.w = atom(l, b, r.w)) != NULL;
+  for (i = 0u; i + 1u < shape.slot_words; i++)
+    zero[i] = operand(ex_const(l, 0u));
+  ok = ok && block_ops(l, b, 0u, zero, shape.slot_words - 1u, &s) && (at = atom(l, b, s.w)) != NULL;
+  for (i = 0u; ok && i < total_m; i++) {
+    uint32_t w;
+    if ((shape.inv_mask & (1u << i)) != 0u)
+      continue;
+    w = shape.acc_off[i];
+    ok = acc_value_put(l, b, at, shape.acc_types[i], accs[i].w, &w, NULL);
+  }
+  cur = local_new(l);
+  cont = local_new(l);
+  head = local_new(l);
+  depth = local_new(l);
+  done = local_new(l);
+  exit_frame = local_new(l);
+  ok = ok && set(l, b, cur, r.w) && set(l, b, cont, ex_const(l, 1u)) && set(l, b, head, ex_const(l, 0u)) &&
+       set(l, b, depth, ex_const(l, 0u)) && set(l, b, done, ex_const(l, 0u)) &&
+       set(l, b, exit_frame, ex_const(l, 0u)) &&
+       loop_n_walk(l, b, h, f->field - 1u, cur, cont, head, depth, done, exit_frame, fuel, ops, nops, &shape, acc_total,
+                   at, &any_exit);
+  if (!ok)
+    return 0;
+  if (bounded_open != 0u) {
+    Buf stop = buf_under(b);
+    Buf go = buf_under(b);
+    if (l->in_step != 0)
+      l->step_over = 1;
+    if (!emit(l, &stop, stmt_expr(l, IR_STMT_RETURN, ex_const(l, l->in_step != 0 ? 2u : 1u))) ||
+        !st_if(l, b, ex_local(l, cont), &stop, &go))
+      return 0;
+  }
+  res = slot_new(l);
+  *out = slot_get(l, res);
+  /* Base case: nil arm (done == 0) or early-exit arm on exit_frame/cur (done == 1). */
+  if (any_exit) {
+    Buf done_arm = buf_under(b);
+    Buf nil_arm = buf_under(b);
+    IrBlock *earms = arena_alloc(m_->arena, ((size_t)fam->ctor_count + 1u) * sizeof *earms);
+    if (earms == NULL)
+      return oom(l);
+    for (i = 0u; i < fam->ctor_count; i++) {
+      const CtorInfo *c = &m_->ctors[fam->first_ctor + i];
+      Buf arm = buf_under(&done_arm);
+      if (ctor_rec(c) != UINT32_MAX) {
+        const Value *exit_ih = fresh_poison(l);
+        ValMap ih_seen;
+        uint32_t fld_lvls[ETA_FIELDS_MAX];
+        Operand fld;
+        Operand o;
+        if (!got(l, exit_ih))
+          return 0;
+        x = f->args[1u + i];
+        for (k = 0u; k < c->field_count && x != NULL; k++) {
+          const Value *arg;
+          if (!field_at(l, &arm, ex_local(l, cur), k, &fld))
+            return 0;
+          arg = fresh(l, fld);
+          if (arg != NULL && k < ETA_FIELDS_MAX)
+            fld_lvls[k] = (uint32_t)arg->nat;
+          x = arg == NULL ? NULL : apply_value(m_, x, arg);
+          if (c->fields[k].recursive && x != NULL)
+            x = apply_value(m_, x, exit_ih);
+        }
+        for (k = 0u; k < total_m && x != NULL; k++) {
+          if ((shape.inv_mask & (1u << k)) != 0u) {
+            x = apply_value(m_, x, all_accs[k]);
+          } else {
+            uint32_t w = shape.acc_off[k] + 1u;
+            if (!acc_value_get(l, &arm, ex_local(l, exit_frame), shape.acc_types[k], &w, &o))
+              return 0;
+            x = apply_value(m_, x, fresh(l, o));
+          }
+        }
+        memset(&ih_seen, 0, sizeof ih_seen);
+        eta_save = l->eta_count;
+        eta_push(l, fam->first_ctor + i, c->field_count, fld_lvls, operand(ex_local(l, cur)));
+        ok = got(l, x) && phase_lower(l, &arm, x, (uint32_t)exit_ih->nat, res, &ih_seen, 0);
+        l->eta_count = eta_save;
+        if (!ok)
+          return 0;
+      }
+      earms[i] = block_of(&arm);
+    }
+    if (!st_switch(l, &done_arm, ex_load(l, ex_local(l, cur), 0u), earms, fam->ctor_count))
+      return 0;
+    x = f->args[1u + nil];
+    for (i = 0u; i < total_m && x != NULL; i++) {
+      if ((shape.inv_mask & (1u << i)) != 0u) {
+        x = apply_value(m_, x, all_accs[i]);
+      } else {
+        uint32_t w = shape.acc_off[i];
+        Operand o;
+        if (!acc_value_get(l, &nil_arm, at, shape.acc_types[i], &w, &o))
+          return 0;
+        x = apply_value(m_, x, fresh(l, o));
+      }
+    }
+    eta_save = l->eta_count;
+    eta_push(l, fam->first_ctor + nil, 0u, NULL, operand(ex_local(l, cur)));
+    ok = got(l, x) && lower_into(l, &nil_arm, x, res);
+    l->eta_count = eta_save;
+    if (!ok || !st_if(l, b, ex_local(l, done), &done_arm, &nil_arm))
+      return 0;
+  } else {
+    x = f->args[1u + nil];
+    for (i = 0u; i < total_m && x != NULL; i++) {
+      if ((shape.inv_mask & (1u << i)) != 0u) {
+        x = apply_value(m_, x, all_accs[i]);
+      } else {
+        uint32_t w = shape.acc_off[i];
+        Operand o;
+        if (!acc_value_get(l, b, at, shape.acc_types[i], &w, &o))
+          return 0;
+        x = apply_value(m_, x, fresh(l, o));
+      }
+    }
+    eta_save = l->eta_count;
+    eta_push(l, fam->first_ctor + nil, 0u, NULL, operand(ex_local(l, cur)));
+    ok = got(l, x) && lower_into(l, b, x, res);
+    l->eta_count = eta_save;
+    if (!ok)
+      return 0;
+  }
+  /* Pass 2: pop frames in reverse order inline in the driver, no heap reset. */
+  {
+    Buf up = buf_under(b);
+    IrBlock *uarms = arena_alloc(m_->arena, ((size_t)fam->ctor_count + 1u) * sizeof *uarms);
+    uint32_t frame = local_new(l);
+    uint32_t node = local_new(l);
+    uint32_t ih_val = local_new(l);
+    if (uarms == NULL)
+      return oom(l);
+    if (l->ih_depth >= IH_STACK_MAX)
+      return refuse(l, "nested shape N loops deeper than 8");
+    if (!set(l, &up, frame, ex_local(l, head)) ||
+        !set(l, &up, head, ex_load(l, ex_local(l, frame), 0u)) ||
+        !set(l, &up, node, ex_load(l, ex_local(l, frame), 1u)) ||
+        !set(l, &up, ih_val, ex_local(l, res.w)) ||
+        !set(l, &up, depth, ex_bin(l, IR_OP_SUB, ex_local(l, depth), ex_const(l, 1u))))
+      return 0;
+    for (i = 0u; i < fam->ctor_count; i++) {
+      const CtorInfo *c = &m_->ctors[fam->first_ctor + i];
+      Buf arm = buf_under(&up);
+      if (ctor_rec(c) != UINT32_MAX) {
+        const Value *up_ih = fresh_poison(l);
+        ValMap ih_seen;
+        uint32_t fld_lvls[ETA_FIELDS_MAX];
+        Operand fld;
+        Operand o;
+        if (!got(l, up_ih))
+          return 0;
+        x = f->args[1u + i];
+        for (k = 0u; k < c->field_count && x != NULL; k++) {
+          const Value *arg;
+          if (!field_at(l, &arm, ex_local(l, node), k, &fld))
+            return 0;
+          arg = fresh(l, fld);
+          if (arg != NULL && k < ETA_FIELDS_MAX)
+            fld_lvls[k] = (uint32_t)arg->nat;
+          x = arg == NULL ? NULL : apply_value(m_, x, arg);
+          if (c->fields[k].recursive && x != NULL)
+            x = apply_value(m_, x, up_ih);
+        }
+        for (k = 0u; k < total_m && x != NULL; k++) {
+          if ((shape.inv_mask & (1u << k)) != 0u) {
+            const Value *inv = fresh_poison(l);
+            if (!got(l, inv))
+              return 0;
+            x = apply_value(m_, x, inv);
+          } else {
+            uint32_t w = shape.acc_off[k] + 1u;
+            if (!acc_value_get(l, &arm, ex_local(l, frame), shape.acc_types[k], &w, &o))
+              return 0;
+            x = apply_value(m_, x, fresh(l, o));
+          }
+        }
+        memset(&ih_seen, 0, sizeof ih_seen);
+        l->ih_stack[l->ih_depth].level = (uint32_t)up_ih->nat;
+        l->ih_stack[l->ih_depth].op = operand(ex_local(l, ih_val));
+        l->ih_depth++;
+        eta_save = l->eta_count;
+        eta_push(l, fam->first_ctor + i, c->field_count, fld_lvls, operand(ex_local(l, node)));
+        ok = got(l, x) && phase_lower(l, &arm, x, (uint32_t)up_ih->nat, res, &ih_seen, 1);
+        l->eta_count = eta_save;
+        l->ih_depth--;
+        if (!ok)
+          return 0;
+      }
+      uarms[i] = block_of(&arm);
+    }
+    return st_switch(l, &up, ex_load(l, ex_local(l, node), 0u), uarms, fam->ctor_count) &&
+           st_while(l, b, ex_const(l, fuel), depth, &up);
+  }
+}
+
+/* S9c1: a sealed def app H applied to MORE[0..M-1]. A shape T def of LOOP_DEFS
+   lowers to a loop with step helpers; a shape N def of LOOP_N_DEFS lowers to a
+   two-pass up-walk; any other sealed def unfolds and applies MORE. */
+static int def_more(Low *l, Buf *b, const Value *h, const Value *const *more, uint32_t m, Operand *out) {
+  const char *name = l->m->defs[h->inst].name;
+  const Value *c;
+  uint32_t i;
+  int is_loop = 0;
+  for (i = 0u; name != NULL && i < sizeof LOOP_DEFS / sizeof LOOP_DEFS[0]; i++)
+    is_loop = is_loop || strcmp(name, LOOP_DEFS[i]) == 0;
+  if (h->argc >= 1u && !loop_has_empty_spine(h)) {
+    if (is_loop && m >= 1u)
+      return loop_lower(l, b, h, more, m, out);
+    if (is_loop_n_def(name))
+      return loop_n_lower(l, b, h, more, m, out);
+  }
+  for (c = seal_unfold(l->m, h), i = 0u; i < m && c != NULL; i++)
+    c = apply_value(l->m, c, more[i]);
+  return got(l, c) && lower(l, b, c, out);
 }
 
 static int lower_entry(Machine *m, uint32_t index, const Entry *e, IrFunc *fn, Helpers *h) {

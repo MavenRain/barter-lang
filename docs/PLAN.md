@@ -258,6 +258,17 @@ part 2, second commit).
 | 2026-12-03 | Q-S9b-2 "(a) Positive old rows + kernel/pairing split (Recommended)": retire the 4 HOST-LIMIT `ir refusals` rows in `test/gate.sh` (14 to 10); keep `test/ir/ptmulc.lang`, `p2c.lang`, `scc.lang` and `pcc.lang` as positive `ir lowerings`, `wasm-validate` and `notraptool` rows; add separate `test/ir/kernel.lang` (4 KiB scratch, 4 non-pairing kernels and helpers) and `test/ir/pairing.lang` (64 KiB scratch, `pairingCheckC`) `hostrows` modules. | USER, S9b |
 | 2026-12-03 | Q-S9b-3 "(a) Pure S9b helpers + in_helper guard (Recommended)": raise `SEAL_MAX` to 32, set `HELPERS_MAX` to 64 and `HELPER_ARGS_MAX` to 8; lower `amToFr`, `htToFr` and `natToFr` directly via `word_to_fr`; add pure S9b `HELPER_DEFS` (`keyEq`, `smEq`, `smMsg`, `pcIn`, `feAdd`, `feSub`) with `FLAG_DEFS` (`keyEq`, `smEq`, `pcIn`) heap restore and closed-modulus `mask = 6`; refuse `word_bound` and host-bounded `elim_walk` when `in_helper` is set (1 Wasm global); defer `IR_STMT_PUT` loop-accumulator helpers to S9c. | USER, S9b |
 | 2026-12-03 | Q-S9b-4 "(a) Direct headers, 63-bit Frobenius, unrolled Poseidon (Recommended)": include `front/poseidon_c.h` and `front/pairing_c.h` directly in `src/wasm.c`; emit the 63-bit Frobenius G2 subgroup check (`pr_c_x`, `pr_c_frob`) and unroll the 65 rounds of `poseidon2C` over a 192 B scratch buffer with `ps_pow5` and `ps_mix`; use 4 KiB non-pairing and 64 KiB pairing scratch tiers, no Data section, and zero new opcodes in `src/wasmop.h`. | USER, S9b |
+| 2026-12-04 | Q-S9c-1 "(a) Split S9c into S9c1 and S9c2 (Recommended)": split S9c into two commits: S9c1 adds one-level bounded nested list slots, the loop form port with accumulator-passing elims, IR CALL helpers and the `test/ir/honk.lang` piece module; S9c2 adds `settleT1`, full `zkVrf` lowering, rows, mutants and docs. | USER, S9c1 |
+| 2026-12-04 | Q-S9c-2 "(a) One-level nested list slots and WL 64 / WLL 44 (Recommended)": allow one level of bounded nested list in input slots (`1 + B_inner * k` words per inner list cell, inner count above `B_inner` gives status 1); add `WL` 64 and `WLL` 44 to `LIST_BOUNDS` (covers `n <= 22`, the FB bound of OI-24, `Share` = 5723 slot words); `shN > 22` rejects `badShare` before the verifier. | USER, S9c1 |
+| 2026-12-04 | Q-S9c-3 "(a) Loop form port with accumulator-passing elims (Recommended)": port `IR_STMT_PUT`, `LOOP_DEFS`, step helpers and accumulator slots to `src/front/lower.c`, and extend the form to accumulator-passing elims (`A -> B` motive whose body is a tail call of `ih`) over host lists, closed spines and run-time lists; zero changes to `domain/domain.lang`. | USER, S9c1 |
+| 2026-12-04 | Q-S9c-4 "(a) keccak-f IR CALL helper (Recommended)": lower the Honk transcript keccak-f permutation as an IR CALL helper (one body of about 91 KB, called across transcript blocks); zero new C builtins or Wasm kernels. | USER, S9c1 |
+| 2026-12-04 | Q-S9c-5 "(a) Verdict (Sum Unit Unit) output for settleT1 (Recommended)": `settleT1` returns `Verdict (Sum Unit Unit)` (`out 0` = 1 for settled or 0 for unfilled, `err 1` for `Reason` on status 2); the host computes the two `Transfer` records from the intent and quote (`settleOut`). | USER, S9c1 |
+| 2026-12-04 | Q-S9c-6 "(a) Re-check Params laws in settleT1 (Recommended)": `settleT1` checks `htLe tMin (prT p)` (`belowTMin`) and `pcIn (prPrices p)` (`badPrice`) on the untrusted host `Params` before it calls `settle`, as `gsAmendT1` does. | USER, S9c1 |
+| 2026-12-04 | Q-S9c-7 "(a) settleT1 in domain/t1.lang (Recommended)": place `settleT1` in `domain/t1.lang` so T1 stays one Wasm module (`t1.wasm` moves to the 64 KiB scratch tier and 8 or more pages). | USER, S9c1 |
+| 2026-12-04 | Q-S9c-8 "(a) D rows for cheap paths, G rows for full verify (Recommended)": run differential D rows against `langc --kit eval` only where eval stays cheap (rejects before or at decode and `test/ir/honk.lang` pieces); run golden G rows (Node only) for full-verify paths, with expected answers from the S8c2 eval facts (FA accept and `zkShareRow` `badShare`). | USER, S9c1 |
+| 2026-12-04 | Q-S9c-3r "(a) Two loop shapes in lower.c (Recommended)": keep zero changes to `domain/domain.lang` and support two loop shapes in `src/front/lower.c`: shape T (pontoon loop form with k accumulators up to `ACC_SLOT_WORDS_MAX`, early exit via done word and result in slot, per-step heap-mark reset) for tail folds (`kcPutWl`, `kcPutWll`, `hkPtAt`, `hkMsmL`, `hkSrGo`), and shape N (two-pass up-walk: pass 1 pushes fixed-size frames to a heap stack, pass 2 pops and runs the cons arm with `ih` bound to the previous result, no pass-2 heap reset, static heap bound) for non-tail folds (`wlFesOn`, `wllFes`, `hkPtSeg`, `hkPtApp`, `hkNtGo`, `hkBInvOn`, `hkShFoldOn`, `hkMonts`); split U3 into U3a (loop port and shape T) and U3b (shape N); keep D rows against `langc --kit eval` of the original defs. | USER, S9c1 |
+| 2026-12-04 | Q-S9c-u3b-1 "(a) Raise SEAL_MAX to 64 (Recommended)": raise `SEAL_MAX` from 32 to 64 in `src/front/core.h` so `LOWER_SEALED_DEFS` holds all 47 open-list loop and helper defs reachable from `zkVrf` (25 existing plus 9 unsealed shape T defs and 13 shape N defs). | USER, S9c1 |
+| 2026-12-04 | Q-S9c-u3b-2 "(a) Separate LOOP_BOUNDS table in lower.c (Recommended)": add a separate `LOOP_BOUNDS` table in `src/front/lower.c` (`FeL` 512, `PtL` 128) with `loop_bound` falling back to `family_bound`; use it only in loop drivers and non-word `elim_walk` list builders (overflow returns status 1), leaving `LIST_BOUNDS`, the host slot ABI and helper rules unchanged. | USER, S9c1 |
 
 The seed is `bin/new-lang.sh barter-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -1123,6 +1134,80 @@ rounds of `poseidon2C` over a 192 B scratch buffer with `ps_pow5` and
 `ps_mix`; use 4 KiB non-pairing and 64 KiB pairing scratch tiers, no
 Data section, and zero new opcodes in `src/wasmop.h`.
 
+Q-S9c-1 Slice size for S9c. RULED (a) (Recommended): split S9c into
+two commits. S9c1 builds one-level bounded nested list slots, the loop
+form port with accumulator-passing elims, IR CALL helpers and the
+`test/ir/honk.lang` piece module. S9c2 builds `settleT1`, full `zkVrf`
+lowering, `t1` rows, mutants and docs.
+
+Q-S9c-2 `Share` host slot form and `L` bound. RULED (a) (Recommended):
+allow one level of bounded nested list in input slots, where each
+inner list cell takes `1 + B_inner * k` fixed words and an inner count
+above `B_inner` gives status 1; add `WL` 64 and `WLL` 44 to
+`LIST_BOUNDS` (covers `n <= 22`, the FB bound of OI-24; `Share` is
+5723 slot words); reject `shN > 22` as `badShare` before the verifier.
+
+Q-S9c-3 Function-motive elims in the verifier. RULED (a)
+(Recommended): port the loop form (`IR_STMT_PUT`, `LOOP_DEFS`, step
+helpers and accumulator slots) in `src/front/lower.c` and extend it to
+accumulator-passing elims (`A -> B` motive whose body is a tail call
+of `ih`) over host lists, closed spines and run-time lists, with zero
+changes to `domain/domain.lang`.
+
+Q-S9c-4 Lowering of keccak-f in the Honk transcript. RULED (a)
+(Recommended): lower keccak-f as an IR CALL helper (one body of about
+91 KB), with no new C builtin or Wasm kernel.
+
+Q-S9c-5 Output type of `settleT1`. RULED (a) (Recommended): return
+`Verdict (Sum Unit Unit)`, where `out 0` is 1 for settled and 0 for
+unfilled and `err 1` gives `Reason` on status 2; the host computes the
+two `Transfer` values from the intent and quote (`settleOut`).
+
+Q-S9c-6 Untrusted `Params` law fields in `settleT1`. RULED (a)
+(Recommended): re-check `htLe tMin (prT p)` (`belowTMin`) and `pcIn
+(prPrices p)` (`badPrice`) on `p` first, as `gsAmendT1` does.
+
+Q-S9c-7 Module for `settleT1`. RULED (a) (Recommended): place
+`settleT1` in `domain/t1.lang` so T1 stays one Wasm module (`t1.wasm`
+uses the 64 KiB scratch tier and 8 or more pages).
+
+Q-S9c-8 Oracle for full-verify rows. RULED (a) (Recommended): use D
+rows against `langc --kit eval` only where eval stays cheap (rejects
+before or at decode and `test/ir/honk.lang` pieces), and use G rows
+(Node only) for full-verify paths with expected answers from the S8c2
+eval facts (FA accept and `zkShareRow` `badShare`).
+
+Q-S9c-3r Non-tail function-motive elims in the verifier. RULED (a)
+(Recommended): keep zero changes to `domain/domain.lang` and add two
+loop shapes in `src/front/lower.c`. Shape T extends the pontoon loop
+form with k accumulators (`L -> A1 -> .. -> Ak -> B`, slot holds the
+accumulators at fixed offsets up to `ACC_SLOT_WORDS_MAX`), early exit
+(done word and result in the slot, `cont := 0`) and a per-step heap
+mark reset; this covers `kcPutWl`, `kcPutWll`, `hkPtAt`, `hkMsmL` and
+`hkSrGo`. Shape N adds a two-pass up-walk: pass 1 walks down and pushes
+fixed-size frames (the down accumulators and cons fields) to a heap
+stack, and pass 2 pops from the end and runs the cons arm with `ih`
+bound to the previous result, with no pass-2 heap reset and a static
+heap bound (list bound times step bound); this covers `wlFesOn`,
+`wllFes`, `hkPtSeg`, `hkPtApp`, `hkNtGo`, `hkBInvOn`, `hkShFoldOn` and
+`hkMonts`. Unit U3 splits into U3a (loop port, shape T, `IR_STMT_PUT`,
+sealing and honk T rows) and U3b (shape N and honk N rows). Correctness
+stays checked by D rows against `langc --kit eval` of the original defs.
+
+Q-S9c-u3b-1 Budget for `LOWER_SEALED_DEFS`. RULED (a) (Recommended): raise
+`SEAL_MAX` from 32 to 64 in `src/front/core.h`. The full `zkVrf` reach adds
+9 unsealed shape T defs and 13 shape N defs on top of the 25 existing sealed
+defs (47 total), and raising `SEAL_MAX` to 64 keeps all open-list loop defs
+in `LOWER_SEALED_DEFS` with headroom for U4 helpers.
+
+Q-S9c-u3b-2 Static loop bounds for `FeL` and `PtL`. RULED (a) (Recommended):
+add a separate `LOOP_BOUNDS` table in `src/front/lower.c` (`FeL` 512, `PtL`
+128) and a `loop_bound` helper that falls back to `family_bound`. Read
+`loop_bound` only in loop drivers and in `elim_walk` when the result is not
+a single word (list builders); overflow returns status 1 (reject). Keep
+`LIST_BOUNDS` in `src/front/check.c`, the host slot ABI and helper rules
+unchanged.
+
 ## 2. The reading of R0: no runtime error
 
 R0 says that langc accepts no program that can lead to a runtime error.
@@ -1910,7 +1995,8 @@ gate; logs that are kept come from a serial run.
 | S8d | The crypto prelude part 3 (Q-S8d-4 (a)): ChaCha20 and the `Seed` expander `sdExpand` (Q-S1-4 (a), Q-S8d-1 (a)), the n-of-n MPC output check `mpcAtt` (Q-S8d-2 (a), Q-S8d-u1-4 (a)), and `zkShare` wired into `settle` (`Share`, `settleShare`, `badShare`, closing OI-23; Q-S8d-3 (b), Q-S8d-u1-1 to 3 (a), Q-S8d-u4-1 to 3 (a)) | DONE (2026-12-02) |
 | S9a | T1 lowering part 1 (Q-S9-2 (a)): host-form ABI, kernel lowering (run-time elim, bounded walk, memory export, fixed slots, status, the `Seed` slot and `sdExpandT1`), local reuse and per-step heap reset; no crypto | DONE (2026-12-03) |
 | S9b | T1 lowering part 2 (Q-S9-1 (a), Q-S9-2 (a), Q-S9b-1 to Q-S9b-4 (a)): hand-written Wasm crypto kernels (`feMulC`, `ptMulC`, `poseidon2C`, `schnorrCheckC`, `pairingCheckC`), 4 KiB / 64 KiB scratch, IR CALL helpers (`keyEq`, `smEq`, `smMsg`, `pcIn`, `feAdd`, `feSub`), `word_to_fr`, and `gsAmendT1` (`t1.wasm` 153855 B / 7 pages, `kernel.wasm` 213111 B / 1 page, `pairing.wasm` 142502 B / 2 pages; gate: 10 IR refusals, 11 IR lowerings, 49 valid Wasm modules, 1846 differential, 35 t1 / 82 slot / 67 kernel / 23 pairing rows, 13/13 mutants killed) | DONE (2026-12-03) |
-| S9c | T1 lowering part 3 (Q-S9-2 (a)): the `settle` entry with the Honk share check (and `Share` slot / `L` bound, OI-24) | |
+| S9c1 | T1 lowering part 3a (Q-S9-2 (a), Q-S9c-1 to Q-S9c-8 (a), Q-S9c-3r (a), Q-S9c-u3b-1 (a), Q-S9c-u3b-2 (a)): one-level bounded nested list slots (`WL` 64, `WLL` 44, `Share` slot 5723 words / `L` bound 22, OI-24), two loop shapes in `lower.c` (`IR_STMT_PUT`, shape T tail folds in `LOOP_DEFS`, shape N two-pass up-walk folds in `LOOP_N_DEFS`, `SEAL_MAX` 64 with 52/64 used, `LOOP_BOUNDS` `FeL` 512 / `PtL` 128), shared `IR_STMT_CALL` helpers (`feMul`, `ptMadd`, `ptDbl`, `keccakF`), and `test/ir/honk.lang` (`honk.wasm` 1407161 B / 129 pages, 25 entries, 36/64 helpers; 706405 B / 50 pages before `hScGo` vs 6148247 B before U4 helpers; `slot.wasm` 66263 B / 9 pages; `kernel.wasm` 213136 B / 1 page; gate: 10 IR refusals, 12 IR lowerings, 50 valid Wasm modules, 1846 differential, 35 t1 / 96 slot / 67 kernel / 23 pairing / 157 honk rows, 4/4 mutants killed and 2 negative refusal proofs passed) | DONE (2026-12-04) |
+| S9c2 | T1 lowering part 3b (Q-S9-2 (a), Q-S9c-1 (a), Q-S9c-2 (a), Q-S9c-5 to Q-S9c-8 (a)): `settleT1` in `domain/t1.lang` (`slot 29253 out 1 err 1`, 9668 Wasm locals, 1358032 B body, 64 KiB scratch tier) and full `zkVrf` lowering (`t1.wasm` 2438226 B / 1524 pages / 42/64 helpers / 83 funcs; gate: 57 t1 rows (29 D, 15 G, 3 E, 7 I, 3 L, 0 mismatches), 0 failures; 8/8 S9c2 mutants killed (7 row kills + `m4` check kill), 12/12 total S9c mutants killed across S9c1 and S9c2) | DONE (2026-12-04) |
 | S9d | T1 lowering part 4 (Q-S9-2 (a), Q-S9-3 (a)): replay in step form (one call per `Log` entry; host keeps `GovState`) | |
 | S10 | `barterd` replay mode: the C99 interpreter (Q-S0-19 (a)), the ledger replay, the price answer to `langc serve` (Q-S1-7 (a)); no crypto code (Q-S0-17 (b)) | |
 | S11 | T5 JSON report | |
@@ -2011,7 +2097,9 @@ and S14b. S9 needs S8b to S8d.
 - OI-24 The TFHE share relation of S12 can be larger than the largest
   relation that the build measures (L = 22, the FB proof). S12 measures
   it. A relation above the limit is split into several proofs, one eval
-  call each (Q-S8c2-9, Q-S8c2-u9-3 (a)). S12 binds `shPub` to the
+  call each (Q-S8c2-9, Q-S8c2-u9-3 (a)). S9c1 fixes the host slot bound
+  for `Share` at `WLL` 44 by `WL` 64 (5723 words, covering L <= 22,
+  Q-S9c-2 (a)). S12 binds `shPub` to the
   intent; S8d does not (Q-S8d-u1-2 (a)). Until S12 gives the share
   relation, `shareVk` is the FA key stand-in (Q-S8d-u1-1 (a)).
 - OI-25 The consumer of `sdExpand` (the ChaCha20 seed expander on

@@ -86,8 +86,10 @@ typedef enum {
   IR_STMT_KERNEL, /* S9b (Q-S9-1 (a)): local := the address of a new result
                      region of IR_KERNEL_WORDS (counter) words, then kernel
                      counter (expr, fields) writes each word of the region */
-  IR_STMT_CALL    /* S9b (Q-S9b-3 (a)): local := call helper callee
+  IR_STMT_CALL,   /* S9b (Q-S9b-3 (a)): local := call helper callee
                      (fields[0] to fields[field_count - 1]) */
+  IR_STMT_PUT     /* S9c1 (Q-S9c-3 (a)): word local of the block at address
+                     fields[0] := expr */
 } IrStmtKind;
 
 /* S9b (Q-S9-1 (a)): the counter of an IR_STMT_KERNEL names the C builtin
@@ -126,8 +128,9 @@ struct IrStmt {
   uint32_t top; /* S9a: local holding the saved heap top when reset != 0 */
   uint32_t callee;      /* S9b (CALL): the helper number */
   uint64_t callee_heap; /* S9b (CALL): the heap bound of the helper */
-  uint32_t callee_flag; /* S9b (CALL): 1 when the helper gives the tag of a
-                           Sum Unit Unit, else 0 */
+  uint32_t callee_flag; /* S9b/S9c1 (CALL): 1 (HELPER_TAG) for Sum Unit Unit
+                           tag, 2 (HELPER_SLOT) for a loop step slot helper,
+                           else 0; non-zero resets heap mark after CALL */
   uint32_t mark;        /* S9b (CALL with callee_flag != 0): the local that
                            keeps global 0 over the call */
 };

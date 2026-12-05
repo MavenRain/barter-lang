@@ -12,6 +12,8 @@
 #define ENTRY_OUT_WORDS_MAX 24u
 #define ENTRY_SLOT_WORDS_MAX 0x1FFFFFFFu
 #define SLOT_DEPTH_MAX 32u
+#define ACC_SLOT_WORDS_MAX 256u
+#define ACC_NEST_DEPTH_MAX 6u
 
 typedef struct {
   uint32_t param_count;

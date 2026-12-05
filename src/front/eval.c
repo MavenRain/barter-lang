@@ -593,7 +593,14 @@ static const char *const LOWER_SEALED_DEFS[] = {
   "amLe", "amLeLin", "amSelect", "amMax", "amMin", "amAdd",
   "htLe", "htSelect", "htAdd", "htScale", "decayTest",
   "amToFr", "htToFr", "natToFr",
-  "keyEq", "smEq", "smMsg", "pcIn", "feAdd", "feSub"
+  "keyEq", "smEq", "smMsg", "pcIn", "feAdd", "feSub",
+  "kcPutWl", "kcPutWll", "hkPtAt", "hkMsmL", "hkSrGo",
+  "kcPutFes", "hkTake", "hkLenIs", "hkBatGo", "hkDlNd",
+  "hkDropW", "hkShCtaOn", "hkLastOr", "hkShSgOf", "fePowFrom",
+  "wlFesOn", "hkScGo", "hkSqs", "hkCat", "hkShSqOn",
+  "hkHorn", "hkShFd", "hkBInvOn", "hkShFoldOn", "hkShGeo",
+  "hkShScFo", "hkDot", "hkPtSeg",
+  "keccakF", "feMul", "ptMadd", "ptDbl"
 };
 
 void seal_lowering(Machine *m) {

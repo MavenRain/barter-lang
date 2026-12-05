@@ -131,9 +131,12 @@ S9a adds the host form of an entry (Q-S9-3 (a), Q-S9-4 (a), Q-S9a-1
   and B cells of k words, where B is the bound of its family. A
   fixed-width tagged sum (such as `Statement`, 20 words) can be a slot.
   A `Word` input keeps its low 32 bits.
-- `LIST_BOUNDS` gives the bound B of each list family: 16 for `Members`
-  and `Sigs`, 1024 for `Spent`, `Pairs` and `Accts`. The `Share` list
-  and its bound come at S9c.
+- `LIST_BOUNDS` gives the bound B of each host-slot list family: 16 for
+  `Members` and `Sigs`, 1024 for `Spent`, `Pairs` and `Accts`, and at
+  S9c1 `WL` 64 and `WLL` 44 for one-level bounded nested list slots
+  (`Share` is 5723 words: `shN` plus two `WLL` slots of `1 + 44 * 65`
+  words each, covering L <= 22, Q-S9c-2 (a)). Active inner cells check
+  the inner count guard (status 1 above 64).
 - The heap starts after the slots, at byte 192 + 8 times the slot
   words. It is a bump heap. Each call sets the heap pointer to this
   base, and a loop with a `reset` sets it back after each step.
@@ -161,8 +164,8 @@ S9a adds the host form of an entry (Q-S9-3 (a), Q-S9-4 (a), Q-S9a-1
 
 - S9b adds `gsAmendT1 : Params -> Params -> Height -> Amendment ->
   Certificate -> Height -> Verdict Height` to `domain/t1.lang` (Q-S9b-1
-  (a), ABI `gsAmendT1 slot 7597 out 1 err 1`, 7 pages, 153855 B). It
-  checks the `Path` laws of `cur` and `next` (`htLe tMin` for
+  (a), ABI `gsAmendT1 slot 7597 out 1 err 1`, 7 pages, 153855 B at S9b).
+  It checks the `Path` laws of `cur` and `next` (`htLe tMin` for
   `belowTMin` and `pcIn` for `badPrice`) on the host input, then runs
   `gsAmend` with `bkZero` and returns `prT` of the new `next` `Params`.
 - S9b lowers the five native crypto operations (`feMulC`, `ptMulC`,
@@ -172,11 +175,32 @@ S9a adds the host form of an entry (Q-S9-3 (a), Q-S9-4 (a), Q-S9a-1
 - S9b lowers `amToFr`, `htToFr` and `natToFr` directly via `word_to_fr`
   (splitting a 64-bit word into low and high 32-bit limbs) and adds
   `IR_STMT_CALL` helpers for `keyEq`, `smEq`, `smMsg`, `pcIn`, `feAdd`
-  and `feSub` (up to 64 helpers per module, `SEAL_MAX` 32, Q-S9b-3
-  (a)). `feAdd` and `feSub` key on their closed modulus (`mask = 6`).
-  The flag helpers (`keyEq`, `smEq`, `pcIn`) return the tag word and
-  restore `global 0` after each call so helper heap is reclaimed.
-  Helpers refuse `word_bound` and host-bounded `elim_walk`.
+  and `feSub` (up to 64 helpers per module, Q-S9b-3 (a)). `feAdd` and
+  `feSub` key on their closed modulus (`mask = 6`). The flag helpers
+  (`keyEq`, `smEq`, `pcIn`) return the tag word and restore `global 0`
+  after each call so helper heap is reclaimed. Helpers refuse
+  `word_bound` and host-bounded `elim_walk`.
+- S9c1 adds `IR_STMT_PUT` (slot-word store with zero new opcodes in
+  `src/wasmop.h`), raises `SEAL_MAX` to 64 (Q-S9c-u3b-1 (a)), adds
+  `LOOP_BOUNDS` (`FeL` 512, `PtL` 128; read only by loop drivers and
+  list-building `elim_walk`, returning status 1 on overflow, Q-S9c-u3b-2
+  (a)), and lowers two function-motive loop shapes (Q-S9c-3r (a)):
+  shape T tail-recursive folds (`LOOP_DEFS`, 15 defs) with `HELPER_SLOT`
+  step helpers, per-step heap-mark reset and static provenance checks
+  (`step_ptr_safe`), and shape N single-IH non-tail folds (`LOOP_N_DEFS`,
+  13 defs) with a pass-1 frame chain and pass-2 up-walk. S9c1 adds
+  `feMul` (`mask = 6`), `ptMadd` (`mask = 6`), `ptDbl` and `keccakF` to
+  `HELPER_DEFS` (10 defs total; Q-S9c-4 (a)) and adds the
+  `test/ir/honk.lang` verifier-piece hostrows module.
+- S9c2 adds `settleT1 : Params -> Book -> Intent -> Quote -> Certificate ->
+  Height -> Fe -> Share -> Verdict (Sum Unit Unit)` to `domain/t1.lang`
+  (Q-S9c-2 (a), Q-S9c-5 (a), Q-S9c-6 (a), Q-S9c-7 (a), Q-S9c-8 (a), ABI
+  `settleT1 slot 29253 out 1 err 1`, 64 KiB scratch tier, `t1.wasm`
+  2438226 B, 1524 pages, 42/64 helpers, 83 funcs). It checks the `Path`
+  laws of `p` (`htLe tMin` for `belowTMin` and `pcIn` for `badPrice`) and
+  `shN e <= 22` (`badShare`) on the host input in that order, then runs
+  `settle` (including full `zkVrf` lowering). Out word 0 is 1 for
+  `settled` or 0 for `unfilled`, and `err 1` carries the reject `Reason`.
 
 ## Compilation
 
@@ -299,18 +323,19 @@ how to replace the sample domain.
 | `builds: 1 checked` | `langc --kit build examples/functions.lang -o OUT` writes a module that `wasm-validate` accepts |
 | `ir: 37 lowered` | `langc ir` lowers each `examples/*.lang` file (`--kit` for each file of `examples/kit.txt`) and gives one `func` line for each `abi` line; `examples/functions.lang` has at least one entry |
 | `ir refusals: 10 checked` | `langc --kit check` accepts and `langc --kit ir` refuses `test/ir/closure.lang`, `kmap.lang`, `tree.lang`, `spine.lang`, `lazy.lang`, `hop.lang`, `memclash.lang`, `amsucc.lang`, `amelim.lang` and `entryparams.lang` (513 parameters, `ENTRY_PARAMS`), each with its code |
-| `ir lowerings: 11 lowered` | the `langc --kit ir` text of `test/ir/natops.lang` and `test/ir/block.lang` is `test/ir/natops.ir` and `test/ir/block.ir`; `langc --kit ir` lowers `test/ir/memnohost.lang`, `test/ir/slot.lang`, `domain/t1.lang`, `test/ir/ptmulc.lang`, `test/ir/p2c.lang`, `test/ir/scc.lang`, `test/ir/pcc.lang`, `test/ir/kernel.lang` and `test/ir/pairing.lang` |
+| `ir lowerings: 12 lowered` | the `langc --kit ir` text of `test/ir/natops.lang` and `test/ir/block.lang` is `test/ir/natops.ir` and `test/ir/block.ir`; `langc --kit ir` lowers `test/ir/memnohost.lang`, `test/ir/slot.lang`, `domain/t1.lang`, `test/ir/ptmulc.lang`, `test/ir/p2c.lang`, `test/ir/scc.lang`, `test/ir/pcc.lang`, `test/ir/kernel.lang`, `test/ir/pairing.lang` and `test/ir/honk.lang` |
 | `no-memory-export: 2 checked` | the modules of `test/ir/natops.lang` and `test/ir/memnohost.lang` have no host-form entry and export no memory |
 | `refused builds: 3 checked` | `langc --kit build` refuses `test/ir/deepnest.lang` (`WASM_DEPTH`), `manylocals.lang` (`WASM_LOCALS`, 50175 locals) and `bigbody.lang` (`WASM_BODY`, 7724906 bytes): exit 1, one stderr line, and no `.wasm` file stays |
 | `notrap modules: 4 checked` | `langc build` writes the modules of `test/ir/natops.lang`, `test/ir/block.lang` and `examples/state-no-history.lang`, and `wasm-validate` accepts each one. `build/notraptool` (`test/notraptool.c`) accepts these three modules and the module of `examples/functions.lang`: no `unreachable`, no `memory.grow`, only the opcodes of `src/wasmop.h`, a divisor guard before each `i64.div_u` and `i64.rem_u`, and memory 0 with maximum = minimum. `build` lowers the `state` family of `examples/state-no-history.lang` as a plain family |
 | `notrap bad rows: 7 checked` | `build/notraptool` refuses each module of `test/notrap/bad/` (`wat2wasm` makes it from its `.wat` file): exit 1 and the message of its line in `test/notrap/bad/expect.txt`. The 7 modules have `unreachable`, `memory.grow`, an `i64.div_u` and an `i64.rem_u` with no guard, a memory maximum above the minimum, a memory with no maximum, and `i32.add` (an opcode that is not in `src/wasmop.h`) |
 | `spine evals: 10 checked` | `langc --kit eval` gives each eval of `test/ir/spine.lang` at 4 |
-| `wasm: 49 modules valid` | all examples, `test/ir/natops.lang`, `block.lang`, `proof-trap.lang`, `memnohost.lang`, `slot.lang`, `domain/t1.lang`, `ptmulc.lang`, `p2c.lang`, `scc.lang`, `pcc.lang`, `kernel.lang` and `pairing.lang` pass validation and `build/notraptool` |
+| `wasm: 50 modules valid` | all examples, `test/ir/natops.lang`, `block.lang`, `proof-trap.lang`, `memnohost.lang`, `slot.lang`, `domain/t1.lang`, `ptmulc.lang`, `p2c.lang`, `scc.lang`, `pcc.lang`, `kernel.lang`, `pairing.lang` and `honk.lang` pass validation and `build/notraptool` |
 | `differential: 1846 cases, 0 mismatches` | node and `langc eval` agree on every grid case; a `trap` fails. For each module, `langc eval PROG -` gives all the expected values in one batch (Q-S9a-2 (a)). Host-form entries (`slot bytes,` in the IR) go to the host rows, not to the grid |
-| `t1 rows: 20 diff, 7 golden, 2 abi, 4 ir, 2 locals, 0 mismatches` | the host rows of `domain/t1.lang` (`test/ir/t1-rows.txt`): two builds give the same bytes, and the module exports `memory`. Covers `sdExpandT1` (RFC 8439, 36 Wasm locals) and `gsAmendT1` (`slot 7597 out 1 err 1`, 86 Wasm locals, 46703 heap words, certificate and untrusted `Params` golden rows) |
-| `slot rows: 55 diff, 13 golden, 8 abi, 4 ir, 2 locals, 0 mismatches` | the same checks for `test/ir/slot.lang` (19 host-form entries, `test/ir/slot-rows.txt`): D rows for each entry, with full lists of 1024 cells for `pSpent` and `pBkCan`; G rows for RFC 8439 sections 2.3.2 and 2.4.2, the 128-bit `decayTest` and the one-word `Amount` bound; an ir row for a `reset` loop; locals rows `ccBlockT1` 38 and `pBkCan` 36 |
-| `kernel rows: 38 diff, 13 golden, 7 abi, 7 ir, 2 locals, 0 mismatches` | the host rows of `test/ir/kernel.lang` (`test/ir/kernel-rows.txt`, 16 entries, 4 KiB scratch, 1 page): `feMulC`, `ptMulC`, `poseidon2C`, `schnorrCheckC` (including non-canonical `s + r`), closed-modulus `feAdd`/`feSub` helpers, `word_to_fr` (`natToFr`, `amToFr`, `htToFr`) and `kKeyEqFold` (`keyEq` flag-helper heap restore) |
+| `t1 rows: 29 diff, 15 golden, 3 abi, 7 ir, 3 locals, 0 mismatches` | the host rows of `domain/t1.lang` (`test/ir/t1-rows.txt`, 57 rows, 1524 pages, 42/64 helpers): two builds give the same bytes, and the module exports `memory`. Covers `sdExpandT1` (RFC 8439, 36 Wasm locals), `gsAmendT1` (`slot 7597 out 1 err 1`, 86 Wasm locals, 46703 heap words, certificate and untrusted `Params` golden rows) and `settleT1` (`slot 29253 out 1 err 1`, 9668 Wasm locals, 12446967 heap words, 9 cheap D rejects, 8 full-verify G rows including FA accept `settled` and `unfilled`, `belowTMin`, `badPrice`, `belowFloor`, FB pub, tampered word and negated on-curve `W` pairing fail) |
+| `slot rows: 59 diff, 21 golden, 9 abi, 5 ir, 2 locals, 0 mismatches` | the same checks for `test/ir/slot.lang` (20 host-form entries, `test/ir/slot-rows.txt`): D rows for each entry, with full lists of 1024 cells for `pSpent` and `pBkCan`; `pShare` (`slot 5723 out 1 err 1`) nested `WLL`/`WL` rows (0/1/2 cells, outer 44/45, inner 64/65, partial chunks); G rows for RFC 8439 sections 2.3.2 and 2.4.2, the 128-bit `decayTest` and the one-word `Amount` bound; an ir row for a `reset` loop; locals rows `ccBlockT1` 38 and `pBkCan` 36 |
+| `kernel rows: 38 diff, 13 golden, 7 abi, 7 ir, 2 locals, 0 mismatches` | the host rows of `test/ir/kernel.lang` (`test/ir/kernel-rows.txt`, 16 entries, 4 KiB scratch, 1 page): `feMulC`, `ptMulC`, `poseidon2C`, `schnorrCheckC` (including non-canonical `s + r`), closed-modulus `feMul`/`feAdd`/`feSub` helpers, `word_to_fr` (`natToFr`, `amToFr`, `htToFr`) and `kKeyEqFold` (`keyEq` flag-helper heap restore) |
 | `pairing rows: 14 diff, 4 golden, 2 abi, 2 ir, 1 locals, 0 mismatches` | the host rows of `test/ir/pairing.lang` (`test/ir/pairing-rows.txt`, 3 entries, 64 KiB scratch, 2 pages): `pairingCheckC` on empty, 1-, 2- and 4-pair lists, EIP-197 vectors, off-curve G1/G2 and non-subgroup G2 (`pfQBad`, including `(inf, pfQBad)`) |
+| `honk rows: 68 diff, 6 golden, 25 abi, 33 ir, 25 locals, 0 mismatches` | the host rows of `test/ir/honk.lang` (`test/ir/honk-rows.txt`, 25 entries, 36/64 helpers, 129 pages): shape T folds (`kcPutWl`, `kcPutWll`, `hkPtAt`, `hkMsmL`, `hkSrGo`, `hkBatGo`, `hkDropW`, `hkLastOr`, `hkShSgOf`, `hkShCtaOn`, `hkTake`, `hkLenIs`), shape N folds (`wllFes`/`wlFesOn`, `hkPtSeg`, `hkBInvOn`, `hkShFoldOn`, `hkHorn`, `hkDot`, `hkShGeo`, `hkShScFo`, `hkSqs`, `hkShSqOn`, `hkShFd`, `hkCat`, `hkScGo`), shape V `LOOP_BOUNDS` builders (`hkPtApp`, `hkMonts`, `hkShPm`, `hkShLagOn`), and shared `keccakF`, `feMul`, `ptMadd` and `ptDbl` helper calls |
 | `gate: 0 failures` | the sum of all failures of `test/gate.sh` |
 | `review regressions: passed` | `test/review.sh` passes |
 | `domain regressions: passed` | `build/fronttool` (the domain declaration rows) passes |

@@ -5550,7 +5550,7 @@ int check_program_progress(Arena *arena, const DeclList *decls, Machine *m, Diag
   return ok;
 }
 
-/* S9a (Q-S9a-4 (a)): per-family bounds for bounded host lists. */
+/* S9a (Q-S9a-4 (a)), S9c1 (Q-S9c-2 (a)): per-family bounds for bounded host lists. */
 static const struct {
   const char *family;
   uint32_t bound;
@@ -5560,6 +5560,8 @@ static const struct {
   {"Spent", 1024u},
   {"Pairs", 1024u},
   {"Accts", 1024u},
+  {"WL", 64u},
+  {"WLL", 44u},
 };
 
 uint32_t family_bound(const Machine *m, uint32_t family) {
@@ -5647,9 +5649,10 @@ static int slot_fields(const Machine *m, const CtorInfo *c, uint32_t count, uint
   return ok;
 }
 
-/* S9a (Q-S9-3 (a), Q-S9a-4 (a)): fixed slot width for a domain family:
-   word families (1), enums (1), 1-ctor records (sum of fields, no tag),
-   bounded lists (1 + B * elem_words), or fixed-width tagged sums (1 + max arm). */
+/* S9a (Q-S9-3 (a), Q-S9a-4 (a)), S9c1 (Q-S9c-2 (a)): fixed slot width for a
+   domain family: word families (1), enums (1), 1-ctor records (sum of fields,
+   no tag), bounded lists (1 + B * elem_words, up to one nested level), or
+   fixed-width tagged sums (1 + max arm). */
 static int slot_family(const Machine *m, uint32_t family, uint32_t depth, int cell, uint64_t *words) {
   const FamilyInfo *fam;
   const CtorInfo *c;
@@ -5678,9 +5681,9 @@ static int slot_family(const Machine *m, uint32_t family, uint32_t depth, int ce
   if (fam->ctor_count == 1u)
     return slot_fields(m, c, c->field_count, depth, cell, words);
   bound = family_bound(m, family);
-  if (bound != 0u && !cell && fam->ctor_count == 2u && c[0].field_count == 0u && c[1].field_count >= 2u &&
+  if (bound != 0u && cell < 2 && fam->ctor_count == 2u && c[0].field_count == 0u && c[1].field_count >= 2u &&
       c[1].fields[c[1].field_count - 1u].recursive) {
-    if (!slot_fields(m, &c[1], c[1].field_count - 1u, depth, 1, &in))
+    if (!slot_fields(m, &c[1], c[1].field_count - 1u, depth, cell + 1, &in))
       return 0;
     if (in > 0u && (uint64_t)bound > ENTRY_SLOT_WORDS_MAX / in)
       return 0;
@@ -6065,9 +6068,9 @@ static const Value *slot_path(Machine *m, const SlotArgs *a, const Core *t, cons
                       : val_closure(m, VAL_PLAM, "_", NULL, NULL, body);
 }
 
-static const Value *slot_arg_family(Machine *m, SlotArgs *a, uint32_t family);
+static const Value *slot_arg_family(Machine *m, SlotArgs *a, uint32_t family, int cell);
 
-static const Value *slot_arg_core(Machine *m, SlotArgs *a, const Core *t, const Env *env) {
+static const Value *slot_arg_core(Machine *m, SlotArgs *a, const Core *t, const Env *env, int cell) {
   const Value *in;
   t = unfold_core(m, t);
   if (t != NULL && t->kind == CORE_PATHP)
@@ -6079,10 +6082,10 @@ static const Value *slot_arg_core(Machine *m, SlotArgs *a, const Core *t, const 
   if (t->op != OP_FAMILY)
     return slot_fail(m, "EVAL_ENTRY", "a slot parameter has no slot form");
   if (!is_sealed_fam(m, t->inst))
-    return slot_arg_family(m, a, t->inst);
+    return slot_arg_family(m, a, t->inst, cell);
   in = t->argc == 1u ? eval_core(m, env, t->args[0]) : NULL;
   return in == NULL ? slot_fail(m, "EVAL_ENTRY", "a slot parameter has no slot form")
-                    : slot_seal(m, t->inst, in, slot_arg_core(m, a, t->args[0], env));
+                    : slot_seal(m, t->inst, in, slot_arg_core(m, a, t->args[0], env, cell));
 }
 
 static const Value **slot_vals(Machine *m, size_t n) {
@@ -6092,19 +6095,19 @@ static const Value **slot_vals(Machine *m, size_t n) {
   return vals;
 }
 
-static int slot_arg_fields(Machine *m, SlotArgs *a, uint32_t inst, uint32_t n, const Value **vals) {
+static int slot_arg_fields(Machine *m, SlotArgs *a, uint32_t inst, uint32_t n, const Value **vals, int cell) {
   const Env *env = NULL;
   uint32_t k;
   int ok = 1;
   for (k = 0; ok && k < n; k++) {
-    vals[k] = slot_arg_core(m, a, m->ctors[inst].fields[k].type, env);
+    vals[k] = slot_arg_core(m, a, m->ctors[inst].fields[k].type, env, cell);
     env = vals[k] == NULL ? NULL : env_push(m, env, vals[k]);
     ok = env != NULL;
   }
   return ok;
 }
 
-static const Value *slot_arg_list(Machine *m, SlotArgs *a, uint32_t family) {
+static const Value *slot_arg_list(Machine *m, SlotArgs *a, uint32_t family, int cell) {
   uint32_t nil = m->families[family].first_ctor;
   uint32_t width = m->ctors[nil + 1u].field_count;
   const Value *v = val_make(m, OP_CTOR, nil, 0, NULL, NULL, NULL);
@@ -6120,7 +6123,7 @@ static const Value *slot_arg_list(Machine *m, SlotArgs *a, uint32_t family) {
   }
   cells = slot_vals(m, (size_t)n * width);
   for (j = 0; cells != NULL && ok && j < (size_t)n; j++)
-    ok = slot_arg_fields(m, a, nil + 1u, width - 1u, &cells[j * width]);
+    ok = slot_arg_fields(m, a, nil + 1u, width - 1u, &cells[j * width], cell);
   for (j = (size_t)n; cells != NULL && ok && j > 0u && v != NULL; j--) {
     cells[(j - 1u) * width + width - 1u] = v;
     v = val_ctor(m, nil + 1u, &cells[(j - 1u) * width], width);
@@ -6128,7 +6131,7 @@ static const Value *slot_arg_list(Machine *m, SlotArgs *a, uint32_t family) {
   return cells != NULL && ok ? v : NULL;
 }
 
-static const Value *slot_arg_family(Machine *m, SlotArgs *a, uint32_t family) {
+static const Value *slot_arg_family(Machine *m, SlotArgs *a, uint32_t family, int cell) {
   const FamilyInfo *fam = &m->families[family];
   const CtorInfo *c = &m->ctors[fam->first_ctor];
   const Value **vals;
@@ -6156,13 +6159,13 @@ static const Value *slot_arg_family(Machine *m, SlotArgs *a, uint32_t family) {
   }
   if (fam->ctor_count == 1u) {
     vals = slot_vals(m, fields);
-    return vals != NULL && slot_arg_fields(m, a, fam->first_ctor, fields, vals)
+    return vals != NULL && slot_arg_fields(m, a, fam->first_ctor, fields, vals, cell)
                ? val_ctor(m, fam->first_ctor, vals, fields)
                : NULL;
   }
-  if (family_bound(m, family) != 0u && fam->ctor_count == 2u && c[0].field_count == 0u &&
+  if (family_bound(m, family) != 0u && cell < 2 && fam->ctor_count == 2u && c[0].field_count == 0u &&
       c[1].field_count >= 2u && c[1].fields[c[1].field_count - 1u].recursive)
-    return slot_arg_list(m, a, family);
+    return slot_arg_list(m, a, family, cell + 1);
   /* Multi-ctor non-recursive tagged sum (e.g. Statement): tag then active arm fields. */
   if (!slot_arg_word(m, a, &n))
     return NULL;
@@ -6176,7 +6179,7 @@ static const Value *slot_arg_family(Machine *m, SlotArgs *a, uint32_t family) {
     if (fc == 0u)
       return val_make(m, OP_CTOR, ctor, 0, NULL, NULL, NULL);
     vals = slot_vals(m, fc);
-    return vals != NULL && slot_arg_fields(m, a, ctor, fc, vals) ? val_ctor(m, ctor, vals, fc) : NULL;
+    return vals != NULL && slot_arg_fields(m, a, ctor, fc, vals, cell) ? val_ctor(m, ctor, vals, fc) : NULL;
   }
 }
 
@@ -6188,7 +6191,7 @@ static const Value *slot_arg_value(Machine *m, SlotArgs *a, const Value *t) {
   if (is_sealed_fam(m, t->inst))
     return t->argc == 1u ? slot_seal(m, t->inst, t->args[0], slot_arg_value(m, a, t->args[0]))
                          : slot_fail(m, "EVAL_ENTRY", "a slot parameter has no slot form");
-  return t->argc == 0u ? slot_arg_family(m, a, t->inst)
+  return t->argc == 0u ? slot_arg_family(m, a, t->inst, 0)
                        : slot_fail(m, "EVAL_ENTRY", "a slot parameter has no slot form");
 }
 

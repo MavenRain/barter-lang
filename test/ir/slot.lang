@@ -78,3 +78,24 @@ def pSig : Sig -> Sig := fun (s : Sig) => s
 def pIntent : Intent -> Token := fun (i : Intent) => itInTok i
 
 def pParams : Params -> Sum Unit Height := fun (p : Params) => inr (prT p)
+
+-- S9c1 (Q-S9c-2 (a)): one-level bounded nested list slot probe over Share
+-- (WLL bound 44, WL bound 64, 5723 slot words). Rejects partial chunks
+-- (length not a multiple of 8) with badProof; otherwise accepts a word
+-- summary over shN, shPub and shPrf.
+def pShare : Share -> Verdict Word :=
+  fun (s : Share) =>
+    (fun (wllBad : WLL -> Word) (wllHash : WLL -> Word) =>
+      vdCheck Word (wEq (wOr (wllBad (shPub s)) (wllBad (shPrf s))) 0w) badProof
+        (accept Word (wAdd (shN s) (wAdd (wllHash (shPub s)) (wMul (wllHash (shPrf s)) 257w)))))
+    (fun (c : WLL) =>
+      elim (fun (k : WLL) => Word) 0w
+        (fun (h : WL) (t : WLL) (ih : Word) =>
+          wOr ih (wAnd (elim (fun (j : WL) => Word) 0w (fun (w : Word) (u : WL) (n : Word) => wAdd n 1w) h) 7w))
+        c)
+    (fun (c : WLL) =>
+      elim (fun (k : WLL) => Word) 0w
+        (fun (h : WL) (t : WLL) (ih : Word) =>
+          wAdd (wMul ih 65537w)
+            (elim (fun (j : WL) => Word) 1w (fun (w : Word) (u : WL) (acc : Word) => wAdd (wMul acc 131w) (wAdd w 1w)) h))
+        c)

@@ -1,0 +1,157 @@
+-- S9c1 (Q-S9c-3r (a), Q-S9c-4 (a)): Honk verifier shape T, shape N, shape V
+-- loop pieces and shared helpers (keccakF, feMul, ptMadd, ptDbl). Exercises
+-- kcPutWl, kcPutWll (nested open loop), hkPtAt, hkMsmL, hkSrGo, hkBatGo,
+-- hkDropW, hkLastOr, hkShSgOf, hkShCtaOn, hkTake, hkLenIs (shape T);
+-- wllFes/wlFesOn, hkPtSeg, hkBInvOn (+ fePowFrom), hkShFoldOn, hkHorn, hkDot,
+-- hkShGeo + hkShScFo (invariant fn accs), hkSqs/hkShSqOn/hkShFd/hkCat,
+-- hkScGo (shape N); hkPtApp, hkMonts, hkShPm, hkShLagOn (shape V with
+-- LOOP_BOUNDS); and direct ptMadd/ptDbl helper calls.
+
+def hKcWl : WL -> Fe :=
+  fun (l : WL) => kcWl l
+
+def hKcWll : WLL -> Fe :=
+  fun (c : WLL) => kcWll c
+
+def hPtAt : Pt1 -> Pt1 -> Pt1 -> Word -> Pt1 :=
+  fun (a : Pt1) (b : Pt1) (c : Pt1) (i : Word) =>
+    hkPtAt (ptlCons a (ptlCons b (ptlCons c ptlNil))) i
+
+def hMsm3 : Pt1 -> Pt1 -> Pt1 -> Fe -> Fe -> Fe -> Jac1 :=
+  fun (p0 : Pt1) (p1 : Pt1) (p2 : Pt1) (f0 : Fe) (f1 : Fe) (f2 : Fe) =>
+    hkMsmL (ptlCons p0 (ptlCons p1 (ptlCons p2 ptlNil)))
+      (flCons f0 (flCons f1 (flCons f2 flNil))) jcInf
+
+def hMsmShort : Pt1 -> Pt1 -> Pt1 -> Fe -> Jac1 :=
+  fun (p0 : Pt1) (p1 : Pt1) (p2 : Pt1) (f0 : Fe) =>
+    hkMsmL (ptlCons p0 (ptlCons p1 (ptlCons p2 ptlNil)))
+      (flCons f0 flNil) jcInf
+
+def hSrGo2 : Fe -> Fe -> Fe -> Fe -> Fe -> Fe -> Fe -> Fe -> Fe -> Verdict Pt1 :=
+  fun (u0 : Fe) (u1 : Fe) (g0 : Fe) (g1 : Fe) (t : Fe)
+      (l0 : Fe) (l1 : Fe) (l2 : Fe) (l3 : Fe) =>
+    vdThen HkSr Pt1
+      (hkSrGo (flCons (modR1 frMod) (flCons (feToMont frMod (fe 2w 0w 0w 0w 0w 0w 0w 0w)) flNil))
+        (flCons u0 (flCons u1 flNil)) (flCons g0 (flCons g1 flNil))
+        (flCons l0 (flCons l1 (flCons l2 (flCons l3 flNil))))
+        t (modR1 frMod))
+      (fun (r : HkSr) => accept Pt1 (pt1 (hkSrT r) (hkSrP r)))
+
+def hSrGoShort : Fe -> Fe -> Fe -> Fe -> Verdict Pt1 :=
+  fun (u0 : Fe) (t : Fe) (l0 : Fe) (l1 : Fe) =>
+    vdThen HkSr Pt1
+      (hkSrGo (flCons (modR1 frMod) (flCons (feToMont frMod (fe 2w 0w 0w 0w 0w 0w 0w 0w)) flNil))
+        (flCons u0 flNil) flNil
+        (flCons l0 (flCons l1 flNil))
+        t (modR1 frMod))
+      (fun (r : HkSr) => accept Pt1 (pt1 (hkSrT r) (hkSrP r)))
+
+def hBatGo : Fe -> Fe -> Fe -> Fe -> Fe -> Verdict Fe :=
+  fun (a0 : Fe) (a1 : Fe) (b0 : Fe) (b1 : Fe) (s : Fe) =>
+    hkBatGo (flCons a0 (flCons a1 flNil)) (flCons b0 (flCons b1 flNil)) s
+
+def hDropW : Fe -> Fe -> Fe -> Word -> Fe :=
+  fun (a0 : Fe) (a1 : Fe) (a2 : Fe) (c : Word) =>
+    hkUn Fe (hkDropW (flCons a0 (flCons a1 (flCons a2 flNil))) c) feZero
+      (fun (h : Fe) (t : FeL) => feAdd frMod h (hkLastOr t feZero))
+
+def hShSgOf : Fe -> Fe -> Fe -> Fe -> Fe -> Fe :=
+  fun (u0 : Fe) (v0 : Fe) (v1 : Fe) (v2 : Fe) (v3 : Fe) =>
+    hkUn Fe
+      (hkShSgOf (flCons u0 flNil)
+        (flCons v0 (flCons v1 (flCons v2 (flCons v3 (flCons v0 (flCons v1 (flCons v2 flNil))))))))
+      feZero (fun (h : Fe) (t : FeL) => h)
+
+def hShCtaOn : Fe -> Fe -> Fe -> Fe -> Fe -> Fe -> Fe -> Fe -> Fe :=
+  fun (c0 : Fe) (x0 : Fe) (y0 : Fe) (a0 : Fe) (f0 : Fe) (nu : Fe) (b : Fe) (t : Fe) =>
+    hkUn Fe
+      (hkShCtaOn (flCons c0 flNil) (flCons x0 (flCons y0 flNil)) (flCons a0 flNil) (flCons f0 flNil) nu b t)
+      feZero (fun (h : Fe) (r : FeL) => feAdd frMod h (hkLastOr r feZero))
+
+def hTake : Fe -> Fe -> Word -> Verdict Fe :=
+  fun (a0 : Fe) (a1 : Fe) (n : Word) =>
+    vdThen HkRd Fe (hkTake (flCons a0 (flCons a1 flNil)) n kspZero)
+      (fun (r : HkRd) => accept Fe (feAdd frMod (hkRdCh r) (hkLastOr (hkRdRest r) feZero)))
+
+def hLenIs : Fe -> Fe -> Word -> Verdict Fe :=
+  fun (a0 : Fe) (a1 : Fe) (n : Word) =>
+    vdThen HkTr Fe
+      (hkLenIs (flCons a0 (flCons a1 flNil)) n
+        (hkTr a0 a1 a0 a1 a0 a1 a0 (flCons a0 flNil) a1 a0 a1 a0))
+      (fun (r : HkTr) => accept Fe (feAdd frMod (hkTrEta r) (hkLastOr (hkTrUs r) feZero)))
+
+def hWllFes : WLL -> Verdict Pt1 :=
+  fun (c : WLL) =>
+    vdThen FeL Pt1 (wllFes c)
+      (fun (l : FeL) =>
+        accept Pt1
+          (pt1
+            (hkUn Fe l feZero (fun (x : Fe) (t : FeL) => x))
+            (hkUn Fe l feZero (fun (x : Fe) (t : FeL) => hkUn Fe t feZero (fun (y : Fe) (t2 : FeL) => y)))))
+
+def hPtSeg : Pt1 -> Pt1 -> Pt1 -> Word -> Word -> Word -> Pt1 :=
+  fun (p0 : Pt1) (p1 : Pt1) (p2 : Pt1) (a : Word) (c : Word) (k : Word) =>
+    hkPtAt (hkPtSeg (hkPtApp (ptlCons p0 (ptlCons p1 ptlNil)) (ptlCons p2 ptlNil)) a c) k
+
+def hBInv3 : Fe -> Fe -> Fe -> Pt1 :=
+  fun (a0 : Fe) (a1 : Fe) (a2 : Fe) =>
+    hkUn Pt1 (hkDropW (hkBInvOn (flCons a0 (flCons a1 (flCons a2 flNil))) (modR1 frMod)) 1w)
+      (pt1 feZero feZero)
+      (fun (i0 : Fe) (t : FeL) => pt1 i0 (hkLastOr t feZero))
+
+def hShFold : Fe -> Fe -> Fe -> Fe -> Fe -> Fe -> Fe -> Fe -> Fe -> Pt1 :=
+  fun (c0 : Fe) (c1 : Fe) (u0 : Fe) (u1 : Fe) (a0 : Fe) (a1 : Fe) (d0 : Fe) (d1 : Fe) (b : Fe) =>
+    hkUn Pt1
+      (hkShFoldOn (flCons c0 (flCons c1 flNil)) (flCons u0 (flCons u1 flNil))
+        (flCons a0 (flCons a1 flNil)) (flCons d0 (flCons d1 flNil)) b)
+      (pt1 feZero feZero)
+      (fun (f0 : Fe) (t : FeL) => pt1 f0 (hkUn Fe t feZero (fun (f1 : Fe) (t2 : FeL) => f1)))
+
+def hMonts : Fe -> Fe -> Fe -> Pt1 :=
+  fun (x0 : Fe) (x1 : Fe) (x2 : Fe) =>
+    hkUn Pt1 (hkMonts (flCons x0 (flCons x1 (flCons x2 flNil))))
+      (pt1 feZero feZero)
+      (fun (m0 : Fe) (t : FeL) => pt1 m0 (hkLastOr t feZero))
+
+def hHorn : Fe -> Fe -> Fe -> Fe -> Word -> Fe :=
+  fun (a : Fe) (x0 : Fe) (x1 : Fe) (x2 : Fe) (c : Word) =>
+    hkHorn a (flCons x0 (flCons x1 (flCons x2 flNil))) c
+
+def hDot : Fe -> Fe -> Fe -> Fe -> Fe -> Fe :=
+  fun (a0 : Fe) (a1 : Fe) (a2 : Fe) (b0 : Fe) (b1 : Fe) =>
+    hkDot (flCons a0 (flCons a1 (flCons a2 flNil))) (flCons b0 (flCons b1 flNil))
+
+def hShGeo : Fe -> Fe -> Fe -> Fe -> Word -> Pt1 :=
+  fun (x0 : Fe) (a : Fe) (r : Fe) (p : Fe) (c : Word) =>
+    hkUn Pt1
+      (hkShGeo (flCons x0 (flCons x0 (flCons x0 flNil))) c a r p
+        (fun (q : Fe) =>
+          hkShScFo (flCons x0 flNil) (flCons q (flCons a flNil)) r q
+            (fun (b : Fe) (w : FeL) => flCons b w)))
+      (pt1 feZero feZero)
+      (fun (h : Fe) (t : FeL) => pt1 h (hkLastOr t feZero))
+
+def hShFdSqs : Fe -> Fe -> Fe -> Pt1 :=
+  fun (c0 : Fe) (u0 : Fe) (x0 : Fe) =>
+    hkUn Pt1
+      (hkCat (hkShFd (hkShSqOn (flCons c0 (flCons u0 flNil)) c0) (hkSqs (flCons c0 (flCons u0 flNil)) u0) flNil)
+        (hkShPm x0 (flCons c0 flNil) flNil))
+      (pt1 feZero feZero)
+      (fun (h : Fe) (t : FeL) => pt1 h (hkLastOr t feZero))
+
+def hShLag : Fe -> Fe -> Pt1 :=
+  fun (u0 : Fe) (u1 : Fe) =>
+    hkUn Pt1 (hkShLagOn (flCons u0 (flCons u1 flNil)) flNil)
+      (pt1 feZero feZero)
+      (fun (h : Fe) (t : FeL) => pt1 h (hkLastOr t feZero))
+
+def hScGo : WLL -> Word -> Word -> Verdict Fe :=
+  fun (c : WLL) (m : Word) (n : Word) =>
+    vdThen FeL Fe (wllFes c)
+      (fun (l : FeL) =>
+        vdThen HkSc Fe (hkScGo l m n kspZero)
+          (fun (r : HkSc) => accept Fe (feAdd frMod (hkScCh r)
+            (feAdd frMod (hkLastOr (hkScUs r) feZero) (hkLastOr (hkScRest r) feZero)))))
+
+def hPtMadd : Jac1 -> Pt1 -> Jac1 :=
+  fun (a : Jac1) (b : Pt1) => ptMadd fpMod a b

@@ -13,3 +13,17 @@ def gsAmendT1 : Params -> Params -> Height -> Amendment -> Certificate -> Height
       (vdCheck Height (sAnd (pcIn (prPrices cur)) (pcIn (prPrices next))) badPrice
         (vdThen GovState Height (gsAmend (govState cur next at bkZero) a c h)
           (fun (s : GovState) => accept Height (prT (ssNext s)))))
+-- S9c2 (Q-S9c-5 (a), Q-S9c-6 (a), Q-S9c-2 (a)): settleT1 runs settle on
+-- one Book. The slots hold p, b, i, q, c, h, z and e from byte 192. The
+-- entry checks the Path laws of p (htLe tMin, pcIn) on the host input
+-- first, then shN e <= 22 (the WLL slot bound, else badShare). Out word 0
+-- is 1 (settled) or 0 (unfilled), or the Reason.
+def settleT1 : Params -> Book -> Intent -> Quote -> Certificate -> Height -> Fe -> Share -> Verdict (Sum Unit Unit) :=
+  fun (p : Params) (b : Book) (i : Intent) (q : Quote) (c : Certificate) (h : Height) (z : Fe) (e : Share) =>
+    vdCheck (Sum Unit Unit) (htLe tMin (prT p)) belowTMin
+      (vdCheck (Sum Unit Unit) (pcIn (prPrices p)) badPrice
+        (vdCheck (Sum Unit Unit) (sNot (wLt 22w (shN e))) badShare
+          (vdThen Outcome (Sum Unit Unit) (settle p b i q c h z e)
+            (fun (o : Outcome) => accept (Sum Unit Unit)
+              (elim (fun (u : Outcome) => Sum Unit Unit)
+                (fun (x : Transfer) (y : Transfer) => inr unit) (inl unit) o)))))
