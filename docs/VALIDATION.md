@@ -418,3 +418,117 @@ child RSS 2529 MB, below the 4096 MB cap):
 | m9 | ignore `pairingCheckC` result in `zkVrfF` (`domain/domain.lang`, force `inr unit`) | `t1` (1 mismatch: `G` `settleT1` negated on-curve `W` row, want `2 1`, got `0 1`; the other 2 `settleT1` `G` rows with want `2 1` still reject before pairing: FA proof + FB pub at sumcheck round 0, tampered last word at decode) |
 | m10 | lower `LIST_BOUNDS` `WLL` from 44 to 43 (`src/front/check.c`) | `slot` (5 mismatches: `G` `pShare` 44-cell row, want `0 2601307331`, got `1`, plus 2 D, 1 G and `E` `pShare` ABI row) and `t1` (4 mismatches: 3 `G` and `E` `settleT1` ABI row) |
 | m11 | drop `shN <= 22` guard (`sNot (wLt 22w (shN e))`) in `settleT1` (`domain/t1.lang`) | `t1` (1 mismatch: `D` `settleT1` `shN = 23` with spent nf, want `2 1`, got `2 3`) |
+
+## The S9d govStepT1 entry and lockstep host model (S9d)
+
+Date: 2026-12-05. S9d adds `StepOut`, `stNext`, `stPaid`, `govStepOut`,
+`vdMap` and the lockstep host model (`HParams`, `HState`, `hpForget`,
+`hsForget`, `hsApply`, `lsGo`) to `domain/domain.lang`, and adds the
+one-line host-form wrapper `govStepT1 : GovState -> Entry -> Verdict
+StepOut` to `domain/t1.lang` (Q-S9-2 (a), Q-S9-3 (a), Q-S9d-1 to Q-S9d-5
+(a), Q-S9d-U5-1 (a), Q-S9d-U5-2 (a)). Zero edits to compiler C sources
+and zero new opcodes in `src/wasmop.h`.
+
+`govStepOut` checks the untrusted `Params` laws (`htLe tMin` for
+`belowTMin` and `pcIn` for `badPrice`) on both `ssCur` and `ssNext`, then
+dispatches on the `Entry` tag: fills check `shN <= 22` (`badShare`)
+before `settle (gsCur s h) ...`, amendments call `gsAmend`, deposits
+accept, and withdrawals call `gsWithdraw`. Out word 0 is `soNext` (1 when
+`h > ssAt`, 0 otherwise), out word 1 is `soPaid` (1 only when a fill
+settles, 0 otherwise), and `err 1` carries the reject `Reason` on status
+2. Status 1 is a bound or tag guard (list count over 1024, `Entry` tag 4
+or above, `Height` at least 2^32, or 64-bit overflow). `sdExpandT1`,
+`gsAmendT1` and `settleT1` stay unchanged. The measured module:
+
+| Module | Bytes | Pages | Measurements |
+| --- | --- | --- | --- |
+| `t1.wasm` (`domain/t1.lang`) | 3817310 | 1526 | 4 host-form entries, 42/64 helpers, 52/64 sealed defs (0 dropped), 84 funcs, 64 KiB scratch tier; `govStepT1` (`slot 31558 out 2 err 1`, 252464 slot bytes, 60653 IR locals, 12457782 heap words, 9671 Wasm locals, 1379064 B body); `sdExpandT1` (36 Wasm locals), `gsAmendT1` (86 Wasm locals) and `settleT1` (9668 Wasm locals, 1358032 B body) unchanged |
+
+Two builds of all five hostrows modules give the same bytes (`cmp -s`).
+All 50 built modules pass `wasm-validate` and `build/notraptool` (zero
+new opcodes in `src/wasmop.h`, no Data section, memory `minimum =
+maximum`).
+
+Multi-step host lockstep (Q-S9d-4 (a)): `examples/params.lang` adds 5
+`Path (Verdict HState)` replay laws (`lsReplayRowLaw`, `lsReplayLateLaw`,
+`lsReplaySameLaw`, `lsReplayPoorLaw`, `lsReplayDepLaw`) and 5 eval rows
+(`lsReplayRow`, `lsReplayLate`, `lsReplaySame`, `lsReplayPoor`,
+`lsReplayDep`), proving `lsGo` matches `vdMap hsForget (govReplay ...)`
+across accepted and rejected withdrawals, amendments, and a deposit above
+`ssAt`. `examples/spend.lang` adds 2 pre-`zkVrf` fill-log rows
+(`lsFillReused` with `lsFillReusedRefl`, and `lsFillReject`, using
+`shareEmpty` because `vdCheck` is strict in eval) and 2 direct `hsApply`
+fill rows (`hsFillPaid` with `hsFillPaidRefl` for debit-before-credit
+order, and `hsFillUnpaid` with `hsFillUnpaidRefl` for unfilled).
+`test/eval/expect.txt` grows from 184 to 193 rows (first 184 unchanged).
+
+Host rows (`test/ir/t1-rows.txt`, 57 to 91 rows; first 57 unchanged): 34
+new `govStepT1` rows consisting of 23 D rows with pinned design wants, 7
+G rows (3 slot-bound and tag-guard rows `bkOver`, `spOver`, `tagBad` that
+`langc eval` refuses with `EVAL_ARGS` by design, plus 4 full-verify fill
+rows `fiPaidAt`, `fiPaidAbove`, `fiUnpaid`, `fiNext`), 1 ABI E row, 2 IR
+I rows, and 1 Wasm locals L row. Per Q-S9d-U5-1 (a), `test/gate.sh`
+`hostrows` checks a non-empty want on a D row against `langc --kit eval`
+(and thus Node); older D rows keep an empty want.
+
+Per Q-S9d-U5-2 (a), the full gate (`make -B build`, `make check-clang`,
+`make check`) runs sequentially including the 11 older pre-S9d
+`examples/spend.lang` rows in `test/eval/expect.txt` that exceed 4 GiB
+RSS within the 5 GiB eval arena, and passes with `gate: 0 failures`: 37
+examples (0 failed), 19 parse refusals, 207 check refusals, 10 kit-only
+refusals, 226 json refusals, 5 json lines, 38 fmt idempotent, 193 evals
+(up from 184), 994 crypto oracle rows (0 mismatches), 37 example IR
+lowerings, 10 IR refusals, 13 IR lowerings, 2 modules with no memory
+export, 3 refused builds, 4 notrap modules, 7 notrap bad rows, 10 spine
+evals, 50 valid Wasm modules, 1846 differential cases (0 mismatches),
+`t1 rows: 52 diff, 22 golden, 4 abi, 9 ir, 4 locals, 0 mismatches` (91,
+up from 57), `slot rows: 59 diff, 21 golden, 9 abi, 5 ir, 2 locals, 0
+mismatches` (96), `kernel rows: 38 diff, 13 golden, 7 abi, 7 ir, 2
+locals, 0 mismatches` (67), `pairing rows: 14 diff, 4 golden, 2 abi, 2
+ir, 1 locals, 0 mismatches` (23), `honk rows: 68 diff, 6 golden, 25 abi,
+33 ir, 25 locals, 0 mismatches` (157). Review, domain and path
+regressions pass.
+
+## The mutants of the S9d rows (S9d)
+
+Mutants `m1` to `m10` (plus the three parts `m1a`, `m1b`, `m1c` of `m1`)
+and unmutated control `m0` run in isolated scratch copies of the
+repository under a 4 GiB per-child memory cap (skipping the 11 pre-S9d
+over-cap `spend` rows of `expect.txt`, so 182 capped `expect.txt` rows
+run per mutant). Two forms are checked:
+
+- Design form: compares each named kill row against its design want on
+  Node (Wasm) and, for D rows, on `langc --kit eval`, or checks the
+  isolated lockstep law and raw eval (`m8` to `m10`).
+- Gate form: runs the comparisons of `test/gate.sh` (`t1-rows.txt`, all
+  37 example checks, and the 182 capped `expect.txt` rows).
+
+On the initial 90-row `t1-rows.txt` (empty wants on the 23 `govStepT1` D
+rows, no `fiNext` row), `m2`, `m3` and `m7` died in design form but
+survived in gate form because a D row with an empty want compares Wasm
+against eval of the same mutated source; `m1c` (`govStepOut` fill arm)
+survived both forms because no fill row tested `h > ssAt` with `ssNext !=
+ssCur`. Per Q-S9d-U5-1 (a), `test/gate.sh` `hostrows` now checks
+non-empty wants on D rows, the 23 `govStepT1` D rows carry their design
+wants, and `fiNext` (G row `0 1 1`) is added (90 to 91 rows). Re-running
+`m1c`, `m2`, `m3`, `m7` and `m0` on the hardened 91-row tree kills every
+mutant in both forms (0 design-form failures, 0 gate-form survivors, 0
+cap kills; max child peak 3981.2 MiB on `m7` Node batch; `m0` control
+PASS at peak 3553.2 MiB):
+
+| Mutant | Change | Design-form kill | Gate-form kill (after Q-S9d-U5-1 (a)) |
+| --- | --- | --- | --- |
+| m0 | control (no change) | PASS (91 t1 rows, 30 labelled `govStepT1` rows, 37 examples, 182 capped `expect.txt` rows, 3 lockstep probes) | PASS |
+| m1 | `gsFill`, `gsWithdraw` and `govStepOut` fill arm use `ssCur s` for `gsCur s h` (`domain/domain.lang`) | `langc` refuses domain at law `g2Same` (`TYPE_MISMATCH`, no `t1.wasm`) | KILLED at domain check (`g2Same`) |
+| m1a | `m1` part: `gsWithdraw` only | `wdNext` (D): want `0 1 0`, Node and eval `2 6` | KILLED (`t1` pinned D want `wdNext`; also `examples/params.lang` `lsReplayLateLaw` and 29 `expect.txt` rows) |
+| m1b | `m1` part: `gsFill` only | `langc` refuses domain at law `g2Same` (`TYPE_MISMATCH`) | KILLED at domain check (`g2Same`) |
+| m1c | `m1` part: `govStepOut` fill arm only | `fiNext` (G, added by Q-S9d-U5-1 (a)): want `0 1 1`, Node `2 6` (survived on initial 90 rows) | KILLED (`t1` G row `fiNext`) |
+| m2 | `govStepOut` drops next `prT` guard (`htLe tMin (prT (ssNext s))`) | `lawNextT` (D): want `2 7`, Node and eval `0 0 0` | KILLED (`t1` pinned D want `lawNextT`; survived before Q-S9d-U5-1 (a)) |
+| m3 | `govStepOut` drops next `pcIn` guard (`pcIn (prPrices (ssNext s))`) | `lawNextP` (D): want `2 8`, Node and eval `0 0 0` | KILLED (`t1` pinned D want `lawNextP`; survived before Q-S9d-U5-1 (a)) |
+| m4 | `gsWithdraw` checks `bkCan` before `ctCheck` | `wdBoth` (D): want `2 6`, Node and eval `2 9` | KILLED (`t1` pinned D want `wdBoth`; also `examples/params.lang` `lsReplayPoorLaw` and 29 `expect.txt` rows) |
+| m5 | `stNext` drops `sNot` | `depAt` (D) want `0 0 0` got `0 1 0`, `depAbove` (D) want `0 1 0` got `0 0 0` (Node and eval) | KILLED (`t1` G rows `fiPaidAt`, `fiPaidAbove`, `fiUnpaid`, pinned D wants, `examples/params.lang` `lsReplayRowLaw` and 29 `expect.txt` rows) |
+| m6 | `stPaid` returns `inr unit` on `unfilled` | `fiUnpaid` (G): want `0 0 0`, Node `0 0 1` | KILLED (`t1` G row `fiUnpaid`) |
+| m7 | `govStepOut` fill arm relaxes `shN` guard to `wLt 23w` | `fiShN` (D): want `2 1`, Node and eval `2 3` | KILLED (`t1` pinned D want `fiShN`; survived before Q-S9d-U5-1 (a)) |
+| m8 | `hsApply` fill arm credits before debit on out leg | `hsFillPaidRefl` check (`PATH_END`); `hsFillPaid` raw eval differs at char 1283 | KILLED (`examples/spend.lang` check and 7 `expect.txt` rows) |
+| m9 | `hsApply` amend arm keeps `hsAt hs` | isolated `lsReplaySameLaw` check (`TYPE_MISMATCH`); `lsReplaySame` raw eval differs at char 2123 | KILLED (`examples/params.lang` check at `lsReplayRowLaw` and 29 `expect.txt` rows) |
+| m10 | `hsApply` deposit arm keeps `hsCur hs` | `lsReplayDepLaw` check (`PATH_END`); `lsReplayDep` raw eval differs at char 722 | KILLED (`examples/params.lang` check at `lsReplayDepLaw` and 29 `expect.txt` rows) |

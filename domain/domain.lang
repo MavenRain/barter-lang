@@ -3288,6 +3288,82 @@ def govStep : GovState -> Entry -> Verdict GovState :=
       (fun (a : Amendment) (c : Certificate) (h : Height) => gsAmend s a c h)
       (fun (k : Key) (t : Token) (x : Amount) (h : Height) => accept GovState (gsDeposit s k t x h))
       (fun (k : Key) (t : Token) (x : Amount) (c : Certificate) (h : Height) => gsWithdraw s k t x c h) e
+-- StepOut holds the two flags of one replay step: soNext is inr unit when
+-- h is above ssAt s (gsCur s h gives ssNext s), and soPaid is inr unit
+-- only when a fill settles. govStepOut checks the Params laws on host
+-- input and the share depth bound, then runs the entry arm.
+family StepOut := stepOut (soNext : Sum Unit Unit) (soPaid : Sum Unit Unit)
+def stNext : GovState -> Height -> Sum Unit Unit :=
+  fun (s : GovState) (h : Height) => sNot (htLe h (ssAt s))
+def stPaid : Outcome -> Sum Unit Unit :=
+  fun (o : Outcome) =>
+    elim (fun (u : Outcome) => Sum Unit Unit) (fun (x : Transfer) (y : Transfer) => inr unit) (inl unit) o
+def govStepOut : GovState -> Entry -> Verdict StepOut :=
+  fun (s : GovState) (e : Entry) =>
+    vdCheck StepOut (sAnd (htLe tMin (prT (ssCur s))) (htLe tMin (prT (ssNext s)))) belowTMin
+      (vdCheck StepOut (sAnd (pcIn (prPrices (ssCur s))) (pcIn (prPrices (ssNext s)))) badPrice
+        (elim (fun (u : Entry) => Verdict StepOut)
+          (fun (i : Intent) (q : Quote) (c : Certificate) (h : Height) (sh : Share) =>
+            vdCheck StepOut (sNot (wLt 22w (shN sh))) badShare
+              (vdThen Outcome StepOut (settle (gsCur s h) (ssBook s) i q c h (itStmt i) sh)
+                (fun (o : Outcome) => accept StepOut (stepOut (stNext s h) (stPaid o)))))
+          (fun (a : Amendment) (c : Certificate) (h : Height) =>
+            vdThen GovState StepOut (gsAmend s a c h)
+              (fun (n : GovState) => accept StepOut (stepOut (stNext s h) (inl unit))))
+          (fun (k : Key) (t : Token) (x : Amount) (h : Height) =>
+            accept StepOut (stepOut (stNext s h) (inl unit)))
+          (fun (k : Key) (t : Token) (x : Amount) (c : Certificate) (h : Height) =>
+            vdThen GovState StepOut (gsWithdraw s k t x c h)
+              (fun (n : GovState) => accept StepOut (stepOut (stNext s h) (inl unit)))) e))
+-- vdMap A B f v applies f to an accept value and keeps a reject reason.
+def vdMap : (A : Type 0) -> (B : Type 0) -> (A -> B) -> Verdict A -> Verdict B :=
+  fun (A : Type 0) (B : Type 0) (f : A -> B) (v : Verdict A) =>
+    vdThen A B v (fun (x : A) => accept B (f x))
+-- Lockstep host model (S9d): HParams drops the two Path fields of Params,
+-- and HState holds the four host state fields (hsNxt avoids the HkShape
+-- field hsNext, rule R4). hpForget and hsForget drop the proof fields.
+-- hsApply applies one accepted StepOut to HState by the host rules (gsCur
+-- from soNext, list prepends, amend prefix copy, soPaid on fills with
+-- debit before credit). lsGo runs govStepOut and govStep in lockstep over
+-- a log and updates HState only by hsApply.
+family HParams := hParams (hpMembers : Members) (hpT : Height) (hpQuorum : Height) (hpPairs : Pairs) (hpPrices : Prices)
+family HState := hState (hsCur : HParams) (hsNxt : HParams) (hsAt : Height) (hsBook : Book)
+def hpForget : Params -> HParams :=
+  fun (p : Params) => hParams (prMembers p) (prT p) (prQuorum p) (prPairs p) (prPrices p)
+def hsForget : GovState -> HState :=
+  fun (s : GovState) => hState (hpForget (ssCur s)) (hpForget (ssNext s)) (ssAt s) (ssBook s)
+def hsApply : HState -> Entry -> StepOut -> HState :=
+  fun (hs : HState) (e : Entry) (o : StepOut) =>
+    (fun (cur : HParams) =>
+      elim (fun (u : Entry) => HState)
+        (fun (i : Intent) (q : Quote) (c : Certificate) (h : Height) (sh : Share) =>
+          elim (fun (p : Sum Unit Unit) => HState)
+            (fun (u : Unit) => hState cur (hsNxt hs) (hsAt hs) (hsBook hs))
+            (fun (u : Unit) =>
+              hState cur (hsNxt hs) (hsAt hs)
+                (bkSpend (itNf i)
+                  (bkCredit (itOwner i) (itOutTok i) (open Amount (qtOut q))
+                    (bkDebit (qtSolver q) (itOutTok i) (open Amount (qtOut q))
+                      (bkCredit (qtSolver q) (itInTok i) (open Amount (itAmtIn i))
+                        (bkDebit (itOwner i) (itInTok i) (open Amount (itAmtIn i)) (hsBook hs)))))))
+            (soPaid o))
+        (fun (a : Amendment) (c : Certificate) (h : Height) =>
+          hState cur (hParams (adMembers a) (adT a) (adQuorum a) (adPairs a) (adPrices a)) h (hsBook hs))
+        (fun (k : Key) (t : Token) (x : Amount) (h : Height) =>
+          hState cur (hsNxt hs) (hsAt hs) (bkCredit k t x (hsBook hs)))
+        (fun (k : Key) (t : Token) (x : Amount) (c : Certificate) (h : Height) =>
+          hState cur (hsNxt hs) (hsAt hs) (bkDebit k t x (hsBook hs))) e)
+      (elim (fun (f : Sum Unit Unit) => HParams) (fun (u : Unit) => hsCur hs) (fun (u : Unit) => hsNxt hs) (soNext o))
+def lsGo : Log -> GovState -> HState -> Verdict HState :=
+  fun (l : Log) =>
+    elim (fun (r : Log) => GovState -> HState -> Verdict HState)
+      (fun (s : GovState) (hs : HState) => accept HState hs)
+      (fun (e : Entry) (r : Log) (ih : GovState -> HState -> Verdict HState) =>
+        fun (s : GovState) (hs : HState) =>
+          vdThen StepOut HState (govStepOut s e)
+            (fun (o : StepOut) =>
+              vdThen GovState HState (govStep s e)
+                (fun (s2 : GovState) => ih s2 (hsApply hs e o)))) l
 -- rpGo l s is the replay of the log l from the state s: the first reject
 -- rejects all (Q-S7-6 (a)). govReplay p l starts with the Params p, the
 -- height 0 and the empty book. The name is govReplay, because replay is

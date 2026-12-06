@@ -306,3 +306,23 @@ def stepReused : Verdict GovState := govStep (govState paramsA paramsA htZero bo
 def stepReusedRefl : Path (Verdict GovState) stepReused (reject GovState reused) := refl
 def stepReusedN1 : Path (Verdict GovState) stepReused (reject GovState reused) := n1Replay (govState paramsA paramsA htZero bookSpent) intentA quoteA certA ht2 shareA refl
 def spentAfter : Verdict (Sum Unit Unit) := vdThen GovState (Sum Unit Unit) stepFresh (fun (t : GovState) => accept (Sum Unit Unit) (bkHas nfA (ssBook t)))
+-- Lockstep host model checks (S9d): fill logs keep rejects before zkVrf
+-- with shareEmpty, because vdCheck is strict in eval and shareA uses more
+-- than 4 GiB; the settled fill path is in test/ir/t1-rows.txt. Direct
+-- hsApply fill checks test debit before credit and unfilled without zkVrf.
+def shareEmpty : Share := share 11w wllNil wllNil
+def spendInit : GovState := govState paramsA paramsA htZero bookA
+def spendSpentInit : GovState := govState paramsA paramsA htZero bookSpent
+def depOwner : Entry := enDeposit (key fxKey7) (token 1) amt1 ht1
+def fillReusedEntry : Entry := enFill intentA quoteA certA ht2 shareEmpty
+def fillBadCertEntry : Entry := enFill intentA quoteA certOne ht2 shareEmpty
+def wdOwner : Entry := enWithdraw (key fxKey7) (token 1) amt1 certOne ht2
+def fillReusedLog : Log := lgCons depOwner (lgCons fillReusedEntry lgNil)
+def fillRejectLog : Log := lgCons depOwner (lgCons fillBadCertEntry (lgCons wdOwner lgNil))
+def lsFillReused : Verdict HState := lsGo fillReusedLog spendSpentInit (hsForget spendSpentInit)
+def lsFillReusedRefl : Path (Verdict HState) lsFillReused (vdMap GovState HState hsForget (rpGo fillReusedLog spendSpentInit)) := refl
+def lsFillReject : Verdict HState := lsGo fillRejectLog spendInit (hsForget spendInit)
+def hsFillPaid : HState := hsApply (hsForget spendInit) fillReusedEntry (stepOut (inl unit) (inr unit))
+def hsFillPaidRefl : Path HState hsFillPaid (hsForget (govState paramsA paramsA htZero (gsBook nfA (settleOut intentA quoteA) bookA))) := refl
+def hsFillUnpaid : HState := hsApply (hsForget (govState paramsA paramsB htZero bookA)) fillReusedEntry (stepOut (inr unit) (inl unit))
+def hsFillUnpaidRefl : Path HState hsFillUnpaid (hsForget (govState paramsB paramsB htZero bookA)) := refl

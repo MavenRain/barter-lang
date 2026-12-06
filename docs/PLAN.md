@@ -269,6 +269,13 @@ part 2, second commit).
 | 2026-12-04 | Q-S9c-3r "(a) Two loop shapes in lower.c (Recommended)": keep zero changes to `domain/domain.lang` and support two loop shapes in `src/front/lower.c`: shape T (pontoon loop form with k accumulators up to `ACC_SLOT_WORDS_MAX`, early exit via done word and result in slot, per-step heap-mark reset) for tail folds (`kcPutWl`, `kcPutWll`, `hkPtAt`, `hkMsmL`, `hkSrGo`), and shape N (two-pass up-walk: pass 1 pushes fixed-size frames to a heap stack, pass 2 pops and runs the cons arm with `ih` bound to the previous result, no pass-2 heap reset, static heap bound) for non-tail folds (`wlFesOn`, `wllFes`, `hkPtSeg`, `hkPtApp`, `hkNtGo`, `hkBInvOn`, `hkShFoldOn`, `hkMonts`); split U3 into U3a (loop port and shape T) and U3b (shape N); keep D rows against `langc --kit eval` of the original defs. | USER, S9c1 |
 | 2026-12-04 | Q-S9c-u3b-1 "(a) Raise SEAL_MAX to 64 (Recommended)": raise `SEAL_MAX` from 32 to 64 in `src/front/core.h` so `LOWER_SEALED_DEFS` holds all 47 open-list loop and helper defs reachable from `zkVrf` (25 existing plus 9 unsealed shape T defs and 13 shape N defs). | USER, S9c1 |
 | 2026-12-04 | Q-S9c-u3b-2 "(a) Separate LOOP_BOUNDS table in lower.c (Recommended)": add a separate `LOOP_BOUNDS` table in `src/front/lower.c` (`FeL` 512, `PtL` 128) with `loop_bound` falling back to `family_bound`; use it only in loop drivers and non-word `elim_walk` list builders (overflow returns status 1), leaving `LIST_BOUNDS`, the host slot ABI and helper rules unchanged. | USER, S9c1 |
+| 2026-12-05 | Q-S9d-1 "(a) One govStepT1 entry (Recommended)": add ONE host-form step entry `govStepT1 : GovState -> Entry -> Verdict StepOut` (slot 31558) in `domain/t1.lang`; keep `gsAmendT1` and `settleT1` unchanged as sub-step entries so pinned S9b and S9c rows stay intact. | USER, S9d |
+| 2026-12-05 | Q-S9d-2 "(a) Two out words StepOut (Recommended)": return 2 out words `StepOut` (`soNext` for `h > ssAt` and `soPaid` for settled fill). The host checks `soNext` against the height comparison and validates the `soPaid` flag against the entry tag. | USER, S9d |
+| 2026-12-05 | Q-S9d-3 "(a) Keep 1024 Book bounds (Recommended)": keep `Accts` 1024 and `Spent` 1024 in `LIST_BOUNDS`. The host halts with a bound error when the updated Book exceeds either cap. | USER, S9d |
+| 2026-12-05 | Q-S9d-4 "(a) Lockstep host model in guest language (Recommended)": add `HParams`, `HState`, `hpForget`, `hsForget`, `hsApply` and `lsGo` to `domain/domain.lang` with guest-language `Path` laws and eval rows in `examples/params.lang` and `examples/spend.lang` proving the host rules match `govReplay`. | USER, S9d |
+| 2026-12-05 | Q-S9d-5 "(a) Step core in domain.lang (Recommended)": define `StepOut`, `stNext`, `stPaid` and `govStepOut` in `domain/domain.lang` section 7 so the lockstep model calls the exact T1 function; `govStepT1` in `domain/t1.lang` is a one-line wrapper. | USER, S9d |
+| 2026-12-05 | Q-S9d-U5-1 "(a) Check non-empty D-row wants and add fiNext (Recommended)": update `test/gate.sh` `hostrows` to also check a D row against its want when the want is not empty; fill the 23 `govStepT1` D-row wants from design wants (older D rows keep an empty want) and add `fiNext` (G row `0 1 1`, fill above `ssAt` whose certificate is valid only under `ssNext`; 90 to 91 rows), killing `m1c`, `m2`, `m3` and `m7` in gate form. | USER, S9d |
+| 2026-12-05 | Q-S9d-U5-2 "(a) Grant full sequential test/gate.sh (Recommended)": run the full `test/gate.sh` sequentially including the 11 older pre-S9d `examples/spend.lang` rows of `test/eval/expect.txt` that exceed 4 GiB RSS in eval (one process at a time, bounded by the 5 GiB eval arena), matching S9c close practice. | USER, S9d |
 
 The seed is `bin/new-lang.sh barter-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -1208,6 +1215,45 @@ a single word (list builders); overflow returns status 1 (reject). Keep
 `LIST_BOUNDS` in `src/front/check.c`, the host slot ABI and helper rules
 unchanged.
 
+Q-S9d-1 Step entry shape. RULED (a) (Recommended): add ONE host-form step
+entry `govStepT1 : GovState -> Entry -> Verdict StepOut` (slot 31558) in
+`domain/t1.lang`, leaving `gsAmendT1` and `settleT1` unchanged as sub-step
+entries. Dispatch, `gsCur`, and the `Entry` tag guard live in Wasm under a
+single `barterd` ABI.
+
+Q-S9d-2 Output words of `govStepT1`. RULED (a) (Recommended): return 2 out
+words `StepOut` (`soNext` for `h > ssAt`, `soPaid` for a settled fill). The
+host checks `soNext` against `h > ssAt` and uses Wasm's `soPaid` after
+verifying that it is 0 or 1 and that only a fill can return 1.
+
+Q-S9d-3 `Book` slot bound in `govStepT1`. RULED (a) (Recommended): keep
+`Accts` 1024 and `Spent` 1024 in `LIST_BOUNDS`. `govStepT1` returns status 1
+if either input count exceeds 1024. The host checks both counts in the
+updated Book and halts with a bound error if either exceeds 1024.
+
+Q-S9d-4 Multi-step lockstep check. RULED (a) (Recommended): add a guest-
+language lockstep host model (`HParams`, `HState`, `hpForget`, `hsForget`,
+`hsApply`, `lsGo`) in `domain/domain.lang` with `Path` laws and eval rows in
+`examples/params.lang` and `examples/spend.lang` verifying the host rules
+against `govReplay`, with no new non-guest harness.
+
+Q-S9d-5 Placement of the step core. RULED (a) (Recommended): place `StepOut`,
+`stNext`, `stPaid` and `govStepOut` in `domain/domain.lang` section 7 so the
+lockstep model calls the exact T1 function; `govStepT1` in `domain/t1.lang`
+is a one-line wrapper.
+
+Q-S9d-U5-1 Gate-form coverage of `govStepT1` D rows and `m1c`. RULED (a)
+(Recommended): update `test/gate.sh` `hostrows` to also check a D row against
+its want when the want is non-empty, populate the 23 `govStepT1` D-row wants
+from design wants (older D rows keep an empty want), and add `fiNext` (G row
+`0 1 1`, fill above `ssAt` whose certificate is valid only under `ssNext`,
+90 to 91 rows), killing `m1c`, `m2`, `m3` and `m7` in gate form.
+
+Q-S9d-U5-2 Full gate run with the 11 pre-S9d over-cap `spend` eval rows.
+RULED (a) (Recommended): grant running the full `test/gate.sh` sequentially
+with all 193 `test/eval/expect.txt` rows (one process at a time, bounded by
+the 5 GiB eval arena), matching S9c close practice.
+
 ## 2. The reading of R0: no runtime error
 
 R0 says that langc accepts no program that can lead to a runtime error.
@@ -1997,7 +2043,7 @@ gate; logs that are kept come from a serial run.
 | S9b | T1 lowering part 2 (Q-S9-1 (a), Q-S9-2 (a), Q-S9b-1 to Q-S9b-4 (a)): hand-written Wasm crypto kernels (`feMulC`, `ptMulC`, `poseidon2C`, `schnorrCheckC`, `pairingCheckC`), 4 KiB / 64 KiB scratch, IR CALL helpers (`keyEq`, `smEq`, `smMsg`, `pcIn`, `feAdd`, `feSub`), `word_to_fr`, and `gsAmendT1` (`t1.wasm` 153855 B / 7 pages, `kernel.wasm` 213111 B / 1 page, `pairing.wasm` 142502 B / 2 pages; gate: 10 IR refusals, 11 IR lowerings, 49 valid Wasm modules, 1846 differential, 35 t1 / 82 slot / 67 kernel / 23 pairing rows, 13/13 mutants killed) | DONE (2026-12-03) |
 | S9c1 | T1 lowering part 3a (Q-S9-2 (a), Q-S9c-1 to Q-S9c-8 (a), Q-S9c-3r (a), Q-S9c-u3b-1 (a), Q-S9c-u3b-2 (a)): one-level bounded nested list slots (`WL` 64, `WLL` 44, `Share` slot 5723 words / `L` bound 22, OI-24), two loop shapes in `lower.c` (`IR_STMT_PUT`, shape T tail folds in `LOOP_DEFS`, shape N two-pass up-walk folds in `LOOP_N_DEFS`, `SEAL_MAX` 64 with 52/64 used, `LOOP_BOUNDS` `FeL` 512 / `PtL` 128), shared `IR_STMT_CALL` helpers (`feMul`, `ptMadd`, `ptDbl`, `keccakF`), and `test/ir/honk.lang` (`honk.wasm` 1407161 B / 129 pages, 25 entries, 36/64 helpers; 706405 B / 50 pages before `hScGo` vs 6148247 B before U4 helpers; `slot.wasm` 66263 B / 9 pages; `kernel.wasm` 213136 B / 1 page; gate: 10 IR refusals, 12 IR lowerings, 50 valid Wasm modules, 1846 differential, 35 t1 / 96 slot / 67 kernel / 23 pairing / 157 honk rows, 4/4 mutants killed and 2 negative refusal proofs passed) | DONE (2026-12-04) |
 | S9c2 | T1 lowering part 3b (Q-S9-2 (a), Q-S9c-1 (a), Q-S9c-2 (a), Q-S9c-5 to Q-S9c-8 (a)): `settleT1` in `domain/t1.lang` (`slot 29253 out 1 err 1`, 9668 Wasm locals, 1358032 B body, 64 KiB scratch tier) and full `zkVrf` lowering (`t1.wasm` 2438226 B / 1524 pages / 42/64 helpers / 83 funcs; gate: 57 t1 rows (29 D, 15 G, 3 E, 7 I, 3 L, 0 mismatches), 0 failures; 8/8 S9c2 mutants killed (7 row kills + `m4` check kill), 12/12 total S9c mutants killed across S9c1 and S9c2) | DONE (2026-12-04) |
-| S9d | T1 lowering part 4 (Q-S9-2 (a), Q-S9-3 (a)): replay in step form (one call per `Log` entry; host keeps `GovState`) | |
+| S9d | T1 lowering part 4 (Q-S9-2 (a), Q-S9-3 (a), Q-S9d-1 to Q-S9d-5 (a), Q-S9d-U5-1 (a), Q-S9d-U5-2 (a)): `StepOut`, `stNext`, `stPaid`, `govStepOut`, `vdMap` and lockstep host model (`HParams`, `HState`, `hpForget`, `hsForget`, `hsApply`, `lsGo`) in `domain/domain.lang`; `govStepT1` in `domain/t1.lang` (`slot 31558 out 2 err 1`, 9671 Wasm locals, 1379064 B body; `t1.wasm` 3817310 B / 1526 pages / 42/64 helpers / 52/64 sealed defs / 84 funcs; zero compiler C changes and zero new opcodes in `src/wasmop.h`); `test/gate.sh` `hostrows` checks non-empty D-row wants; 91 `t1` rows (52 D with 23 pinned `govStepT1` wants, 22 G including `fiNext`, 4 E, 9 I, 4 L, 0 mismatches), 193 `expect.txt` evals (+9 lockstep rows in `examples/params.lang` and `examples/spend.lang`), `gate: 0 failures`; all mutants `m1`..`m10` (including `m1a`, `m1b`, `m1c`) killed in both design and gate forms (`m0` PASS) | DONE (2026-12-05) |
 | S10 | `barterd` replay mode: the C99 interpreter (Q-S0-19 (a)), the ledger replay, the price answer to `langc serve` (Q-S1-7 (a)); no crypto code (Q-S0-17 (b)) | |
 | S11 | T5 JSON report | |
 | S12 | T2 relation export (Q-S0-6 (a), Q-S0-14 (a)) and the TFHE share relation (Q-S1-1 (a)) | |

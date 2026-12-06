@@ -79,3 +79,82 @@ def replayLate : Verdict GovState := govReplay genesisParams (lgCons depEntry (l
 def replaySame : Verdict GovState := govReplay genesisParams (lgCons depEntry (lgCons amendEntry (lgCons wdThree lgNil)))
 def replayPoor : Verdict GovState := govReplay genesisParams (lgCons depEntry (lgCons wdSix lgNil))
 def foldRow : Verdict Params := amendFold genesisParams replayLog
+-- Lockstep host model checks (S9d): lsGo updates HState only by hsApply.
+-- Because smMsg is opaque during check, each law cases on the stuck ctCheck
+-- flag with lsCheckWd or lsCheckAm, and the inner steps reduce by refl.
+-- replayDepLog adds a deposit at height 4 after amendEntry (height 3) so
+-- the deposit arm sees soNext as inr unit.
+def replayInit : GovState := govState genesisParams genesisParams htZero bkZero
+def replayLateLog : Log := lgCons depEntry (lgCons amendEntry (lgCons wdFour lgNil))
+def replaySameLog : Log := lgCons depEntry (lgCons amendEntry (lgCons wdThree lgNil))
+def replayPoorLog : Log := lgCons depEntry (lgCons wdSix lgNil)
+def depFour : Entry := enDeposit (key fxKey1) (token 1) tierBuild (htSucc (htSucc (htSucc (htSucc htZero))))
+def replayDepLog : Log := lgCons depEntry (lgCons amendEntry (lgCons depFour lgNil))
+def replayDep : Verdict GovState := govReplay genesisParams replayDepLog
+def lsReplayRow : Verdict HState := lsGo replayLog replayInit (hsForget replayInit)
+def lsReplayLate : Verdict HState := lsGo replayLateLog replayInit (hsForget replayInit)
+def lsReplaySame : Verdict HState := lsGo replaySameLog replayInit (hsForget replayInit)
+def lsReplayPoor : Verdict HState := lsGo replayPoorLog replayInit (hsForget replayInit)
+def lsReplayDep : Verdict HState := lsGo replayDepLog replayInit (hsForget replayInit)
+def lsCheckWd : (b : Sum Unit Unit) -> (v : Verdict GovState) -> (o : StepOut) -> (r : Log) -> (hs : HState) -> (e : Entry) ->
+  Path (Verdict HState)
+    (vdThen StepOut HState (vdThen GovState StepOut v (fun (n : GovState) => accept StepOut o))
+      (fun (o1 : StepOut) => vdThen GovState HState v (fun (s2 : GovState) => lsGo r s2 (hsApply hs e o1))))
+    (vdMap GovState HState hsForget (vdThen GovState GovState v (rpGo r))) ->
+  Path (Verdict HState)
+    (vdThen StepOut HState (vdThen GovState StepOut (vdCheck GovState b badCert v) (fun (n : GovState) => accept StepOut o))
+      (fun (o1 : StepOut) => vdThen GovState HState (vdCheck GovState b badCert v) (fun (s2 : GovState) => lsGo r s2 (hsApply hs e o1))))
+    (vdMap GovState HState hsForget (vdThen GovState GovState (vdCheck GovState b badCert v) (rpGo r))) :=
+  fun (b : Sum Unit Unit) (v : Verdict GovState) (o : StepOut) (r : Log) (hs : HState) (e : Entry)
+    (p : Path (Verdict HState)
+      (vdThen StepOut HState (vdThen GovState StepOut v (fun (n : GovState) => accept StepOut o))
+        (fun (o1 : StepOut) => vdThen GovState HState v (fun (s2 : GovState) => lsGo r s2 (hsApply hs e o1))))
+      (vdMap GovState HState hsForget (vdThen GovState GovState v (rpGo r)))) =>
+    elim (fun (x : Sum Unit Unit) =>
+      Path (Verdict HState)
+        (vdThen StepOut HState (vdThen GovState StepOut (vdCheck GovState x badCert v) (fun (n : GovState) => accept StepOut o))
+          (fun (o1 : StepOut) => vdThen GovState HState (vdCheck GovState x badCert v) (fun (s2 : GovState) => lsGo r s2 (hsApply hs e o1))))
+        (vdMap GovState HState hsForget (vdThen GovState GovState (vdCheck GovState x badCert v) (rpGo r))))
+      (fun (u : Unit) => refl) (fun (u : Unit) => p) b
+def lsCheckAm : (b : Sum Unit Unit) -> (vp : Verdict Params) -> (k : Params -> Verdict GovState) -> (o : StepOut) -> (r : Log) -> (hs : HState) -> (e : Entry) ->
+  Path (Verdict HState)
+    (vdThen StepOut HState (vdThen GovState StepOut (vdThen Params GovState vp k) (fun (n : GovState) => accept StepOut o))
+      (fun (o1 : StepOut) => vdThen GovState HState (vdThen Params GovState vp k) (fun (s2 : GovState) => lsGo r s2 (hsApply hs e o1))))
+    (vdMap GovState HState hsForget (vdThen GovState GovState (vdThen Params GovState vp k) (rpGo r))) ->
+  Path (Verdict HState)
+    (vdThen StepOut HState (vdThen GovState StepOut (vdThen Params GovState (vdCheck Params b badCert vp) k) (fun (n : GovState) => accept StepOut o))
+      (fun (o1 : StepOut) => vdThen GovState HState (vdThen Params GovState (vdCheck Params b badCert vp) k) (fun (s2 : GovState) => lsGo r s2 (hsApply hs e o1))))
+    (vdMap GovState HState hsForget (vdThen GovState GovState (vdThen Params GovState (vdCheck Params b badCert vp) k) (rpGo r))) :=
+  fun (b : Sum Unit Unit) (vp : Verdict Params) (k : Params -> Verdict GovState) (o : StepOut) (r : Log) (hs : HState) (e : Entry)
+    (p : Path (Verdict HState)
+      (vdThen StepOut HState (vdThen GovState StepOut (vdThen Params GovState vp k) (fun (n : GovState) => accept StepOut o))
+        (fun (o1 : StepOut) => vdThen GovState HState (vdThen Params GovState vp k) (fun (s2 : GovState) => lsGo r s2 (hsApply hs e o1))))
+      (vdMap GovState HState hsForget (vdThen GovState GovState (vdThen Params GovState vp k) (rpGo r)))) =>
+    elim (fun (x : Sum Unit Unit) =>
+      Path (Verdict HState)
+        (vdThen StepOut HState (vdThen GovState StepOut (vdThen Params GovState (vdCheck Params x badCert vp) k) (fun (n : GovState) => accept StepOut o))
+          (fun (o1 : StepOut) => vdThen GovState HState (vdThen Params GovState (vdCheck Params x badCert vp) k) (fun (s2 : GovState) => lsGo r s2 (hsApply hs e o1))))
+        (vdMap GovState HState hsForget (vdThen GovState GovState (vdThen Params GovState (vdCheck Params x badCert vp) k) (rpGo r))))
+      (fun (u : Unit) => refl) (fun (u : Unit) => p) b
+def depState : GovState := gsDeposit replayInit (key fxKey1) (token 1) tierBuild htZero
+def wdOneState : GovState := govState genesisParams genesisParams htZero (bkDebit (key fxKey1) (token 1) three (ssBook depState))
+def amendParams : Params := params genesisMembers (htSucc (htSucc (htSucc htZero))) (htSucc (htSucc htZero)) (paCons (tradePair (token 1) (token 2)) paNil) (prices tierLow tierBuild tierExport) refl refl
+def amendState : GovState := govState genesisParams amendParams (htSucc (htSucc (htSucc htZero))) (ssBook depState)
+def ctWdOne : Sum Unit Unit := ctCheck genesisMembers (prT genesisParams) (smWithdraw (key fxKey1) (token 1) three (htSucc htZero)) (certificate (smWithdraw (key fxKey1) (token 1) three (htSucc htZero)) wdSigsOne)
+def ctWdThree : Sum Unit Unit := ctCheck genesisMembers (prT genesisParams) (smWithdraw (key fxKey1) (token 1) three (htSucc (htSucc (htSucc htZero)))) (certificate (smWithdraw (key fxKey1) (token 1) three (htSucc (htSucc (htSucc htZero)))) wdSigsThree)
+def ctWdFour : Sum Unit Unit := ctCheck genesisMembers (prT amendParams) (smWithdraw (key fxKey1) (token 1) three (htSucc (htSucc (htSucc (htSucc htZero))))) (certificate (smWithdraw (key fxKey1) (token 1) three (htSucc (htSucc (htSucc (htSucc htZero))))) wdSigsFour)
+def ctWdSix : Sum Unit Unit := ctCheck genesisMembers (prT genesisParams) (smWithdraw (key fxKey1) (token 1) (amSucc tierBuild) (htSucc htZero)) (certificate (smWithdraw (key fxKey1) (token 1) (amSucc tierBuild) (htSucc htZero)) wdSigsSix)
+def ctAmend : Sum Unit Unit := ctCheck genesisMembers (prQuorum genesisParams) amendStmt certTwo
+def lsReplayRowLaw : Path (Verdict HState) lsReplayRow (vdMap GovState HState hsForget replayRow) :=
+  lsCheckWd ctWdOne (accept GovState wdOneState) (stepOut (inr unit) (inl unit)) (lgCons amendEntry lgNil) (hsForget depState) wdOne
+    (lsCheckAm ctAmend (accept Params amendParams) (fun (n : Params) => accept GovState (govState genesisParams n (htSucc (htSucc (htSucc htZero))) (ssBook wdOneState))) (stepOut (inr unit) (inl unit)) lgNil (hsForget wdOneState) amendEntry refl)
+def lsReplayLateLaw : Path (Verdict HState) lsReplayLate (vdMap GovState HState hsForget replayLate) :=
+  lsCheckAm ctAmend (accept Params amendParams) (fun (n : Params) => accept GovState (govState genesisParams n (htSucc (htSucc (htSucc htZero))) (ssBook depState))) (stepOut (inr unit) (inl unit)) (lgCons wdFour lgNil) (hsForget depState) amendEntry
+    (lsCheckWd ctWdFour (accept GovState (govState amendParams amendParams (htSucc (htSucc (htSucc htZero))) (bkDebit (key fxKey1) (token 1) three (ssBook depState)))) (stepOut (inr unit) (inl unit)) lgNil (hsForget amendState) wdFour refl)
+def lsReplaySameLaw : Path (Verdict HState) lsReplaySame (vdMap GovState HState hsForget replaySame) :=
+  lsCheckAm ctAmend (accept Params amendParams) (fun (n : Params) => accept GovState (govState genesisParams n (htSucc (htSucc (htSucc htZero))) (ssBook depState))) (stepOut (inr unit) (inl unit)) (lgCons wdThree lgNil) (hsForget depState) amendEntry
+    (lsCheckWd ctWdThree (accept GovState (govState genesisParams amendParams (htSucc (htSucc (htSucc htZero))) (bkDebit (key fxKey1) (token 1) three (ssBook depState)))) (stepOut (inl unit) (inl unit)) lgNil (hsForget amendState) wdThree refl)
+def lsReplayPoorLaw : Path (Verdict HState) lsReplayPoor (vdMap GovState HState hsForget replayPoor) :=
+  lsCheckWd ctWdSix (reject GovState noFunds) (stepOut (inr unit) (inl unit)) lgNil (hsForget depState) wdSix refl
+def lsReplayDepLaw : Path (Verdict HState) lsReplayDep (vdMap GovState HState hsForget replayDep) :=
+  lsCheckAm ctAmend (accept Params amendParams) (fun (n : Params) => accept GovState (govState genesisParams n (htSucc (htSucc (htSucc htZero))) (ssBook depState))) (stepOut (inr unit) (inl unit)) (lgCons depFour lgNil) (hsForget depState) amendEntry refl

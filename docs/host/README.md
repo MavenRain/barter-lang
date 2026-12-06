@@ -196,11 +196,65 @@ S9a adds the host form of an entry (Q-S9-3 (a), Q-S9-4 (a), Q-S9a-1
   Height -> Fe -> Share -> Verdict (Sum Unit Unit)` to `domain/t1.lang`
   (Q-S9c-2 (a), Q-S9c-5 (a), Q-S9c-6 (a), Q-S9c-7 (a), Q-S9c-8 (a), ABI
   `settleT1 slot 29253 out 1 err 1`, 64 KiB scratch tier, `t1.wasm`
-  2438226 B, 1524 pages, 42/64 helpers, 83 funcs). It checks the `Path`
-  laws of `p` (`htLe tMin` for `belowTMin` and `pcIn` for `badPrice`) and
-  `shN e <= 22` (`badShare`) on the host input in that order, then runs
-  `settle` (including full `zkVrf` lowering). Out word 0 is 1 for
-  `settled` or 0 for `unfilled`, and `err 1` carries the reject `Reason`.
+  2438226 B, 1524 pages, 42/64 helpers, 83 funcs at S9c2). It checks the
+  `Path` laws of `p` (`htLe tMin` for `belowTMin` and `pcIn` for
+  `badPrice`) and `shN e <= 22` (`badShare`) on the host input in that
+  order, then runs `settle` (including full `zkVrf` lowering). Out word 0
+  is 1 for `settled` or 0 for `unfilled`, and `err 1` carries the reject
+  `Reason`.
+- S9d adds `govStepT1 : GovState -> Entry -> Verdict StepOut` to
+  `domain/t1.lang` (Q-S9-2 (a), Q-S9-3 (a), Q-S9d-1 to Q-S9d-5 (a), ABI
+  `govStepT1 slot 31558 out 2 err 1`, `t1.wasm` 3817310 B, 1526 pages,
+  42/64 helpers, 52/64 sealed defs, 84 funcs; `sdExpandT1`, `gsAmendT1`
+  and `settleT1` unchanged). `govStepT1` wraps `govStepOut` in
+  `domain/domain.lang`: it checks `htLe tMin` (`belowTMin`) and `pcIn`
+  (`badPrice`) on both `ssCur` and `ssNext`, then dispatches on the
+  `Entry` tag (`0` fill with `shN <= 22` guard before `settle`, `1`
+  amend, `2` deposit, `3` withdraw).
+
+### Replay step protocol (S9d)
+
+The host holds `GovState` `s = (cur, next, at, book)` where `book =
+(accts, spent)` and lists are head-first. Replay starts at `govState p p
+0 bkZero` (`govReplay`). For each `Entry` `e` at height `h`, in log
+order:
+
+1. Write the slot image of `s` at byte 192 (`ssCur` at 192, `ssNext` at
+   18680, `ssAt` at 37168, `Accts` at 37176, `Spent` at 192832) and the
+   slot image of `e` at byte 201032 (tag word `0` fill, `1` amend, `2`
+   deposit, `3` withdraw; payload starts at byte 201040). Call
+   `govStepT1`.
+2. Inspect the returned status:
+   - Status 1: halt with a bound or tag error (not a domain verdict).
+   - Status 2: replay rejects with `Reason` in out word 0; stop at the
+     first reject (`rpGo`).
+   - Status 0: check out word 0 (`soNext`) equals `1` if `h > at` else
+     `0`, and out word 1 (`soPaid`) is in `{0, 1}` with `1` only for a
+     fill; halt on any mismatch (host defect).
+3. Update `s` with `cur' = next` when `h > at` else `cur` (`gsCur`):
+   - Fill `(i, q, c, h, sh)` with `soPaid = 1`: prepend
+     `credit(owner, outTok, qtOut)`, `debit(solver, outTok, qtOut)`,
+     `credit(solver, inTok, amtIn)`, `debit(owner, inTok, amtIn)` in
+     that head-first order onto `accts` (matching `gsBook`: debit before
+     credit on each transfer leg), prepend `itNf i` onto `spent`, and set
+     `s' = (cur', next, at, (accts', spent'))`.
+   - Fill with `soPaid = 0` (unfilled): `s' = (cur', next, at, book)`.
+   - Amend `(a, c, h)`: `s' = (cur', P(a), h, book)`, where `P(a)` is the
+     first 2311 words of the `Amendment` image (`adMembers`, `adT`,
+     `adQuorum`, `adPairs`, `adPrices`, with `adRoot` dropped).
+   - Deposit `(k, t, x, h)`: `s' = (cur', next, at, (credit(k, t, x) ::
+     accts, spent))`.
+   - Withdraw `(k, t, x, c, h)`: `s' = (cur', next, at, (debit(k, t, x)
+     :: accts, spent))`.
+   Here `credit(k, t, x)` is `acct k t x 0` and `debit(k, t, x)` is
+   `acct k t 0 x`.
+4. Check the updated `Accts` and `Spent` counts. Halt with a bound error
+   if either exceeds 1024.
+5. After the last entry, accept `s`.
+
+The guest-language lockstep model (`HParams`, `HState`, `hsApply`,
+`lsGo` in `domain/domain.lang`) encodes these exact rules and checks them
+against `govReplay` in `examples/params.lang` and `examples/spend.lang`.
 
 ## Compilation
 
@@ -308,7 +362,7 @@ how to replace the sample domain.
 | `fmt idempotent: 38 checked` | for `domain/domain.lang` and each example, the `fmt` text is canonical: `fmt` of that text gives the same text, and `fmt --check` exits 0 with no output |
 | `fmt not canonical: 1 checked` | `fmt --check` refuses `test/fmt/check.lang` at line 3 |
 | `fmt usage: 1 checked` | an unknown `fmt` argument is a usage error (exit 2) |
-| `evals: 184 checked` | `langc eval` gives each result in `test/eval/expect.txt` |
+| `evals: 193 checked` | `langc eval` gives each result in `test/eval/expect.txt` (including 9 S9d lockstep rows) |
 | `crypto oracle: 994 rows, 0 mismatches` | `build/cryptotool` (`test/cryptotool.c`) prints one row for each oracle value: a kit file, a def, its arguments and the result. `langc --kit eval` gives the result of each row |
 | `pairing fuel: prPccFuel exit 1, EVAL_FUEL` | on the arguments of the first `prPcc0` row, `langc --kit eval test/crypto/pairing.lang prPccFuel` (57 pairs) exits 1 with `EVAL_FUEL`: the check of the file uses 2169939 of the 160000000 steps, thus one call of `pairingCheckC` can then do 55 pairs at most |
 | `pairing fuel: prF3And exit 1, EVAL_FUEL` | on the same arguments, `langc --kit eval test/crypto/pairing.lang prF3And` exits 1 with `EVAL_FUEL`: `prF3And` is `sAnd (inl unit) X` (X is the 57 pair call of `prPccFuel`) and an `sAnd` argument is a value at the call, thus the eval does X |
@@ -323,7 +377,7 @@ how to replace the sample domain.
 | `builds: 1 checked` | `langc --kit build examples/functions.lang -o OUT` writes a module that `wasm-validate` accepts |
 | `ir: 37 lowered` | `langc ir` lowers each `examples/*.lang` file (`--kit` for each file of `examples/kit.txt`) and gives one `func` line for each `abi` line; `examples/functions.lang` has at least one entry |
 | `ir refusals: 10 checked` | `langc --kit check` accepts and `langc --kit ir` refuses `test/ir/closure.lang`, `kmap.lang`, `tree.lang`, `spine.lang`, `lazy.lang`, `hop.lang`, `memclash.lang`, `amsucc.lang`, `amelim.lang` and `entryparams.lang` (513 parameters, `ENTRY_PARAMS`), each with its code |
-| `ir lowerings: 12 lowered` | the `langc --kit ir` text of `test/ir/natops.lang` and `test/ir/block.lang` is `test/ir/natops.ir` and `test/ir/block.ir`; `langc --kit ir` lowers `test/ir/memnohost.lang`, `test/ir/slot.lang`, `domain/t1.lang`, `test/ir/ptmulc.lang`, `test/ir/p2c.lang`, `test/ir/scc.lang`, `test/ir/pcc.lang`, `test/ir/kernel.lang`, `test/ir/pairing.lang` and `test/ir/honk.lang` |
+| `ir lowerings: 13 lowered` | the `langc --kit ir` text of `test/ir/natops.lang` and `test/ir/block.lang` is `test/ir/natops.ir` and `test/ir/block.ir`; `langc --kit ir` lowers `test/ir/memnohost.lang`, `test/ir/slot.lang`, `domain/t1.lang`, `test/ir/ptmulc.lang`, `test/ir/p2c.lang`, `test/ir/scc.lang`, `test/ir/pcc.lang`, `test/ir/kernel.lang`, `test/ir/pairing.lang`, `test/ir/honk.lang` and `test/ir/empty-fold.lang` |
 | `no-memory-export: 2 checked` | the modules of `test/ir/natops.lang` and `test/ir/memnohost.lang` have no host-form entry and export no memory |
 | `refused builds: 3 checked` | `langc --kit build` refuses `test/ir/deepnest.lang` (`WASM_DEPTH`), `manylocals.lang` (`WASM_LOCALS`, 50175 locals) and `bigbody.lang` (`WASM_BODY`, 7724906 bytes): exit 1, one stderr line, and no `.wasm` file stays |
 | `notrap modules: 4 checked` | `langc build` writes the modules of `test/ir/natops.lang`, `test/ir/block.lang` and `examples/state-no-history.lang`, and `wasm-validate` accepts each one. `build/notraptool` (`test/notraptool.c`) accepts these three modules and the module of `examples/functions.lang`: no `unreachable`, no `memory.grow`, only the opcodes of `src/wasmop.h`, a divisor guard before each `i64.div_u` and `i64.rem_u`, and memory 0 with maximum = minimum. `build` lowers the `state` family of `examples/state-no-history.lang` as a plain family |
@@ -331,7 +385,7 @@ how to replace the sample domain.
 | `spine evals: 10 checked` | `langc --kit eval` gives each eval of `test/ir/spine.lang` at 4 |
 | `wasm: 50 modules valid` | all examples, `test/ir/natops.lang`, `block.lang`, `proof-trap.lang`, `memnohost.lang`, `slot.lang`, `domain/t1.lang`, `ptmulc.lang`, `p2c.lang`, `scc.lang`, `pcc.lang`, `kernel.lang`, `pairing.lang` and `honk.lang` pass validation and `build/notraptool` |
 | `differential: 1846 cases, 0 mismatches` | node and `langc eval` agree on every grid case; a `trap` fails. For each module, `langc eval PROG -` gives all the expected values in one batch (Q-S9a-2 (a)). Host-form entries (`slot bytes,` in the IR) go to the host rows, not to the grid |
-| `t1 rows: 29 diff, 15 golden, 3 abi, 7 ir, 3 locals, 0 mismatches` | the host rows of `domain/t1.lang` (`test/ir/t1-rows.txt`, 57 rows, 1524 pages, 42/64 helpers): two builds give the same bytes, and the module exports `memory`. Covers `sdExpandT1` (RFC 8439, 36 Wasm locals), `gsAmendT1` (`slot 7597 out 1 err 1`, 86 Wasm locals, 46703 heap words, certificate and untrusted `Params` golden rows) and `settleT1` (`slot 29253 out 1 err 1`, 9668 Wasm locals, 12446967 heap words, 9 cheap D rejects, 8 full-verify G rows including FA accept `settled` and `unfilled`, `belowTMin`, `badPrice`, `belowFloor`, FB pub, tampered word and negated on-curve `W` pairing fail) |
+| `t1 rows: 52 diff, 22 golden, 4 abi, 9 ir, 4 locals, 0 mismatches` | the host rows of `domain/t1.lang` (`test/ir/t1-rows.txt`, 91 rows, 1526 pages, 42/64 helpers): two builds give the same bytes, and the module exports `memory`. Covers `sdExpandT1` (RFC 8439, 36 Wasm locals), `gsAmendT1` (`slot 7597 out 1 err 1`, 86 Wasm locals, 46703 heap words, certificate and untrusted `Params` golden rows), `settleT1` (`slot 29253 out 1 err 1`, 9668 Wasm locals, 12446967 heap words, 9 cheap D rejects, 8 full-verify G rows) and `govStepT1` (`slot 31558 out 2 err 1`, 9671 Wasm locals, 12457782 heap words, 23 pinned-want D rows, 3 bound/tag G rows, 4 full-verify fill G rows including `fiNext` above `ssAt` with `ssNext != ssCur`). When a D row carries a non-empty want (Q-S9d-U5-1 (a)), `hostrows` checks eval (and thus Node) against that want as well |
 | `slot rows: 59 diff, 21 golden, 9 abi, 5 ir, 2 locals, 0 mismatches` | the same checks for `test/ir/slot.lang` (20 host-form entries, `test/ir/slot-rows.txt`): D rows for each entry, with full lists of 1024 cells for `pSpent` and `pBkCan`; `pShare` (`slot 5723 out 1 err 1`) nested `WLL`/`WL` rows (0/1/2 cells, outer 44/45, inner 64/65, partial chunks); G rows for RFC 8439 sections 2.3.2 and 2.4.2, the 128-bit `decayTest` and the one-word `Amount` bound; an ir row for a `reset` loop; locals rows `ccBlockT1` 38 and `pBkCan` 36 |
 | `kernel rows: 38 diff, 13 golden, 7 abi, 7 ir, 2 locals, 0 mismatches` | the host rows of `test/ir/kernel.lang` (`test/ir/kernel-rows.txt`, 16 entries, 4 KiB scratch, 1 page): `feMulC`, `ptMulC`, `poseidon2C`, `schnorrCheckC` (including non-canonical `s + r`), closed-modulus `feMul`/`feAdd`/`feSub` helpers, `word_to_fr` (`natToFr`, `amToFr`, `htToFr`) and `kKeyEqFold` (`keyEq` flag-helper heap restore) |
 | `pairing rows: 14 diff, 4 golden, 2 abi, 2 ir, 1 locals, 0 mismatches` | the host rows of `test/ir/pairing.lang` (`test/ir/pairing-rows.txt`, 3 entries, 64 KiB scratch, 2 pages): `pairingCheckC` on empty, 1-, 2- and 4-pair lists, EIP-197 vectors, off-curve G1/G2 and non-subgroup G2 (`pfQBad`, including `(inf, pfQBad)`) |
@@ -381,3 +435,8 @@ status 2, and `mem:B:N` reads N words at byte B on status 0.
 - `langc eval` refuses an `Amount` or `Height` argument from 257 to
   2^32 - 1 with `EVAL_ARGS`, and a batch stops at that line. A host
   row in that range is a golden row, not a D row.
+- `govStepT1` keeps the `LIST_BOUNDS` cap of 1024 entries on `Accts` and
+  1024 entries on `Spent` (Q-S9d-3 (a)). It returns status 1 if either
+  input count exceeds its cap. Each settled fill adds four `Accts` rows
+  and one `Spent` row, so the `Accts` cap allows up to 256 fills before
+  accounting for deposits or withdrawals.

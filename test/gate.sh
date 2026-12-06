@@ -665,7 +665,9 @@ echo "differential: $cases cases, $mismatches mismatches"
 
 # S9a hostrows LABEL PROG ROWS: deterministic build, memory export check, and
 # D/G/E/I/L rows. D rows batch-evaluate with `langc --kit eval PROG -`
-# (Q-S9a-2 (a)) and compare against Liftoff-only Node (Q-S9a-3 (a)).
+# (Q-S9a-2 (a)) and compare against Liftoff-only Node (Q-S9a-3 (a)). When a D
+# row has a non-empty want (S9d, Q-S9d-U5-1 (a)), eval (and thus Node) must
+# match it too.
 hostrows() {
   label=$1
   prog=$2
@@ -690,6 +692,7 @@ hostrows() {
   build/langc --kit abi "$prog" >"$tmp/$label.abi" 2>/dev/null || echo "abi-fail" >"$tmp/$label.abi"
   wasm-objdump -d "$w" >"$tmp/$label.dis" 2>/dev/null || echo "objdump-fail" >"$tmp/$label.dis"
   : >"$tmp/$label-dcalls.txt"
+  : >"$tmp/$label-dpin.txt"
   : >"$tmp/$label-eval.in"
   : >"$tmp/$label-gcalls.txt"
   : >"$tmp/$label-gwant.txt"
@@ -700,6 +703,7 @@ hostrows() {
       D)
         hd=$((hd + 1))
         echo "$call" >>"$tmp/$label-dcalls.txt"
+        printf '%s\n' "$want" >>"$tmp/$label-dpin.txt"
         echo "$call" | awk '{
           out = ""
           for (i = 1; i <= NF; i++) {
@@ -759,6 +763,9 @@ hostrows() {
       if [ "$got_d" -ne "$hd" ]; then
         echo "D|linecount|want $hd got $got_d" >>"$tmp/$label-bad.txt"
         deval_ok=0
+      else
+        paste -d '|' "$tmp/$label-dcalls.txt" "$tmp/$label-dpin.txt" "$tmp/$label-dwant.txt" |
+          awk -F '|' '$2 != "" && $2 != $3 { print "D-want|" substr($1, 1, 60) "|want " $2 " eval " $3 }' >>"$tmp/$label-bad.txt"
       fi
     fi
   fi

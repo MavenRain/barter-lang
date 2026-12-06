@@ -27,3 +27,8 @@ def settleT1 : Params -> Book -> Intent -> Quote -> Certificate -> Height -> Fe 
             (fun (o : Outcome) => accept (Sum Unit Unit)
               (elim (fun (u : Outcome) => Sum Unit Unit)
                 (fun (x : Transfer) (y : Transfer) => inr unit) (inl unit) o)))))
+-- govStepT1 runs one replay step on GovState and Entry. The slots hold
+-- ssCur, ssNext, ssAt, ssBook and the Entry from byte 192. Out word 0 is
+-- soNext, out word 1 is soPaid, or out word 0 is the Reason on reject.
+def govStepT1 : GovState -> Entry -> Verdict StepOut :=
+  fun (s : GovState) (e : Entry) => govStepOut s e
