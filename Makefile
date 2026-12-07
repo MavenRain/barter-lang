@@ -11,17 +11,21 @@ SRC = src/main.c $(FRONT) $(TARGET)
 FRONT_TOOL = test/fronttool.c $(filter-out src/front/front.c src/front/lower.c,$(FRONT))
 PATH_TOOL = test/pathtool.c $(filter-out src/front/front.c src/front/lower.c,$(FRONT))
 NOTRAP_TOOL = test/notraptool.c
+BARTERD_SRC = src/barterd/wasm_interp.c src/barterd/log.c src/barterd/replay.c src/barterd/price.c src/barterd/main.c
+BARTERD_TOOL = test/barterdtool.c src/barterd/wasm_interp.c src/barterd/log.c src/barterd/replay.c
+PRICE_TOOL = test/pricetool.c src/barterd/price.c src/barterd/log.c src/barterd/replay.c
+BARTERD_HDR = src/wasmop.h $(wildcard src/barterd/*.h)
 # The crypto layer (S8b): the C oracle of test/cryptotool.c. langc does not
 # link it; only build/cryptotool does. test/eip197.h holds the EIP-197
 # pairing vectors of the oracle (S8c).
 CRYPTO = src/crypto/u256.c src/crypto/bn254.c src/crypto/keccak.c src/crypto/poseidon.c src/crypto/pairing.c
 CRYPTO_TOOL = test/cryptotool.c $(CRYPTO)
 CRYPTO_DATA = test/eip197.h
-HEADERS = $(wildcard src/*.h src/front/*.h src/crypto/*.h)
+HEADERS = $(wildcard src/*.h src/front/*.h src/crypto/*.h src/barterd/*.h)
 
 .PHONY: build check check-clang clean
 
-build: build/langc build/fronttool build/pathtool build/notraptool build/cryptotool build/poseidongen build/pairinggen
+build: build/langc build/fronttool build/pathtool build/notraptool build/barterd build/barterdtool build/pricetool build/cryptotool build/poseidongen build/pairinggen
 
 build/domain.c: domain/domain.lang gen/embed.c
 	mkdir -p build
@@ -41,6 +45,18 @@ build/pathtool: $(PATH_TOOL) $(HEADERS)
 build/notraptool: $(NOTRAP_TOOL) $(HEADERS)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o build/notraptool $(NOTRAP_TOOL)
+
+build/barterd: $(BARTERD_SRC) $(BARTERD_HDR)
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o build/barterd $(BARTERD_SRC)
+
+build/barterdtool: $(BARTERD_TOOL) $(BARTERD_HDR)
+	@mkdir -p build
+	$(TCC) $(CFLAGS) -o build/barterdtool $(BARTERD_TOOL)
+
+build/pricetool: $(PRICE_TOOL) $(BARTERD_HDR)
+	@mkdir -p build
+	$(TCC) $(CFLAGS) -o build/pricetool $(PRICE_TOOL)
 
 build/cryptotool: $(CRYPTO_TOOL) $(CRYPTO_DATA) $(HEADERS)
 	mkdir -p build
@@ -63,9 +79,12 @@ check-clang: build/domain.c
 	$(CC) $(CLANG_FLAGS) $(FRONT_TOOL)
 	$(CC) $(CLANG_FLAGS) $(PATH_TOOL)
 	$(CC) $(CLANG_FLAGS) $(NOTRAP_TOOL)
+	$(CC) $(CLANG_FLAGS) $(BARTERD_SRC)
+	$(CC) $(CLANG_FLAGS) $(BARTERD_TOOL)
+	$(CC) $(CLANG_FLAGS) $(PRICE_TOOL)
 	$(CC) $(CLANG_FLAGS) $(CRYPTO_TOOL)
 
-check: build/langc build/fronttool build/pathtool build/notraptool build/cryptotool build/poseidongen build/pairinggen check-clang
+check: build/langc build/fronttool build/pathtool build/notraptool build/barterd build/barterdtool build/pricetool build/cryptotool build/poseidongen build/pairinggen check-clang
 	sh test/gate.sh
 	sh test/review.sh
 	build/fronttool

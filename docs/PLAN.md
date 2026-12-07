@@ -276,6 +276,16 @@ part 2, second commit).
 | 2026-12-05 | Q-S9d-5 "(a) Step core in domain.lang (Recommended)": define `StepOut`, `stNext`, `stPaid` and `govStepOut` in `domain/domain.lang` section 7 so the lockstep model calls the exact T1 function; `govStepT1` in `domain/t1.lang` is a one-line wrapper. | USER, S9d |
 | 2026-12-05 | Q-S9d-U5-1 "(a) Check non-empty D-row wants and add fiNext (Recommended)": update `test/gate.sh` `hostrows` to also check a D row against its want when the want is not empty; fill the 23 `govStepT1` D-row wants from design wants (older D rows keep an empty want) and add `fiNext` (G row `0 1 1`, fill above `ssAt` whose certificate is valid only under `ssNext`; 90 to 91 rows), killing `m1c`, `m2`, `m3` and `m7` in gate form. | USER, S9d |
 | 2026-12-05 | Q-S9d-U5-2 "(a) Grant full sequential test/gate.sh (Recommended)": run the full `test/gate.sh` sequentially including the 11 older pre-S9d `examples/spend.lang` rows of `test/eval/expect.txt` that exceed 4 GiB RSS in eval (one process at a time, bounded by the 5 GiB eval arena), matching S9c close practice. | USER, S9d |
+| 2026-12-06 | Q-S10-1 "(a) Port pontoon-lang wasm_interp (Recommended)": port `wasm_interp.{h,c}` from the committed `5fec518` blob (same 37 opcodes as `src/wasmop.h`, decode once, step limit, bounds checks, u64 host API) into `src/barterd/`. | USER, S10 |
+| 2026-12-06 | Q-S10-2 "(a) Text log format (Recommended)": use ASCII LF-terminated text logs with sparse `OFF:W,W,...` slot-image groups per record (`barter-log 1 <ABI>`, `genesis`, `fill|amend|deposit|withdraw`), so C needs no domain field layout knowledge. | USER, S10 |
+| 2026-12-06 | Q-S10-3 "(a) Loopback barterd serve plus one-shot barterd price (Recommended)": `barterd serve --port P` binds `127.0.0.1` only, keeps replay state in memory, polls appended complete lines before each answer, and shares its code path with one-shot `barterd price`. | USER, S10 |
+| 2026-12-06 | Q-S10-4 "(a) Price answer returns H, AT, ssCur and ssNext (Recommended)": reply `price H AT C0 C1 C2 N0 N1 N2` (or latched `error CODE`) so S16 can rule OI-18 with no `barterd` change. | USER, S10 |
+| 2026-12-06 | Q-S10-5 "(a) Genesis Params on line 2 of the log (Recommended)": read genesis `Params` from the `genesis` line of the log and judge it with the all-zero deposit probe at height 0. | USER, S10 |
+| 2026-12-06 | Q-S10-6 "(a) Hand-written layout.h with ABI pin (Recommended)": pin `LAYOUT_ABI_LINE` in `src/barterd/layout.h` and verify it in `test/gate.sh` against `langc --kit abi domain/t1.lang` (zero edits to `src/front/*`, `src/wasm.c`, `src/wasmop.h`). | USER, S10 |
+| 2026-12-06 | Q-S10-7 "(a) Full barterd call gate coverage under 1800 s threshold (Recommended)": run ALL 297 D and G host rows and ALL 1846 grid differential rows under `barterd call` in `test/gate.sh` (measured added wall about 90 s, below the 1800 s cap). | USER, S10 |
+| 2026-12-06 | Q-S10-U5-1 (D-U5-1) "(a) Keep pinned dump cells in test/barterd/expect.txt (Recommended)": compare `barterd replay --dump 0:25105` against the 497 pinned nonzero `cell` lines in `test/barterd/expect.txt` across 3 dump blocks (`replayRow.log`, `replaySame.log`, `stepFresh.log`), verified against guest lockstep eval and `test/eval/expect.txt`. | USER, S10 |
+| 2026-12-06 | Q-S10-U5-2 (D-U5-2) "(a) Keep S10 and Q-* tags in gate and review comments (Recommended)": keep the `S10`, `Q-S10-6 (a)`, `Q-S10-7 (a)` and `Q-S0-17 (b)` tags in the new comments of `test/gate.sh` and `test/review.sh`, matching existing `S9a` to `S9d` comments. | USER, S10 |
+| 2026-12-06 | Q-S10-U6-1 "(a) Grant full sequential make check (Recommended)": run the full `make check` (`test/gate.sh` with all 193 `test/eval/expect.txt` rows, including the 11 pre-S9d over-cap `examples/spend.lang` rows, sequentially inside the 5 GiB eval arena), matching S9d close practice Q-S9d-U5-2. | USER, S10 |
 
 The seed is `bin/new-lang.sh barter-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -1254,6 +1264,62 @@ RULED (a) (Recommended): grant running the full `test/gate.sh` sequentially
 with all 193 `test/eval/expect.txt` rows (one process at a time, bounded by
 the 5 GiB eval arena), matching S9c close practice.
 
+### 1.15 Questions for the USER (S10)
+
+S10 builds `barterd` in replay mode (section 12): a C99 WebAssembly
+interpreter with zero crypto code (Q-S0-17 (b), Q-S0-19 (a)), log
+replay of `govStepT1`, and the loopback price server for `langc serve`
+(Q-S1-7 (a)). All seven S10 design questions and all three gate and close
+questions were ruled (a) on 2026-12-06.
+
+Q-S10-1 Interpreter source. RULED (a) (Recommended): port `wasm_interp.{h,c}`
+from the committed `5fec518` pontoon-lang blob into `src/barterd/`: exact
+37-opcode subset of `src/wasmop.h`, decode once, step limit, bounds checks,
+and the u64 host API.
+
+Q-S10-2 Log format. RULED (a) (Recommended): ASCII LF-terminated text logs
+with header `barter-log 1 <ABI>`, `genesis`, and `fill|amend|deposit|withdraw`
+records carrying sparse `OFF:W,W,...` slot-image groups so C needs no
+domain field knowledge.
+
+Q-S10-3 Price link between `langc serve` and `barterd`. RULED (a)
+(Recommended): `barterd serve --port P` on `127.0.0.1` only (one `price` +
+LF request per connection, 64-byte max, 2 s timeout, stateful append-only log
+polling), sharing its implementation with one-shot `barterd price`.
+
+Q-S10-4 Content of the price answer. RULED (a) (Recommended): `price H AT
+C0 C1 C2 N0 N1 N2` (last accepted height, `ssAt`, `ssCur` prices and
+`ssNext` prices) or latched `error CODE`, so S16 can rule OI-18 without
+changing `barterd`.
+
+Q-S10-5 Genesis `Params` source. RULED (a) (Recommended): line 2 (`genesis`)
+of the log file, judged by the all-zero deposit probe at height 0.
+
+Q-S10-6 Slot constants of the host. RULED (a) (Recommended): hand-written
+`src/barterd/layout.h` pinning `LAYOUT_ABI_LINE`, checked by `test/gate.sh`
+against `langc --kit abi domain/t1.lang` with zero compiler edits.
+
+Q-S10-7 Gate coverage of `barterd call` differential rows. RULED (a)
+(Recommended): run ALL 297 D and G host rows and ALL 1846 grid differential
+rows under `barterd call` in `test/gate.sh` because measured added wall is
+about 90 s (below the 1800 s threshold).
+
+Q-S10-U5-1 (D-U5-1) Replay `--dump` verification in `test/gate.sh`. RULED (a)
+(Recommended): keep the 497 pinned nonzero `cell` lines across 3 `0:25105`
+dumps in `test/barterd/expect.txt` (`replayRow.log`, `replaySame.log`,
+`stepFresh.log`), verified against live guest lockstep eval and
+`test/eval/expect.txt`.
+
+Q-S10-U5-2 (D-U5-2) Slice and ruling tags in new gate and review comments.
+RULED (a) (Recommended): keep `S10`, `Q-S10-6 (a)`, `Q-S10-7 (a)` and
+`Q-S0-17 (b)` in the new comments of `test/gate.sh` and `test/review.sh`,
+matching existing `S9a` to `S9d` comments.
+
+Q-S10-U6-1 Full gate run with the 11 pre-S9d over-cap `spend` eval rows.
+RULED (a) (Recommended): run full sequential `make check` (`test/gate.sh`
+with all 193 `test/eval/expect.txt` rows, one process at a time, bounded by
+the 5 GiB eval arena), matching S9d close practice Q-S9d-U5-2.
+
 ## 2. The reading of R0: no runtime error
 
 R0 says that langc accepts no program that can lead to a runtime error.
@@ -2044,8 +2110,8 @@ gate; logs that are kept come from a serial run.
 | S9c1 | T1 lowering part 3a (Q-S9-2 (a), Q-S9c-1 to Q-S9c-8 (a), Q-S9c-3r (a), Q-S9c-u3b-1 (a), Q-S9c-u3b-2 (a)): one-level bounded nested list slots (`WL` 64, `WLL` 44, `Share` slot 5723 words / `L` bound 22, OI-24), two loop shapes in `lower.c` (`IR_STMT_PUT`, shape T tail folds in `LOOP_DEFS`, shape N two-pass up-walk folds in `LOOP_N_DEFS`, `SEAL_MAX` 64 with 52/64 used, `LOOP_BOUNDS` `FeL` 512 / `PtL` 128), shared `IR_STMT_CALL` helpers (`feMul`, `ptMadd`, `ptDbl`, `keccakF`), and `test/ir/honk.lang` (`honk.wasm` 1407161 B / 129 pages, 25 entries, 36/64 helpers; 706405 B / 50 pages before `hScGo` vs 6148247 B before U4 helpers; `slot.wasm` 66263 B / 9 pages; `kernel.wasm` 213136 B / 1 page; gate: 10 IR refusals, 12 IR lowerings, 50 valid Wasm modules, 1846 differential, 35 t1 / 96 slot / 67 kernel / 23 pairing / 157 honk rows, 4/4 mutants killed and 2 negative refusal proofs passed) | DONE (2026-12-04) |
 | S9c2 | T1 lowering part 3b (Q-S9-2 (a), Q-S9c-1 (a), Q-S9c-2 (a), Q-S9c-5 to Q-S9c-8 (a)): `settleT1` in `domain/t1.lang` (`slot 29253 out 1 err 1`, 9668 Wasm locals, 1358032 B body, 64 KiB scratch tier) and full `zkVrf` lowering (`t1.wasm` 2438226 B / 1524 pages / 42/64 helpers / 83 funcs; gate: 57 t1 rows (29 D, 15 G, 3 E, 7 I, 3 L, 0 mismatches), 0 failures; 8/8 S9c2 mutants killed (7 row kills + `m4` check kill), 12/12 total S9c mutants killed across S9c1 and S9c2) | DONE (2026-12-04) |
 | S9d | T1 lowering part 4 (Q-S9-2 (a), Q-S9-3 (a), Q-S9d-1 to Q-S9d-5 (a), Q-S9d-U5-1 (a), Q-S9d-U5-2 (a)): `StepOut`, `stNext`, `stPaid`, `govStepOut`, `vdMap` and lockstep host model (`HParams`, `HState`, `hpForget`, `hsForget`, `hsApply`, `lsGo`) in `domain/domain.lang`; `govStepT1` in `domain/t1.lang` (`slot 31558 out 2 err 1`, 9671 Wasm locals, 1379064 B body; `t1.wasm` 3817310 B / 1526 pages / 42/64 helpers / 52/64 sealed defs / 84 funcs; zero compiler C changes and zero new opcodes in `src/wasmop.h`); `test/gate.sh` `hostrows` checks non-empty D-row wants; 91 `t1` rows (52 D with 23 pinned `govStepT1` wants, 22 G including `fiNext`, 4 E, 9 I, 4 L, 0 mismatches), 193 `expect.txt` evals (+9 lockstep rows in `examples/params.lang` and `examples/spend.lang`), `gate: 0 failures`; all mutants `m1`..`m10` (including `m1a`, `m1b`, `m1c`) killed in both design and gate forms (`m0` PASS) | DONE (2026-12-05) |
-| S10 | `barterd` replay mode: the C99 interpreter (Q-S0-19 (a)), the ledger replay, the price answer to `langc serve` (Q-S1-7 (a)); no crypto code (Q-S0-17 (b)) | |
-| S11 | T5 JSON report | |
+| S10 | `barterd` replay mode (Q-S0-17 (b), Q-S0-19 (a), Q-S1-7 (a), Q-S10-1 to Q-S10-7 (a), Q-S10-U5-1 (a), Q-S10-U5-2 (a), Q-S10-U6-1 (a)): C99 37-opcode Wasm interpreter and replay host `build/barterd` (`src/barterd/`: `check`, `call`, `replay`, `price`, loopback `serve`), zero crypto code and zero edits to `src/wasmop.h`, `src/wasm.c`, `src/front/*`; `test/barterdtool.c` (56/56 pass), `test/pricetool.c` (Mode A 30/30, Mode B 27/27 pass), `test/barterd/` (6 replay logs, 5 price logs, `expect.txt` with 497 pinned nonzero cells across 3 `0:25105` dumps); gate checks 50 `barterd check` modules, 1846 `barterd differential` cases, 297 `barterd` host rows, ABI pin, 6 replay logs, 5 lockstep verdicts, `--limit 1000` halt and static no-crypto isolation (`gate: 0 failures`); all 13 mutants `m1`..`m13` killed on named rows (`m0` PASS) | DONE (2026-12-06) |
+| S11 | T5 JSON report | NEXT |
 | S12 | T2 relation export (Q-S0-6 (a), Q-S0-14 (a)) and the TFHE share relation (Q-S1-1 (a)) | |
 | S13 | T3 FHE circuit, the depth bound, the share checks (Q-S1-1 (a), OI-14) | |
 | S14 | T4 Bristol circuits for WRK (Q-S0-16 (a)) | |

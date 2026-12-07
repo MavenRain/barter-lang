@@ -598,6 +598,9 @@ echo "spine evals: $spineevals checked"
 wasms=0
 cases=0
 mismatches=0
+bchecks=0
+bcases=0
+bmismatches=0
 difkit() {
   case "$1" in
     test/ir/* | domain/t1.lang) echo --kit ;;
@@ -614,6 +617,15 @@ for f in examples/*.lang test/ir/natops.lang test/ir/block.lang test/ir/proof-tr
     fail=$((fail + 1))
     continue
   fi
+  # S10: `barterd check` must accept each valid gate module: exit 0 and a
+  # line that starts with `ok`.
+  bstatus=0
+  bout=$(build/barterd check "$w" 2>"$tmp/b.err") || bstatus=$?
+  bchecks=$((bchecks + 1))
+  case "$bstatus:$bout" in
+    "0:ok" | "0:ok "*) ;;
+    *) echo "FAIL barterd check $f: exit $bstatus: $bout $(head -n 1 "$tmp/b.err")"; fail=$((fail + 1)) ;;
+  esac
   # S9a: memnohost, slot and domain/t1.lang skip grid.awk; slot and
   # domain/t1.lang run hostrows below. S9b: the 6 kernel modules skip
   # grid.awk; kernel.lang and pairing.lang run hostrows below.
@@ -659,9 +671,26 @@ for f in examples/*.lang test/ir/natops.lang test/ir/block.lang test/ir/proof-tr
   traps=$(cat "$tmp/want.txt" "$tmp/got.txt" | rg -c -x -F trap || echo 0)
   traps=${traps:-0}
   [ "$traps" -eq 0 ] || { echo "FAIL trap $f: $traps trap lines (R0)"; fail=$((fail + 1)); }
+  # S10 (Q-S10-7 (a)): the same cases run under `barterd call`. Each barterd
+  # line must be the eval line and the Node line.
+  if [ -s "$tmp/cases.txt" ]; then
+    bstatus=0
+    build/barterd call "$w" - <"$tmp/cases.txt" >"$tmp/bgot.txt" 2>"$tmp/b.err" || bstatus=$?
+    paste -d '|' "$tmp/cases.txt" "$tmp/want.txt" "$tmp/got.txt" "$tmp/bgot.txt" | awk -F '|' '$4 == "" || $2 != $4 || $3 != $4' >"$tmp/bbad.txt"
+    bbad=$(rg -c '.' "$tmp/bbad.txt" || echo 0)
+    bbad=${bbad:-0}
+    [ "$(wc -l <"$tmp/bgot.txt" | tr -d ' ')" -eq "${nc:-0}" ] || bbad=$((bbad + 1))
+    bcases=$((bcases + ${nc:-0}))
+    bmismatches=$((bmismatches + bbad))
+    [ "$bstatus" -eq 0 ] && [ "$bbad" -eq 0 ] ||
+      { echo "FAIL barterd differential $f: exit $bstatus, $bbad mismatches, first $(head -n 1 "$tmp/bbad.txt") $(head -n 1 "$tmp/b.err")"; fail=$((fail + 1)); }
+  fi
 done
 echo "wasm: $wasms modules valid"
 echo "differential: $cases cases, $mismatches mismatches"
+echo "barterd check: $bchecks modules checked"
+echo "barterd differential: $bcases cases, $bmismatches mismatches"
+[ "$bcases" -eq "$cases" ] || { echo "FAIL barterd differential: $bcases cases, want $cases"; fail=$((fail + 1)); }
 
 # S9a hostrows LABEL PROG ROWS: deterministic build, memory export check, and
 # D/G/E/I/L rows. D rows batch-evaluate with `langc --kit eval PROG -`
@@ -788,6 +817,27 @@ hostrows() {
       [ "$traps" -eq 0 ] || { echo "FAIL $label trap: $traps trap lines (R0)"; fail=$((fail + 1)); }
     fi
   fi
+  # S10 (Q-S10-7 (a)): each D row and each G row also runs under `barterd
+  # call`. Each barterd line must be the Node line and the want.
+  hb_rows=0
+  hb_bad=0
+  if [ -s "$tmp/$label-calls.txt" ]; then
+    hb_rows=$(wc -l <"$tmp/$label-calls.txt" | tr -d ' ')
+    hb_d=$hd
+    [ "$deval_ok" -eq 1 ] || hb_d=0
+    hb_status=0
+    build/barterd call "$w" - <"$tmp/$label-calls.txt" >"$tmp/$label-bgot.txt" 2>"$tmp/b.err" || hb_status=$?
+    [ -f "$tmp/$label-got.txt" ] || : >"$tmp/$label-got.txt"
+    paste -d '|' "$tmp/$label-calls.txt" "$tmp/$label-want.txt" "$tmp/$label-got.txt" "$tmp/$label-bgot.txt" |
+      awk -F '|' -v d="$hb_d" '$4 == "" || $2 != $4 || $3 != $4 {
+        print (NR <= d ? "D row " NR : "G row " (NR - d)) "|" substr($1, 1, 60) "|want " substr($2, 1, 40) " node " substr($3, 1, 40) " barterd " substr($4, 1, 40) }' >"$tmp/$label-bbad.txt"
+    hb_bad=$(rg -c '.' "$tmp/$label-bbad.txt" || echo 0)
+    hb_bad=${hb_bad:-0}
+    [ "$(wc -l <"$tmp/$label-bgot.txt" | tr -d ' ')" -eq "$hb_rows" ] || hb_bad=$((hb_bad + 1))
+    [ "$hb_status" -eq 0 ] && [ "$hb_bad" -eq 0 ] ||
+      { echo "FAIL $label barterd rows: exit $hb_status, $hb_bad mismatches, first $(head -n 1 "$tmp/$label-bbad.txt") $(head -n 1 "$tmp/b.err")"; fail=$((fail + 1)); }
+  fi
+  echo "$label barterd rows: $hb_rows run, $hb_bad mismatches"
   hbad=$(rg -c '.' "$tmp/$label-bad.txt" || echo 0)
   hbad=${hbad:-0}
   [ "$hbad" -eq 0 ] || { echo "FAIL $label rows: $hbad mismatches, first $(head -n 1 "$tmp/$label-bad.txt" | cut -c 1-160)"; fail=$((fail + 1)); }
@@ -816,6 +866,133 @@ got=$(node --liftoff-only --wasm-lazy-compilation test/run-wasm.mjs "$tmp/entrie
 build/langc $(kit examples/kit.txt crypto.lang) build examples/crypto.lang -o "$tmp/crypto.wasm" 2>/dev/null || true
 got=$(node --liftoff-only --wasm-lazy-compilation test/run-wasm.mjs "$tmp/crypto.wasm" weq 4294967297 1 2>&1) || true
 [ "$got" = "1" ] || { echo "FAIL wasm weq 4294967297 1: want 1, got $got"; fail=$((fail + 1)); }
+
+# The replay host (S10): build/barterd runs the module of domain/t1.lang
+# with no JavaScript. The rows below use $tmp/t1.wasm of the Wasm block.
+# barterd abi (Q-S10-6 (a)): LAYOUT_ABI_LINE of src/barterd/layout.h must be
+# the govStepT1 line of `langc --kit abi domain/t1.lang`.
+bd_want=$(build/langc --kit abi domain/t1.lang 2>/dev/null | awk '$1 == "govStepT1"')
+bd_got=$(awk -F '"' '$1 == "#define LAYOUT_ABI_LINE " { print $2 }' src/barterd/layout.h)
+if [ -n "$bd_want" ] && [ "$bd_got" = "$bd_want" ]; then
+  echo "barterd abi: 1 checked"
+else
+  echo "FAIL barterd abi: layout.h has '$bd_got', langc abi has '$bd_want'"
+  fail=$((fail + 1))
+fi
+# bd_tool NAME WANT [ARGS]: build/NAME ARGS must exit 0 and print the last
+# line `NAME: WANT pass, 0 fail`. A lost row or a new row is a FAIL.
+bd_tool() {
+  bdt_name=$1
+  bdt_want=$2
+  shift 2
+  bdt_status=0
+  "build/$bdt_name" "$@" >"$tmp/bd-tool.txt" 2>"$tmp/b.err" || bdt_status=$?
+  bdt_last=$(tail -n 1 "$tmp/bd-tool.txt")
+  if [ "$bdt_status" -eq 0 ] && [ "$bdt_last" = "$bdt_name: $bdt_want pass, 0 fail" ]; then
+    echo "$bdt_last"
+  else
+    echo "FAIL $bdt_name: want $bdt_want pass, got exit $bdt_status: $bdt_last: $(rg -v '^ *ok ' "$tmp/bd-tool.txt" | head -n 6 | tr '\n' ';' | cut -c 1-400)"
+    fail=$((fail + 1))
+  fi
+}
+# barterd bad module, barterd rules and barterd log (C, test/barterdtool.c).
+bd_tool barterdtool 56
+# barterd replay: test/barterd/expect.txt gives the exit status and the
+# stdout lines of `barterd replay` for each fixture log (the grammar is in
+# the file). Each log of test/barterd must have a row. A row with a `dump`
+# line runs with `--dump`: the nonzero words of the dump line must be the
+# `cell` lines of the row, and the dump must have the full word count.
+bd_rows=0
+bd_dumps=0
+bd_log=""
+bd_rc=0
+bd_dump=""
+while IFS= read -r bd_line; do
+  case "$bd_line" in
+    "row "*)
+      set -- $bd_line
+      bd_log=$2
+      bd_rc=$3
+      bd_dump=""
+      : >"$tmp/bd-want.txt"
+      : >"$tmp/bd-cells.txt"
+      ;;
+    "line "*) printf '%s\n' "${bd_line#line }" >>"$tmp/bd-want.txt" ;;
+    "dump "*) bd_dump=${bd_line#dump } ;;
+    "cell "*) printf '%s\n' "${bd_line#cell }" >>"$tmp/bd-cells.txt" ;;
+    end)
+      bd_rows=$((bd_rows + 1))
+      bd_status=0
+      build/barterd replay ${bd_dump:+--dump "$bd_dump"} "$tmp/t1.wasm" "test/barterd/$bd_log" >"$tmp/bd-out.txt" 2>"$tmp/b.err" || bd_status=$?
+      awk '$1 != "dump"' "$tmp/bd-out.txt" >"$tmp/bd-$bd_log.txt"
+      if [ "$bd_status" -ne "$bd_rc" ] || ! cmp -s "$tmp/bd-want.txt" "$tmp/bd-$bd_log.txt"; then
+        echo "FAIL barterd replay $bd_log: want exit $bd_rc, got exit $bd_status, first bad line: $(paste -d '|' "$tmp/bd-want.txt" "$tmp/bd-$bd_log.txt" | awk -F '|' '$1 != $2 { print "want " $1 ", got " $2; exit }') $(head -n 1 "$tmp/b.err")"
+        fail=$((fail + 1))
+      fi
+      if [ -n "$bd_dump" ]; then
+        bd_dumps=$((bd_dumps + 1))
+        awk -v d="$bd_dump" '$1 == "dump" && $2 == d {
+          split(d, a, ":")
+          if (NF != a[2] + 2) print "words", NF - 2
+          for (i = 3; i <= NF; i++) if ($i != "0") print a[1] + i - 3, $i
+        }' "$tmp/bd-out.txt" >"$tmp/bd-got-cells.txt"
+        if [ ! -s "$tmp/bd-cells.txt" ] || ! cmp -s "$tmp/bd-cells.txt" "$tmp/bd-got-cells.txt"; then
+          echo "FAIL barterd replay $bd_log dump $bd_dump: first bad cell: $(paste -d '|' "$tmp/bd-cells.txt" "$tmp/bd-got-cells.txt" | awk -F '|' '$1 != $2 { print "want " $1 ", got " $2; exit }')"
+          fail=$((fail + 1))
+        fi
+      fi
+      ;;
+    *) ;;
+  esac
+done <test/barterd/expect.txt
+[ "$bd_dumps" -eq 3 ] || { echo "FAIL barterd replay: $bd_dumps dump rows, want 3"; fail=$((fail + 1)); }
+bd_logs=$(ls test/barterd/*.log | wc -l | tr -d ' ')
+[ "$bd_rows" -eq "$bd_logs" ] || { echo "FAIL barterd replay: $bd_rows rows for $bd_logs logs"; fail=$((fail + 1)); }
+echo "barterd replay: $bd_rows logs checked, $bd_dumps dumps"
+# The lockstep verdicts: each line is `LOG FILE NAME`. The pinned guest
+# verdict of test/eval/expect.txt (the evals rows above run it) and the last
+# stdout line of the host must agree: `accept`, or `reject` and the reason.
+bd_lock=0
+while read -r bd_log bd_file bd_name; do
+  bd_lock=$((bd_lock + 1))
+  bd_guest=$(awk -v f="$bd_file" -v n="$bd_name" '$1 == f && $2 == n && $3 == "=>" { print $4 ($4 == "reject" ? " " $6 : ""); exit }' test/eval/expect.txt)
+  bd_host=$(awk '{ a = $1; b = $(NF - 1); c = $NF } END { print (a == "head" ? "accept" : (b == "reject" ? "reject " c : "other")) }' "$tmp/bd-$bd_log.txt")
+  [ -n "$bd_guest" ] && [ "$bd_guest" = "$bd_host" ] ||
+    { echo "FAIL barterd lockstep $bd_log: the guest $bd_name gives '$bd_guest', the host gives '$bd_host'"; fail=$((fail + 1)); }
+done <<'EOF'
+replayRow.log params lsReplayRow
+replayLate.log params lsReplayLate
+replaySame.log params lsReplaySame
+replayPoor.log params lsReplayPoor
+stepReused.log spend lsFillReused
+EOF
+echo "barterd lockstep verdicts: $bd_lock checked"
+# barterd price (C, test/pricetool.c). Mode A: 31 rows with a stub step.
+# Mode B: 28 rows, the price lines of `barterd price` and of a loopback
+# `barterd serve` with $tmp/t1.wasm and the logs of test/barterd/price.
+bd_tool pricetool 31
+bd_tool pricetool 28 build/barterd "$tmp/t1.wasm" test/barterd/price
+# barterd limit: 1000 steps do not complete the genesis step. The replay
+# must exit 3 and print `halt genesis limit steps`.
+bd_status=0
+bd_got=$(build/barterd replay --limit 1000 "$tmp/t1.wasm" test/barterd/replayRow.log 2>/dev/null) || bd_status=$?
+if [ "$bd_status:$bd_got" = "3:halt genesis limit steps" ]; then
+  echo "barterd limit: exit 3, limit steps"
+else
+  echo "FAIL barterd limit: want exit 3 and halt genesis limit steps, got exit $bd_status: $bd_got"
+  fail=$((fail + 1))
+fi
+# barterd no crypto (Q-S0-17 (b)): the replay host, its tools and its
+# fixtures have no include of crypto/ and no name of the fixed word list.
+# The BARTERD_ and PRICE_ lists of the Makefile name no file of src/crypto
+# or src/front.
+if rg -n -i 'crypto/|keccak|poseidon|bn254|schnorr|honk|pairing|u256' src/barterd test/barterdtool.c test/pricetool.c test/barterd >"$tmp/bd-crypto.txt" ||
+  rg -n '^(BARTERD|PRICE)_[A-Z_]* *=.*src/(crypto|front)' Makefile >>"$tmp/bd-crypto.txt"; then
+  echo "FAIL barterd no crypto: $(head -n 1 "$tmp/bd-crypto.txt" | cut -c 1-160)"
+  fail=$((fail + 1))
+else
+  echo "barterd no crypto: 4 paths and the Makefile lists checked"
+fi
 
 status=0
 build/langc 2>/dev/null || status=$?

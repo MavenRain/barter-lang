@@ -10,16 +10,56 @@ program that can have a runtime error. See `README.md` for when to use it.
 
 ## Status
 
-S0: the repo is the lang-template tcc-wasm kit with a sample domain. The
-barter-lang kernel, base types and targets are not here yet. Read
-`docs/PLAN.md` section 12 for the slices.
+Through S10: the kernel, crypto prelude, T1 Wasm target (`domain/t1.lang`
+with `govStepT1`), and the C99 replay host `build/barterd` are in place.
+Read `docs/PLAN.md` section 12 for the slice table (S11 T5 JSON report
+is next).
 
 ## Build and test
 
-- Gate: `make check` in the repo root. Run it serially when you keep the
-  log.
+- Build: `make build` builds `build/langc`, `build/barterd` and the C
+  test tools (`build/fronttool`, `build/pathtool`, `build/notraptool`,
+  `build/barterdtool`, `build/pricetool`, `build/cryptotool`,
+  `build/poseidongen`, `build/pairinggen`) with TinyCC.
+- Static check: `make check-clang` syntax-checks all C sources with
+  `cc -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only`.
+- Gate: `make check` in the repo root runs `test/gate.sh`,
+  `test/review.sh`, `build/fronttool` and `build/pathtool`. Run it
+  serially when you keep the log.
 - Tests are in C (host) and in barter-lang (guest). Do not add a node,
   Python or shell test harness.
+
+## Replay host paths and tools
+
+- `src/barterd/`: C99 37-opcode Wasm interpreter and replay host
+  (`wasm_interp.{h,c}`, `layout.h`, `log.{h,c}`, `replay.{h,c}`,
+  `price.{h,c}`, `main.c`).
+- `test/barterd/`: text replay logs (`*.log`), price fixture logs
+  (`price/*.log`) and `expect.txt`.
+- `test/barterdtool.c` -> `build/barterdtool`: 56 C tests for bad Wasm
+  modules, host replay rules and log reader refusals.
+- `test/pricetool.c` -> `build/pricetool`: 31 stub tests with no
+  arguments (Mode A) and 28 live `t1.wasm` CLI and `127.0.0.1` loopback
+  `serve` tests when invoked as
+  `build/pricetool build/barterd T1.wasm test/barterd/price` (Mode B).
+- `build/barterd`: CLI subcommands `check`, `call`, `replay`, `price`
+  and `serve`. See `docs/host/README.md` for flags, log grammar and exit
+  codes (0/1/2/3).
+
+### `test/barterd/expect.txt` grammar
+
+ASCII text with LF line endings:
+
+- `# ...` or blank line: ignored.
+- `row LOG RC`: start a row for `test/barterd/LOG` with expected exit
+  status `RC`.
+- `line TEXT`: append `TEXT` and LF to the expected stdout of the open
+  row.
+- `dump W:N`: run with `--dump W:N` (`N` decimal words of final
+  `GovState` starting at word `W`).
+- `cell I V`: require word `I` of the dump to equal `V`; every unlisted
+  word must be `0`.
+- `end`: close the open row.
 
 ## Rules for changes
 
@@ -27,6 +67,10 @@ barter-lang kernel, base types and targets are not here yet. Read
   verbatim. Do not edit them.
 - Do not add a core type or a core operation that `design/DESIGN.md` does
   not give.
+- Keep `src/barterd/`, `test/barterdtool.c`, `test/pricetool.c` and
+  `test/barterd/` free of crypto code and crypto references, and keep
+  `BARTERD_*` and `PRICE_*` Makefile lists free of `src/crypto` and
+  `src/front`.
 - A question that is not ruled stays open in `docs/PLAN.md` section 1.2.
 - Do not put a wallet address, a facilitator URL or a deploy secret in the
   repo.

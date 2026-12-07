@@ -532,3 +532,112 @@ PASS at peak 3553.2 MiB):
 | m8 | `hsApply` fill arm credits before debit on out leg | `hsFillPaidRefl` check (`PATH_END`); `hsFillPaid` raw eval differs at char 1283 | KILLED (`examples/spend.lang` check and 7 `expect.txt` rows) |
 | m9 | `hsApply` amend arm keeps `hsAt hs` | isolated `lsReplaySameLaw` check (`TYPE_MISMATCH`); `lsReplaySame` raw eval differs at char 2123 | KILLED (`examples/params.lang` check at `lsReplayRowLaw` and 29 `expect.txt` rows) |
 | m10 | `hsApply` deposit arm keeps `hsCur hs` | `lsReplayDepLaw` check (`PATH_END`); `lsReplayDep` raw eval differs at char 722 | KILLED (`examples/params.lang` check at `lsReplayDepLaw` and 29 `expect.txt` rows) |
+
+## The S10 barterd replay host (S10)
+
+Date: 2026-12-06. S10 adds the C99 WebAssembly interpreter and replay
+host `build/barterd` (`src/barterd/wasm_interp.{h,c}`, `layout.h`,
+`log.{h,c}`, `replay.{h,c}`, `price.{h,c}`, `main.c`), the C test tools
+`build/barterdtool` (`test/barterdtool.c`) and `build/pricetool`
+(`test/pricetool.c`), and the replay and price fixture logs
+(`test/barterd/*.log`, `test/barterd/expect.txt`,
+`test/barterd/price/*.log`) under Q-S0-17 (b), Q-S0-19 (a), Q-S1-7 (a),
+Q-S10-1 to Q-S10-7 (a), Q-S10-U5-1 (a), Q-S10-U5-2 (a) and Q-S10-U6-1
+(a). Zero edits to `src/wasmop.h`, `src/wasm.c` and `src/front/*`, and
+zero crypto code or crypto references in `src/barterd/`,
+`test/barterdtool.c`, `test/pricetool.c`, `test/barterd/` and the
+`BARTERD_*`/`PRICE_*` Makefile lists.
+
+`build/barterd` implements the exact 37-opcode subset of `src/wasmop.h`
+(decode once, step limit `50000000000` default, bounds checks, zero
+imports). Measured on `domain/t1.lang` (`t1.wasm` 3817310 B, 84 funcs,
+1526 pages, `max_ctrl` 77):
+
+| Row (`t1-rows.txt`) | Steps | `tcc` wall / RSS | `cc -O2` wall / RSS | Maxima (call / vstack / lstack / ctrl) |
+| --- | ---: | --- | --- | --- |
+| `sdExpandT1` G | 9731 | 0.35 s / 20.2 MB | 0.29 s / 17.3 MB | 2 / 4 / 37 / 4 |
+| `gsAmendT1` accept G | 55269923 | 0.41 s / 22.1 MB | 0.12 s / 15.3 MB | 5 / 6 / 148 / 32 |
+| `govStepT1` deposit D | 172259 | 0.07 s / 23.0 MB | 0.04 s / 15.4 MB | 3 / 5 / 9682 / 77 |
+| `govStepT1` settled fill G | 1047432681 | 6.97 s / 31.9 MB | 1.89 s / 27.4 MB | 9 / 7 / 9821 / 77 |
+
+Across all 50 gate modules and 2143 `barterd call` rows (1846 grid cases
+and 297 D+G host rows), observed maxima stay far below the interpreter
+caps: pages 1526/16384, locals 9671/50000, lstack 9821/262144, ctrl
+77/4096, call depth 9/256, vstack 7/65536, max row steps
+1047432681/50000000000. Added `barterd call` wall across all 2143 rows
+is about 90 s (below the 1800 s threshold of Q-S10-7 (a)), so all grid
+and D+G host rows run in `test/gate.sh`.
+
+Replay fixtures and lockstep (`test/barterd/`): 6 replay logs
+(`replayRow.log`, `replayLate.log`, `replaySame.log`, `replayPoor.log`,
+`stepFresh.log`, `stepReused.log`) and 5 price logs
+(`test/barterd/price/{priceGenesis,priceAmend,priceActive,priceBad,priceBadLow}.log`).
+Per Q-S10-U5-1 (a), `test/barterd/expect.txt` pins exit codes, verdict
+lines and 497 nonzero `cell` words across 3 full `GovState` dumps
+(`dump 0:25105`: 152 cells in `replayRow.log`, 152 in `replaySame.log`,
+193 in `stepFresh.log`), matching the guest lockstep states
+(`lsReplayRow`, `foldRow` in words 2311 to 4621, `lsReplaySame` and
+`hsFillPaid`), and `test/gate.sh` checks the final host verdict of 5
+logs against the pinned guest verdicts in `test/eval/expect.txt`.
+
+Per Q-S10-U6-1 (a), the full sequential gate (`make -B build`,
+`make check-clang`, `make check`: `test/gate.sh`, `test/review.sh`,
+`build/fronttool`, `build/pathtool`) runs all 193 `test/eval/expect.txt`
+rows including the 11 pre-S9d over-cap `examples/spend.lang` rows and
+passes with `gate: 0 failures`. All S9d gate rows stay unchanged, and
+the new S10 gate lines pass:
+
+- `barterd check: 50 modules checked`
+- `barterd differential: 1846 cases, 0 mismatches`
+- `t1 barterd rows: 74 run, 0 mismatches`
+- `slot barterd rows: 80 run, 0 mismatches`
+- `kernel barterd rows: 51 run, 0 mismatches`
+- `pairing barterd rows: 18 run, 0 mismatches`
+- `honk barterd rows: 74 run, 0 mismatches`
+- `barterd abi: 1 checked`
+- `barterdtool: 56 pass, 0 fail` (9 bad-module, 23 replay-rule, 24 log-reader rows)
+- `barterd replay: 6 logs checked, 3 dumps` (497 pinned nonzero cells)
+- `barterd lockstep verdicts: 5 checked`
+- `pricetool: 30 pass, 0 fail` (Mode A: in-memory and file-polling stub rows)
+- `pricetool: 27 pass, 0 fail` (Mode B: 9 `barterd price` CLI rows and 18 live `127.0.0.1` loopback `barterd serve` rows)
+- `barterd limit: exit 3, limit steps`
+- `barterd no crypto: 4 paths and the Makefile lists checked`
+
+Review, domain and path regressions pass (`test/review.sh` runs the
+source-only replay host no-crypto, Makefile list and ASCII checks before
+compiler checks).
+
+The S10 review added two price checks. The first keeps a complete
+rejection ahead of an oversized incomplete log line. The second refuses
+an oversized request that starts with `price` and LF. The price suites
+pass 31 Mode A rows and 28 Mode B rows after these fixes.
+
+## The mutants of the S10 rows (S10)
+
+Control `m0` and 13 single-patch mutants (`m1` to `m13`, patch count 1)
+each run in a fresh scratch copy of the repository (`make -B build`,
+then the actual text of `test/gate.sh` and `sh test/review.sh`, plus
+`make check-clang` on `m0`) sequentially under a fail-closed 4 GiB
+memory cap (`m0 PASS`, `m1` to `m13` all KILLED on their named rows, 0
+cap kills, peak 2050 MiB). On `m5`, clamping an out-of-range `br` label
+to the function frame is an equivalent mutant for the `br 5` fixture
+because stack underflow still rejects the module, so `m5` resolves an
+out-of-range label as label 0. On `m2`, `test/gate.sh` reports the first
+failing row (`sdExpandT1` D row 1 among 34 failing `t1` rows).
+
+| Mutant | Slice | Change | Named kill row | Observed failure | Peak |
+| --- | --- | --- | --- | --- | --- |
+| m0 | full | control (no change) | none | PASS (build 0, review 0, gate slice 0, `make check-clang` 0, 0 FAIL lines) | 2050 MiB |
+| m1 | full | `wasm_interp.c`: `i64.lt_u` runs as `le_u` | `kernel` host rows | `FAIL kernel barterd rows: exit 0, 3 mismatches, first D row 7\|kFeMulSpec ...\|want 0 1 node 0 1 barterd 0 0` | 1980 MiB |
+| m2 | full | `wasm_interp.c`: `i64.shr_u` runs as `shl` | `t1` host rows (`sdExpandT1`) | `FAIL t1 barterd rows: exit 0, 34 mismatches, first D row 1\|sdExpandT1 ...` | 1801 MiB |
+| m3 | narrow | `wasm_interp.c`: `br_table` default off by one | `replayRow.log` deposit step | `FAIL barterd replay replayRow.log: want exit 0, got exit 3, first bad line: want step 1 h 0 deposit accept next 0 paid 0, got halt genesis xcheck` | 1144 MiB |
+| m4 | narrow | `wasm_interp.c`: loader accepts import section | `barterdtool` `bad-import` | `barterdtool: 55 pass, 1 fail: FAIL bad-import: unsupported or malformed section (section length mismatch)` | 976 MiB |
+| m5 | narrow | `wasm_interp.c`: out-of-range label accepted as label 0 | `barterdtool` `bad-label` | `barterdtool: 55 pass, 1 fail: FAIL bad-label: ok ()` | 971 MiB |
+| m6 | narrow | `replay.c`: `cur' = next` when `h >= at` | `replaySame.log` dump (`ssCur`) | `FAIL barterd replay replaySame.log dump 0:25105: first bad cell: want 257 2, got 257 3` | 1413 MiB |
+| m7 | narrow | `replay.c`: fill credit and debit prepend order swapped | `stepFresh.log` dump (`Accts` head) | `FAIL barterd replay stepFresh.log dump 0:25105: first bad cell: want 4624 2498822118, got 4624 2587561327` | 924 MiB |
+| m8 | narrow | `replay.c`: amend copies 2310 words (drops `pcExport`) | `pricetool` amend rows | `pricetool: 27 pass, 3 fail: FAIL mem_amend`, `FAIL mem_active`, `FAIL file_append` (Mode A and Mode B fail) | 1194 MiB |
+| m9 | narrow | `replay.c`: `soNext` cross-check removed | `barterdtool` `xcheck-next` | `barterdtool: 55 pass, 1 fail: FAIL xcheck-next: rc 0 halt none steps 1 reason badProof` | 1069 MiB |
+| m10 | narrow | `replay.c`: book count check removed | `barterdtool` `bound-accts` | `barterdtool: 50 pass, 6 fail: FAIL bound-accts` (plus `bound-accts-fill`, `bound-spent`, `bound-full-ok`, `bound-accts-deposit`, `bound-accts-count-max`) | 1548 MiB |
+| m11 | narrow | `price.c`: `ssNext` printed in `ssCur` position | `pricetool` amend rows | `pricetool: 28 pass, 2 fail: FAIL mem_amend`, `FAIL file_append` (Mode A and Mode B fail) | 1922 MiB |
+| m12 | narrow | `log.c`: accepts final line with no LF | `barterdtool` `log-no-last-lf` and `pricetool` `mem_final_no_lf` | `FAIL log-no-last-lf: rc 0 ok line 0` and `FAIL mem_final_no_lf` | 934 MiB |
+| m13 | narrow | `main.c`: `#include "../crypto/keccak.h"` | gate `barterd no crypto` and `test/review.sh` | `FAIL barterd no crypto: src/barterd/main.c:18:#include "../crypto/keccak.h"` and review rc 1 | 1194 MiB |

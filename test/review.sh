@@ -4,6 +4,22 @@ set -eu
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/lang-review.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 
+# S10 (Q-S0-17 (b)): the replay host has no crypto code. These checks read
+# source text only, thus they run before each check that uses the build.
+if rg -n -i 'crypto/|keccak|poseidon|bn254|schnorr|honk|pairing|u256' src/barterd test/barterdtool.c test/pricetool.c test/barterd >"$tmp/found"; then
+  echo "review: the replay host has a crypto reference: $(head -n 1 "$tmp/found" | cut -c 1-160)"
+  exit 1
+fi
+if rg -n '^(BARTERD|PRICE)_[A-Z_]* *=.*src/(crypto|front)' Makefile >"$tmp/found"; then
+  echo "review: a replay host list of the Makefile names src/crypto or src/front: $(head -n 1 "$tmp/found" | cut -c 1-160)"
+  exit 1
+fi
+# The replay host, its tools and its fixtures are ASCII text.
+if rg -n '[^\x00-\x7F]' src/barterd test/barterdtool.c test/pricetool.c test/barterd >"$tmp/found"; then
+  echo "review: the replay host has a byte that is not ASCII: $(head -n 1 "$tmp/found" | cut -c 1-160)"
+  exit 1
+fi
+
 cat >"$tmp/capture.lang" <<'EOF'
 def keep : Nat -> Nat -> Nat := fun x y => x
 def value : Unit -> Nat -> Nat -> Nat := fun u y => keep y

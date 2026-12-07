@@ -12,11 +12,15 @@ These files make the language and its Wasm target:
 - the front end: `src/front/`, `src/ir.h`, `src/target.h` and
   `src/main.c`
 - the target files: `src/wasm.c` and its opcode list `src/wasmop.h`
+- the replay host: `src/barterd/` (`wasm_interp.h`, `wasm_interp.c`,
+  `layout.h`, `log.h`, `log.c`, `replay.h`, `replay.c`, `price.h`,
+  `price.c` and `main.c`)
 - the domain and its embed tool: `domain/` and `gen/`
 - the examples: `examples/`
 - the tests: `test/parse/`, `test/check/`, `test/eval/`, `test/ir/`,
-  `test/notrap/`, `test/review.sh`, `test/fronttool.c`,
-  `test/pathtool.c` and `test/notraptool.c`
+  `test/notrap/`, `test/barterd/`, `test/review.sh`, `test/fronttool.c`,
+  `test/pathtool.c`, `test/notraptool.c`, `test/barterdtool.c` and
+  `test/pricetool.c`
 - the differential files: `test/grid.awk` and `test/run-wasm.mjs`. They
   run in the S3 gate (see "Gate").
 - the build and gate files: `Makefile`, `test/gate.sh` and `PIN`
@@ -34,15 +38,22 @@ make check-clang
 ```
 
 `build` runs `tcc -run gen/embed.c` to copy `domain/domain.lang` into
-`build/domain.c`. Then it builds `build/langc` with
-`tcc -std=c99 -Wall -Werror`. The domain is part of the executable.
+`build/domain.c`. Then it builds `build/langc`, `build/barterd` and the
+test tools (`build/fronttool`, `build/pathtool`, `build/notraptool`,
+`build/barterdtool`, `build/pricetool`, `build/cryptotool`,
+`build/poseidongen` and `build/pairinggen`) with
+`tcc -std=c99 -Wall -Werror`. The domain is part of `build/langc`.
+`build/barterd`, `build/barterdtool` and `build/pricetool` link no file
+of `src/crypto/` or `src/front/`.
 `check-clang` compiles the same sources with
 `cc -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only`.
-`check` does both steps, then runs `test/gate.sh`.
+`check` does both steps, then runs `test/gate.sh`, `test/review.sh`,
+`build/fronttool` and `build/pathtool`.
 The gate needs `node`, `wasm-validate`, `wasm-objdump` and `wat2wasm` on
 the `PATH`.
 `PIN` records the tool versions of the last GREEN gate.
-The build and the gate need no network access.
+The build and the gate need no external network access (`build/pricetool`
+opens loopback `127.0.0.1` links only).
 
 ## Source language
 
@@ -344,6 +355,107 @@ Decision record: `docs/PLAN.md` sections 1 and 2.
 Only this file can declare a `family` (rule R1). `domain/README.md` tells
 how to replace the sample domain.
 
+## Replay host (`barterd`)
+
+`build/barterd` is a C99 WebAssembly interpreter and replay host (S10,
+Q-S0-19 (a), Q-S10-1 (a)). It runs compiled `t1.wasm` modules with no
+JavaScript engine.
+
+### Build and no-crypto isolation
+
+`make build` builds `build/barterd` from `src/barterd/` (`wasm_interp.c`,
+`log.c`, `replay.c`, `price.c` and `main.c`) with
+`tcc -std=c99 -Wall -Werror`, together with `build/barterdtool` and
+`build/pricetool`. `make check-clang` compiles the same sources with
+`cc -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only`.
+
+Per Q-S0-17 (b), `src/barterd/`, `test/barterdtool.c`, `test/pricetool.c`
+and `test/barterd/` contain no crypto code, no `#include` of `crypto/`
+and no crypto identifiers, and `BARTERD_*` and `PRICE_*` Makefile lists
+name no file of `src/crypto/` or `src/front/`. All cryptography runs
+inside the Wasm module on the 37-opcode interpreter of `src/wasmop.h`.
+The interpreter decodes each function body once, checks memory and stack
+bounds, refuses imports, custom section 0 and Data sections, and enforces
+a step limit (`WASM_STEP_LIMIT_DEFAULT` = 50000000000; 0 means
+unlimited). `src/barterd/layout.h` pins `LAYOUT_ABI_LINE`
+(`govStepT1 slot 31558 out 2 err 1`, Q-S10-6 (a)).
+
+### Subcommands and flags
+
+```sh
+build/barterd check MODULE.wasm
+build/barterd call [--limit N] [--stats] MODULE.wasm NAME [ARGS...]
+build/barterd call [--limit N] [--stats] MODULE.wasm -
+build/barterd replay [--limit N] [--stats] [--dump W:N] MODULE.wasm LOG
+build/barterd price [--limit N] MODULE.wasm LOG
+build/barterd serve --port P [--limit N] MODULE.wasm LOG
+```
+
+- `check`: loads and validates `MODULE.wasm` against the 37-opcode subset
+  (1 fixed memory with `min = max`, 1 mutable `i64` global, no imports,
+  no custom section 0, no Data section) and prints
+  `ok funcs=F exports=E globals=G pages=P max_ctrl=C` on stdout.
+- `call`: runs an exported entry (one call or stdin batch `-`) with the
+  token grammar of `test/run-wasm.mjs` (`at:B:W,...`, `out:N`, `err:E`,
+  `mem:B:N`, optional `w` suffix) and prints `STATUS [WORDS]` or `trap`.
+- `replay`: replays `LOG` against `govStepT1` using the Replay step
+  protocol. It prints `step K h H KIND accept next X paid Y` or
+  `step K h H KIND reject WHY` for each entry, then
+  `head H at AT accts A spent S` after accept, or `halt ...` on halt.
+- `price`: reads `LOG` once and prints one line on stdout:
+  `price H AT C0 C1 C2 N0 N1 N2` (last accepted height `H`, `ssAt` `AT`,
+  `ssCur` `prPrices` `C0..C2`, `ssNext` `prPrices` `N0..N2`, Q-S10-4 (a))
+  or `error CODE`.
+- `serve`: listens on `127.0.0.1:P` only (Q-S10-3 (a)), writes
+  `barterd: serve 127.0.0.1 P` on stderr, and handles one request per
+  connection. The client sends `price` and LF; the server reads any new
+  complete lines appended to `LOG`, replies with one `price ...` or
+  `error CODE` line, and closes. A bad request, a request over 64 bytes
+  or a 2 s timeout closes the connection with no reply. Reject, halt and
+  `io` errors stay latched (`empty` does not latch). `SIGINT` or
+  `SIGTERM` stops the loop cleanly.
+- `--limit N`: overrides the interpreter step limit. On exhaustion,
+  `call` prints `trap` and exits 3 with `limit steps` on stderr; `replay`
+  prints `halt genesis limit steps` or `halt limit steps step K` and
+  exits 3; `price` prints `error limit` and exits 3.
+- `--dump W:N` (`replay` only): prints `dump W:N w0 w1 ...` (decimal
+  words of the final `GovState` starting at word `W`, with
+  `W + N <= 25105`) after the `head` line on accept. An out-of-range
+  `W:N` is a usage error (exit 2).
+- `--stats`: prints step counts and observed maxima (`calls`, `steps`,
+  `call_depth`, `vstack`, `lstack`, `ctrl`) on stderr.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Success: `check` accepted, `call` completed, `replay` accepted, `price` printed a price line, or `serve` stopped cleanly on `SIGINT`/`SIGTERM` |
+| `1` | Refusal or domain reject: `check` refused the module, or `replay` / `price` hit a domain `Reason` reject |
+| `2` | Usage or IO error: bad arguments or `--dump` range, unreadable or missing file, shortened/replaced log (`error io`), or `serve` listen failure |
+| `3` | Halt: bad module or ABI mismatch (in `call`/`replay`/`price`/`serve`), trap, `--limit` exhaustion, bound error, unexpected status, `soNext`/`soPaid` cross-check failure, genesis probe reject, bad log, or out of memory |
+
+### Log grammar
+
+Logs are ASCII text with LF line endings (Q-S10-2 (a), Q-S10-5 (a)). No
+NUL or CR bytes are allowed. The maximum line length is 262144 bytes
+including LF, and the last line must end with LF:
+
+```text
+barter-log 1 govStepT1 slot 31558 out 2 err 1
+genesis [OFF:W,W,... ...]
+fill|amend|deposit|withdraw [OFF:W,W,... ...]
+```
+
+- Line 1 (header): version `1` and the pinned `LAYOUT_ABI_LINE`.
+- Line 2 (genesis): sparse `OFF:W,W,...` groups (decimal or `0x` hex u64
+  words) writing into the 2311-word `Params` image. Unmentioned words are
+  0; overlapping writes or out-of-range offsets are refused. `barterd`
+  validates genesis with an all-zero deposit probe at height 0 before
+  stepping entries.
+- Lines 3 and up (entries): sparse `OFF:W,W,...` groups writing into the
+  6452-word `Entry` payload image; the record name sets the tag word (`0`
+  fill, `1` amend, `2` deposit, `3` withdraw).
+
 ## Gate
 
 `make check` prints these lines when it is GREEN (`test/gate.sh`, then
@@ -385,13 +497,28 @@ how to replace the sample domain.
 | `spine evals: 10 checked` | `langc --kit eval` gives each eval of `test/ir/spine.lang` at 4 |
 | `wasm: 50 modules valid` | all examples, `test/ir/natops.lang`, `block.lang`, `proof-trap.lang`, `memnohost.lang`, `slot.lang`, `domain/t1.lang`, `ptmulc.lang`, `p2c.lang`, `scc.lang`, `pcc.lang`, `kernel.lang`, `pairing.lang` and `honk.lang` pass validation and `build/notraptool` |
 | `differential: 1846 cases, 0 mismatches` | node and `langc eval` agree on every grid case; a `trap` fails. For each module, `langc eval PROG -` gives all the expected values in one batch (Q-S9a-2 (a)). Host-form entries (`slot bytes,` in the IR) go to the host rows, not to the grid |
+| `barterd check: 50 modules checked` | `build/barterd check` validates all 50 built gate Wasm modules (exit 0 and `ok`) |
+| `barterd differential: 1846 cases, 0 mismatches` | `build/barterd call MODULE -` agrees with `langc eval` and Node on all 1846 grid cases across 40 modules (Q-S10-7 (a)) |
+| `t1 barterd rows: 74 run, 0 mismatches` | `build/barterd call` agrees with Node and pinned wants on all 52 D and 22 G rows of `domain/t1.lang` (Q-S10-7 (a)) |
 | `t1 rows: 52 diff, 22 golden, 4 abi, 9 ir, 4 locals, 0 mismatches` | the host rows of `domain/t1.lang` (`test/ir/t1-rows.txt`, 91 rows, 1526 pages, 42/64 helpers): two builds give the same bytes, and the module exports `memory`. Covers `sdExpandT1` (RFC 8439, 36 Wasm locals), `gsAmendT1` (`slot 7597 out 1 err 1`, 86 Wasm locals, 46703 heap words, certificate and untrusted `Params` golden rows), `settleT1` (`slot 29253 out 1 err 1`, 9668 Wasm locals, 12446967 heap words, 9 cheap D rejects, 8 full-verify G rows) and `govStepT1` (`slot 31558 out 2 err 1`, 9671 Wasm locals, 12457782 heap words, 23 pinned-want D rows, 3 bound/tag G rows, 4 full-verify fill G rows including `fiNext` above `ssAt` with `ssNext != ssCur`). When a D row carries a non-empty want (Q-S9d-U5-1 (a)), `hostrows` checks eval (and thus Node) against that want as well |
+| `slot barterd rows: 80 run, 0 mismatches` | `build/barterd call` agrees with Node and wants on all 59 D and 21 G rows of `test/ir/slot.lang` |
 | `slot rows: 59 diff, 21 golden, 9 abi, 5 ir, 2 locals, 0 mismatches` | the same checks for `test/ir/slot.lang` (20 host-form entries, `test/ir/slot-rows.txt`): D rows for each entry, with full lists of 1024 cells for `pSpent` and `pBkCan`; `pShare` (`slot 5723 out 1 err 1`) nested `WLL`/`WL` rows (0/1/2 cells, outer 44/45, inner 64/65, partial chunks); G rows for RFC 8439 sections 2.3.2 and 2.4.2, the 128-bit `decayTest` and the one-word `Amount` bound; an ir row for a `reset` loop; locals rows `ccBlockT1` 38 and `pBkCan` 36 |
+| `kernel barterd rows: 51 run, 0 mismatches` | `build/barterd call` agrees with Node and wants on all 38 D and 13 G rows of `test/ir/kernel.lang` |
 | `kernel rows: 38 diff, 13 golden, 7 abi, 7 ir, 2 locals, 0 mismatches` | the host rows of `test/ir/kernel.lang` (`test/ir/kernel-rows.txt`, 16 entries, 4 KiB scratch, 1 page): `feMulC`, `ptMulC`, `poseidon2C`, `schnorrCheckC` (including non-canonical `s + r`), closed-modulus `feMul`/`feAdd`/`feSub` helpers, `word_to_fr` (`natToFr`, `amToFr`, `htToFr`) and `kKeyEqFold` (`keyEq` flag-helper heap restore) |
+| `pairing barterd rows: 18 run, 0 mismatches` | `build/barterd call` agrees with Node and wants on all 14 D and 4 G rows of `test/ir/pairing.lang` |
 | `pairing rows: 14 diff, 4 golden, 2 abi, 2 ir, 1 locals, 0 mismatches` | the host rows of `test/ir/pairing.lang` (`test/ir/pairing-rows.txt`, 3 entries, 64 KiB scratch, 2 pages): `pairingCheckC` on empty, 1-, 2- and 4-pair lists, EIP-197 vectors, off-curve G1/G2 and non-subgroup G2 (`pfQBad`, including `(inf, pfQBad)`) |
+| `honk barterd rows: 74 run, 0 mismatches` | `build/barterd call` agrees with Node and wants on all 68 D and 6 G rows of `test/ir/honk.lang` |
 | `honk rows: 68 diff, 6 golden, 25 abi, 33 ir, 25 locals, 0 mismatches` | the host rows of `test/ir/honk.lang` (`test/ir/honk-rows.txt`, 25 entries, 36/64 helpers, 129 pages): shape T folds (`kcPutWl`, `kcPutWll`, `hkPtAt`, `hkMsmL`, `hkSrGo`, `hkBatGo`, `hkDropW`, `hkLastOr`, `hkShSgOf`, `hkShCtaOn`, `hkTake`, `hkLenIs`), shape N folds (`wllFes`/`wlFesOn`, `hkPtSeg`, `hkBInvOn`, `hkShFoldOn`, `hkHorn`, `hkDot`, `hkShGeo`, `hkShScFo`, `hkSqs`, `hkShSqOn`, `hkShFd`, `hkCat`, `hkScGo`), shape V `LOOP_BOUNDS` builders (`hkPtApp`, `hkMonts`, `hkShPm`, `hkShLagOn`), and shared `keccakF`, `feMul`, `ptMadd` and `ptDbl` helper calls |
+| `barterd abi: 1 checked` | `LAYOUT_ABI_LINE` in `src/barterd/layout.h` equals the `govStepT1` line of `build/langc --kit abi domain/t1.lang` (Q-S10-6 (a)) |
+| `barterdtool: 56 pass, 0 fail` | `build/barterdtool` (`test/barterdtool.c`) passes all 56 C tests (9 bad-module, 23 replay-rule, 24 log-reader rows) |
+| `barterd replay: 6 logs checked, 3 dumps` | `build/barterd replay` matches `test/barterd/expect.txt` on all 6 fixture logs (exit status, verdict lines, and 497 pinned nonzero cells across 3 `0:25105` dumps; Q-S10-U5-1 (a)) |
+| `barterd lockstep verdicts: 5 checked` | the final host verdict of `replayRow.log`, `replayLate.log`, `replaySame.log`, `replayPoor.log` and `stepReused.log` agrees with the pinned guest verdict in `test/eval/expect.txt` |
+| `pricetool: 31 pass, 0 fail` | `build/pricetool` Mode A (`test/pricetool.c`) passes all 31 in-memory and file-polling price-state tests with a stub step |
+| `pricetool: 28 pass, 0 fail` | `build/pricetool` Mode B passes all 28 live `t1.wasm` tests (9 `barterd price` CLI rows and 19 `127.0.0.1` loopback `barterd serve` rows on `test/barterd/price/`) |
+| `barterd limit: exit 3, limit steps` | `build/barterd replay --limit 1000` on `test/barterd/replayRow.log` exits 3 and prints `halt genesis limit steps` |
+| `barterd no crypto: 4 paths and the Makefile lists checked` | static check confirming zero `crypto/` includes and zero crypto words in `src/barterd`, `test/barterdtool.c`, `test/pricetool.c` and `test/barterd`, and zero `src/crypto` or `src/front` entries in `BARTERD_*`/`PRICE_*` Makefile lists (Q-S0-17 (b)) |
 | `gate: 0 failures` | the sum of all failures of `test/gate.sh` |
-| `review regressions: passed` | `test/review.sh` passes |
+| `review regressions: passed` | `test/review.sh` passes (including source-only replay host no-crypto, Makefile isolation and ASCII checks) |
 | `domain regressions: passed` | `build/fronttool` (the domain declaration rows) passes |
 | `path regressions: passed` | `build/pathtool` (the path rows) passes |
 
