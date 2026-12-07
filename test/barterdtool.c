@@ -4,6 +4,7 @@
 #include "barterd/layout.h"
 #include "barterd/log.h"
 #include "barterd/replay.h"
+#include "barterd/report.h"
 #include "barterd/wasm_interp.h"
 
 #include <stdio.h>
@@ -424,12 +425,331 @@ static void log_rows(void) {
   log_row("log-long-line", LOG_ERR_LINE_LONG, 3ul);
 }
 
+/* ---- barterd json report ------------------------------------------------ */
+
+#define J_HEAD "{\"schema\":\"barter-t5-replay-v1\",\"abi\":\"" LAYOUT_ABI_LINE "\","
+#define J_LIVE ",\"liveness\":{\"guaranteed_output\":false,\"aborted_run\":\"liveness_loss\",\"safety\":\"kept\",\"item\":\"OI-12\"},"
+
+typedef struct {
+  uint64_t calls;
+  uint64_t reject_call;
+  uint64_t reject_reason;
+  uint64_t halt_call;
+  const char *halt_msg;
+  uint64_t bound_call;
+  uint64_t xcheck_call;
+  uint64_t unpaid_call;
+} JsonStub;
+
+static const char *json_stub_step(void *ctx, const uint64_t *gs, const uint64_t *entry,
+                                  ReplayStep *res) {
+  JsonStub *s = ctx;
+  s->calls++;
+  res->status = 0u;
+  res->out[0] = replay_entry_height(entry) > gs[LAYOUT_SS_AT] ? 1u : 0u;
+  res->out[1] = entry[0] == (uint64_t)LAYOUT_TAG_FILL ? 1u : 0u;
+  if (s->unpaid_call == s->calls) res->out[1] = 0u;
+  if (s->halt_call == s->calls) return s->halt_msg;
+  if (s->bound_call == s->calls) { res->status = 1u; return NULL; }
+  if (s->xcheck_call == s->calls) { res->out[0] ^= 1u; return NULL; }
+  if (s->reject_call == s->calls) {
+    res->status = 2u;
+    res->out[0] = s->reject_reason;
+    return NULL;
+  }
+  return NULL;
+}
+
+static int read_stream_all(FILE *f, char *buf, size_t cap, size_t *n_out) {
+  size_t n;
+  if (fflush(f) != 0 || fseek(f, 0L, SEEK_SET) != 0) return 0;
+  n = fread(buf, 1u, cap - 1u, f);
+  if (ferror(f) || fgetc(f) != EOF) return 0;
+  buf[n] = '\0';
+  *n_out = n;
+  return 1;
+}
+
+static void json_row(const char *name, const char *log_text, const JsonStub *cfg,
+                     int want_rc, const char *want_json) {
+  FILE *f = tmpfile();
+  ReplayOpts opts;
+  ReplayRec rec;
+  ReplayEnd end;
+  JsonStub st = *cfg;
+  char got[4096], note[256];
+  size_t got_len = 0u, want_len = strlen(want_json);
+  int rc, w_ok, r_ok, ok;
+  if (f == NULL) { row(name, 0, "tmpfile failed"); return; }
+  memset(&opts, 0, sizeof opts);
+  replay_rec_init(&rec);
+  opts.rec = &rec;
+  rc = replay_run((const unsigned char *)log_text, strlen(log_text), json_stub_step, &st, &opts, f, &end);
+  w_ok = report_write_json(f, &end, &rec);
+  replay_rec_free(&rec);
+  r_ok = w_ok && read_stream_all(f, got, sizeof got, &got_len);
+  fclose(f);
+  ok = r_ok && rc == want_rc && got_len == want_len && memcmp(got, want_json, want_len) == 0;
+  if (!ok) {
+    size_t pos = 0u;
+    while (pos < got_len && pos < want_len && got[pos] == want_json[pos]) pos++;
+    snprintf(note, sizeof note, "rc %d/%d w %d r %d len %lu/%lu diff@%lu",
+             rc, want_rc, w_ok, r_ok, (unsigned long)got_len, (unsigned long)want_len,
+             (unsigned long)pos);
+  } else {
+    note[0] = '\0';
+  }
+  row(name, ok, note);
+}
+
+static int text_match(const char *log_text, const JsonStub *cfg, int want_rc, const char *want_text) {
+  FILE *f = tmpfile();
+  JsonStub st = *cfg;
+  char got[1024];
+  size_t got_len = 0u, want_len = strlen(want_text);
+  int rc, r_ok;
+  if (f == NULL) return 0;
+  rc = replay_run((const unsigned char *)log_text, strlen(log_text), json_stub_step, &st, NULL, f, NULL);
+  r_ok = read_stream_all(f, got, sizeof got, &got_len);
+  fclose(f);
+  return r_ok && rc == want_rc && got_len == want_len && memcmp(got, want_text, want_len) == 0;
+}
+
+static void json_rows(void) {
+  JsonStub cfg;
+
+  memset(&cfg, 0, sizeof cfg);
+  json_row("json_accept",
+           LOG_HEAD "genesis 2308:1,5,20\ndeposit 18:0\nwithdraw 679:1\namend 2308:1,5,20 2973:3\n",
+           &cfg, REPLAY_RC_ACCEPT,
+           J_HEAD "\"verdict\":\"accept\",\"exit\":0,\"reason\":null,\"halt\":null,"
+           "\"stopped_stage\":null,\"stopped_step\":null,\"stopped_height\":null,"
+           "\"entries_processed\":3,\"head\":\"3\","
+           "\"swap\":{\"fills\":0,\"paid\":0,\"deposits\":1,\"withdraws\":1,\"accts\":\"2\",\"spent\":\"0\"},"
+           "\"governance\":{\"amends\":1,\"at\":\"3\",\"cur\":[\"1\",\"5\",\"20\"],\"next\":[\"1\",\"5\",\"20\"]}"
+           J_LIVE "\"verdicts\":["
+           "{\"step\":1,\"height\":\"0\",\"kind\":\"deposit\",\"verdict\":\"accept\",\"next\":\"0\",\"paid\":\"0\",\"reason\":null},"
+           "{\"step\":2,\"height\":\"1\",\"kind\":\"withdraw\",\"verdict\":\"accept\",\"next\":\"1\",\"paid\":\"0\",\"reason\":null},"
+           "{\"step\":3,\"height\":\"3\",\"kind\":\"amend\",\"verdict\":\"accept\",\"next\":\"1\",\"paid\":\"0\",\"reason\":null}]}\n");
+
+  memset(&cfg, 0, sizeof cfg);
+  json_row("json_accept_fill",
+           LOG_HEAD "genesis 2308:1,1,1\ndeposit 18:0\ndeposit 18:0\nfill 728:2\n",
+           &cfg, REPLAY_RC_ACCEPT,
+           J_HEAD "\"verdict\":\"accept\",\"exit\":0,\"reason\":null,\"halt\":null,"
+           "\"stopped_stage\":null,\"stopped_step\":null,\"stopped_height\":null,"
+           "\"entries_processed\":3,\"head\":\"2\","
+           "\"swap\":{\"fills\":1,\"paid\":1,\"deposits\":2,\"withdraws\":0,\"accts\":\"6\",\"spent\":\"1\"},"
+           "\"governance\":{\"amends\":0,\"at\":\"0\",\"cur\":[\"1\",\"1\",\"1\"],\"next\":[\"1\",\"1\",\"1\"]}"
+           J_LIVE "\"verdicts\":["
+           "{\"step\":1,\"height\":\"0\",\"kind\":\"deposit\",\"verdict\":\"accept\",\"next\":\"0\",\"paid\":\"0\",\"reason\":null},"
+           "{\"step\":2,\"height\":\"0\",\"kind\":\"deposit\",\"verdict\":\"accept\",\"next\":\"0\",\"paid\":\"0\",\"reason\":null},"
+           "{\"step\":3,\"height\":\"2\",\"kind\":\"fill\",\"verdict\":\"accept\",\"next\":\"1\",\"paid\":\"1\",\"reason\":null}]}\n");
+
+  memset(&cfg, 0, sizeof cfg);
+  cfg.reject_call = 4u;
+  cfg.reject_reason = 6u;
+  json_row("json_reject",
+           LOG_HEAD "genesis 2308:1,5,20\ndeposit 18:0\namend 2308:1,5,20 2973:3\nwithdraw 679:4\n",
+           &cfg, REPLAY_RC_REJECT,
+           J_HEAD "\"verdict\":\"reject\",\"exit\":1,\"reason\":\"badCert\",\"halt\":null,"
+           "\"stopped_stage\":\"entry\",\"stopped_step\":3,\"stopped_height\":\"4\","
+           "\"entries_processed\":2,\"head\":null,"
+           "\"swap\":{\"fills\":0,\"paid\":0,\"deposits\":1,\"withdraws\":0,\"accts\":null,\"spent\":null},"
+           "\"governance\":{\"amends\":1,\"at\":null,\"cur\":null,\"next\":null}"
+           J_LIVE "\"verdicts\":["
+           "{\"step\":1,\"height\":\"0\",\"kind\":\"deposit\",\"verdict\":\"accept\",\"next\":\"0\",\"paid\":\"0\",\"reason\":null},"
+           "{\"step\":2,\"height\":\"3\",\"kind\":\"amend\",\"verdict\":\"accept\",\"next\":\"1\",\"paid\":\"0\",\"reason\":null},"
+           "{\"step\":3,\"height\":\"4\",\"kind\":\"withdraw\",\"verdict\":\"reject\",\"next\":null,\"paid\":null,\"reason\":\"badCert\"}]}\n");
+
+  memset(&cfg, 0, sizeof cfg);
+  cfg.reject_call = 5u;
+  cfg.reject_reason = 3u;
+  json_row("json_reject_state_null",
+           LOG_HEAD "genesis 2308:1,1,1\ndeposit 18:0\ndeposit 18:0\nfill 728:2\nfill 728:2\n",
+           &cfg, REPLAY_RC_REJECT,
+           J_HEAD "\"verdict\":\"reject\",\"exit\":1,\"reason\":\"reused\",\"halt\":null,"
+           "\"stopped_stage\":\"entry\",\"stopped_step\":4,\"stopped_height\":\"2\","
+           "\"entries_processed\":3,\"head\":null,"
+           "\"swap\":{\"fills\":1,\"paid\":1,\"deposits\":2,\"withdraws\":0,\"accts\":null,\"spent\":null},"
+           "\"governance\":{\"amends\":0,\"at\":null,\"cur\":null,\"next\":null}"
+           J_LIVE "\"verdicts\":["
+           "{\"step\":1,\"height\":\"0\",\"kind\":\"deposit\",\"verdict\":\"accept\",\"next\":\"0\",\"paid\":\"0\",\"reason\":null},"
+           "{\"step\":2,\"height\":\"0\",\"kind\":\"deposit\",\"verdict\":\"accept\",\"next\":\"0\",\"paid\":\"0\",\"reason\":null},"
+           "{\"step\":3,\"height\":\"2\",\"kind\":\"fill\",\"verdict\":\"accept\",\"next\":\"1\",\"paid\":\"1\",\"reason\":null},"
+           "{\"step\":4,\"height\":\"2\",\"kind\":\"fill\",\"verdict\":\"reject\",\"next\":null,\"paid\":null,\"reason\":\"reused\"}]}\n");
+
+  memset(&cfg, 0, sizeof cfg);
+  cfg.unpaid_call = 2u;
+  json_row("json_fill_unpaid",
+           LOG_HEAD "genesis 2308:1,2,3\nfill 728:1\nfill 728:2\n",
+           &cfg, REPLAY_RC_ACCEPT,
+           J_HEAD "\"verdict\":\"accept\",\"exit\":0,\"reason\":null,\"halt\":null,"
+           "\"stopped_stage\":null,\"stopped_step\":null,\"stopped_height\":null,"
+           "\"entries_processed\":2,\"head\":\"2\","
+           "\"swap\":{\"fills\":2,\"paid\":1,\"deposits\":0,\"withdraws\":0,\"accts\":\"4\",\"spent\":\"1\"},"
+           "\"governance\":{\"amends\":0,\"at\":\"0\",\"cur\":[\"1\",\"2\",\"3\"],\"next\":[\"1\",\"2\",\"3\"]}"
+           J_LIVE "\"verdicts\":["
+           "{\"step\":1,\"height\":\"1\",\"kind\":\"fill\",\"verdict\":\"accept\",\"next\":\"1\",\"paid\":\"0\",\"reason\":null},"
+           "{\"step\":2,\"height\":\"2\",\"kind\":\"fill\",\"verdict\":\"accept\",\"next\":\"1\",\"paid\":\"1\",\"reason\":null}]}\n");
+
+  memset(&cfg, 0, sizeof cfg);
+  json_row("json_prices_next",
+           LOG_HEAD "genesis 2308:1,2,3\namend 2308:10,20,30 2973:5\n",
+           &cfg, REPLAY_RC_ACCEPT,
+           J_HEAD "\"verdict\":\"accept\",\"exit\":0,\"reason\":null,\"halt\":null,"
+           "\"stopped_stage\":null,\"stopped_step\":null,\"stopped_height\":null,"
+           "\"entries_processed\":1,\"head\":\"5\","
+           "\"swap\":{\"fills\":0,\"paid\":0,\"deposits\":0,\"withdraws\":0,\"accts\":\"0\",\"spent\":\"0\"},"
+           "\"governance\":{\"amends\":1,\"at\":\"5\",\"cur\":[\"1\",\"2\",\"3\"],\"next\":[\"10\",\"20\",\"30\"]}"
+           J_LIVE "\"verdicts\":["
+           "{\"step\":1,\"height\":\"5\",\"kind\":\"amend\",\"verdict\":\"accept\",\"next\":\"1\",\"paid\":\"0\",\"reason\":null}]}\n");
+
+  memset(&cfg, 0, sizeof cfg);
+  json_row("json_u64_max",
+           LOG_HEAD "genesis 2308:18446744073709551615,18446744073709551614,9007199254740993\n"
+           "deposit 18:18446744073709551615\n",
+           &cfg, REPLAY_RC_ACCEPT,
+           J_HEAD "\"verdict\":\"accept\",\"exit\":0,\"reason\":null,\"halt\":null,"
+           "\"stopped_stage\":null,\"stopped_step\":null,\"stopped_height\":null,"
+           "\"entries_processed\":1,\"head\":\"18446744073709551615\","
+           "\"swap\":{\"fills\":0,\"paid\":0,\"deposits\":1,\"withdraws\":0,\"accts\":\"1\",\"spent\":\"0\"},"
+           "\"governance\":{\"amends\":0,\"at\":\"0\","
+           "\"cur\":[\"18446744073709551615\",\"18446744073709551614\",\"9007199254740993\"],"
+           "\"next\":[\"18446744073709551615\",\"18446744073709551614\",\"9007199254740993\"]}"
+           J_LIVE "\"verdicts\":["
+           "{\"step\":1,\"height\":\"18446744073709551615\",\"kind\":\"deposit\",\"verdict\":\"accept\","
+           "\"next\":\"1\",\"paid\":\"0\",\"reason\":null}]}\n");
+
+  memset(&cfg, 0, sizeof cfg);
+  cfg.xcheck_call = 3u;
+  json_row("json_halt_xcheck",
+           LOG_HEAD "genesis\ndeposit 18:0\ndeposit 18:1\n",
+           &cfg, REPLAY_RC_HALT,
+           J_HEAD "\"verdict\":\"halt\",\"exit\":3,\"reason\":null,"
+           "\"halt\":{\"cause\":\"xcheck\",\"text\":null,\"log_error\":null,\"log_line\":null},"
+           "\"stopped_stage\":\"entry\",\"stopped_step\":2,\"stopped_height\":\"1\","
+           "\"entries_processed\":1,\"head\":null,"
+           "\"swap\":{\"fills\":0,\"paid\":0,\"deposits\":1,\"withdraws\":0,\"accts\":null,\"spent\":null},"
+           "\"governance\":{\"amends\":0,\"at\":null,\"cur\":null,\"next\":null}"
+           J_LIVE "\"verdicts\":["
+           "{\"step\":1,\"height\":\"0\",\"kind\":\"deposit\",\"verdict\":\"accept\",\"next\":\"0\",\"paid\":\"0\",\"reason\":null}]}\n");
+
+  memset(&cfg, 0, sizeof cfg);
+  cfg.bound_call = 2u;
+  json_row("json_halt_bound",
+           LOG_HEAD "genesis\ndeposit 18:7\n",
+           &cfg, REPLAY_RC_HALT,
+           J_HEAD "\"verdict\":\"halt\",\"exit\":3,\"reason\":null,"
+           "\"halt\":{\"cause\":\"bound\",\"text\":null,\"log_error\":null,\"log_line\":null},"
+           "\"stopped_stage\":\"entry\",\"stopped_step\":1,\"stopped_height\":\"7\","
+           "\"entries_processed\":0,\"head\":null,"
+           "\"swap\":{\"fills\":0,\"paid\":0,\"deposits\":0,\"withdraws\":0,\"accts\":null,\"spent\":null},"
+           "\"governance\":{\"amends\":0,\"at\":null,\"cur\":null,\"next\":null}"
+           J_LIVE "\"verdicts\":[]}\n");
+
+  memset(&cfg, 0, sizeof cfg);
+  cfg.halt_call = 1u;
+  cfg.halt_msg = "limit steps";
+  json_row("json_halt_step",
+           LOG_HEAD "genesis 2308:1,5,20\ndeposit 18:0\n",
+           &cfg, REPLAY_RC_HALT,
+           J_HEAD "\"verdict\":\"halt\",\"exit\":3,\"reason\":null,"
+           "\"halt\":{\"cause\":\"step\",\"text\":\"limit steps\",\"log_error\":null,\"log_line\":null},"
+           "\"stopped_stage\":\"genesis\",\"stopped_step\":null,\"stopped_height\":null,"
+           "\"entries_processed\":0,\"head\":null,"
+           "\"swap\":{\"fills\":0,\"paid\":0,\"deposits\":0,\"withdraws\":0,\"accts\":null,\"spent\":null},"
+           "\"governance\":{\"amends\":0,\"at\":null,\"cur\":null,\"next\":null}"
+           J_LIVE "\"verdicts\":[]}\n");
+
+  memset(&cfg, 0, sizeof cfg);
+  cfg.halt_call = 2u;
+  cfg.halt_msg = "limit steps";
+  json_row("json_halt_exit",
+           LOG_HEAD "genesis\ndeposit 18:2\n",
+           &cfg, REPLAY_RC_HALT,
+           J_HEAD "\"verdict\":\"halt\",\"exit\":3,\"reason\":null,"
+           "\"halt\":{\"cause\":\"step\",\"text\":\"limit steps\",\"log_error\":null,\"log_line\":null},"
+           "\"stopped_stage\":\"entry\",\"stopped_step\":1,\"stopped_height\":\"2\","
+           "\"entries_processed\":0,\"head\":null,"
+           "\"swap\":{\"fills\":0,\"paid\":0,\"deposits\":0,\"withdraws\":0,\"accts\":null,\"spent\":null},"
+           "\"governance\":{\"amends\":0,\"at\":null,\"cur\":null,\"next\":null}"
+           J_LIVE "\"verdicts\":[]}\n");
+
+  memset(&cfg, 0, sizeof cfg);
+  cfg.reject_call = 1u;
+  cfg.reject_reason = 1u;
+  json_row("json_genesis_reject",
+           LOG_HEAD "genesis\ndeposit 18:0\n",
+           &cfg, REPLAY_RC_HALT,
+           J_HEAD "\"verdict\":\"halt\",\"exit\":3,\"reason\":\"badShare\","
+           "\"halt\":{\"cause\":\"reject\",\"text\":null,\"log_error\":null,\"log_line\":null},"
+           "\"stopped_stage\":\"genesis\",\"stopped_step\":null,\"stopped_height\":null,"
+           "\"entries_processed\":0,\"head\":null,"
+           "\"swap\":{\"fills\":0,\"paid\":0,\"deposits\":0,\"withdraws\":0,\"accts\":null,\"spent\":null},"
+           "\"governance\":{\"amends\":0,\"at\":null,\"cur\":null,\"next\":null}"
+           J_LIVE "\"verdicts\":[]}\n");
+
+  memset(&cfg, 0, sizeof cfg);
+  json_row("json_log_halt",
+           LOG_HEAD "genesis\ndeposit 18:0\ndeposit 17:1",
+           &cfg, REPLAY_RC_HALT,
+           J_HEAD "\"verdict\":\"halt\",\"exit\":3,\"reason\":null,"
+           "\"halt\":{\"cause\":\"log\",\"text\":null,\"log_error\":\"no_lf\",\"log_line\":4},"
+           "\"stopped_stage\":\"log\",\"stopped_step\":null,\"stopped_height\":null,"
+           "\"entries_processed\":1,\"head\":null,"
+           "\"swap\":{\"fills\":0,\"paid\":0,\"deposits\":1,\"withdraws\":0,\"accts\":null,\"spent\":null},"
+           "\"governance\":{\"amends\":0,\"at\":null,\"cur\":null,\"next\":null}"
+           J_LIVE "\"verdicts\":["
+           "{\"step\":1,\"height\":\"0\",\"kind\":\"deposit\",\"verdict\":\"accept\",\"next\":\"0\",\"paid\":\"0\",\"reason\":null}]}\n");
+
+  memset(&cfg, 0, sizeof cfg);
+  cfg.halt_call = 2u;
+  cfg.halt_msg = "a\"b\\c\b\f\n\r\t\x01\x1f";
+  json_row("json_escape",
+           LOG_HEAD "genesis\ndeposit 18:0\n",
+           &cfg, REPLAY_RC_HALT,
+           J_HEAD "\"verdict\":\"halt\",\"exit\":3,\"reason\":null,"
+           "\"halt\":{\"cause\":\"step\",\"text\":\"a\\\"b\\\\c\\b\\f\\n\\r\\t\\u0001\\u001f\","
+           "\"log_error\":null,\"log_line\":null},"
+           "\"stopped_stage\":\"entry\",\"stopped_step\":1,\"stopped_height\":\"0\","
+           "\"entries_processed\":0,\"head\":null,"
+           "\"swap\":{\"fills\":0,\"paid\":0,\"deposits\":0,\"withdraws\":0,\"accts\":null,\"spent\":null},"
+           "\"governance\":{\"amends\":0,\"at\":null,\"cur\":null,\"next\":null}"
+           J_LIVE "\"verdicts\":[]}\n");
+
+  {
+    int ok1, ok2, ok3;
+    memset(&cfg, 0, sizeof cfg);
+    ok1 = text_match(LOG_HEAD "genesis 2308:1,5,20\ndeposit 18:0\nwithdraw 679:1\namend 2308:1,5,20 2973:3\n",
+                     &cfg, REPLAY_RC_ACCEPT,
+                     "step 1 h 0 deposit accept next 0 paid 0\n"
+                     "step 2 h 1 withdraw accept next 1 paid 0\n"
+                     "step 3 h 3 amend accept next 1 paid 0\n"
+                     "head 3 at 3 accts 2 spent 0\n");
+    cfg.reject_call = 3u;
+    cfg.reject_reason = 6u;
+    ok2 = text_match(LOG_HEAD "genesis\ndeposit 18:0\nwithdraw 679:4\n",
+                     &cfg, REPLAY_RC_REJECT,
+                     "step 1 h 0 deposit accept next 0 paid 0\n"
+                     "step 2 h 4 withdraw reject badCert\n");
+    memset(&cfg, 0, sizeof cfg);
+    cfg.halt_call = 1u;
+    cfg.halt_msg = "limit steps";
+    ok3 = text_match(LOG_HEAD "genesis\ndeposit 18:0\n",
+                     &cfg, REPLAY_RC_HALT,
+                     "halt genesis limit steps\n");
+    row("text_unchanged", ok1 && ok2 && ok3, "");
+  }
+}
+
 int main(void) {
   sink = fopen("/dev/null", "w");
   if (sink == NULL) sink = stderr;
   bad_module_rows();
   rule_rows();
   log_rows();
+  json_rows();
   printf("barterdtool: %u pass, %u fail\n", n_pass, n_fail);
   return n_fail == 0u ? 0 : 1;
 }

@@ -610,7 +610,11 @@ compiler checks).
 The S10 review added two price checks. The first keeps a complete
 rejection ahead of an oversized incomplete log line. The second refuses
 an oversized request that starts with `price` and LF. The price suites
-pass 31 Mode A rows and 28 Mode B rows after these fixes.
+pass 31 Mode A rows and 28 Mode B rows after these fixes. S11 later
+expanded `barterdtool` from 56 to 71 rows, added the two `reporttool`
+gate lines (22 and 11 rows) and expanded `barterd no crypto` from 4
+paths to 5 paths plus Makefile lists and include checks (see the S11
+section below).
 
 ## The mutants of the S10 rows (S10)
 
@@ -641,3 +645,135 @@ failing row (`sdExpandT1` D row 1 among 34 failing `t1` rows).
 | m11 | narrow | `price.c`: `ssNext` printed in `ssCur` position | `pricetool` amend rows | `pricetool: 28 pass, 2 fail: FAIL mem_amend`, `FAIL file_append` (Mode A and Mode B fail) | 1922 MiB |
 | m12 | narrow | `log.c`: accepts final line with no LF | `barterdtool` `log-no-last-lf` and `pricetool` `mem_final_no_lf` | `FAIL log-no-last-lf: rc 0 ok line 0` and `FAIL mem_final_no_lf` | 934 MiB |
 | m13 | narrow | `main.c`: `#include "../crypto/keccak.h"` | gate `barterd no crypto` and `test/review.sh` | `FAIL barterd no crypto: src/barterd/main.c:18:#include "../crypto/keccak.h"` and review rc 1 | 1194 MiB |
+
+## The S11 T5 JSON reports (S11)
+
+Date: 2026-12-07. S11 adds the two single-line buffered T5 JSON report
+producers under Q-S11-1 to Q-S11-9 (a) and Q-S11-U6-1 (a):
+
+- Static report: `langc [--kit] report PROG` (`src/front/report.{h,c}`,
+  `src/main.c`, schema `barter-t5-static-v1`), reporting check
+  diagnostics, progress counts, domain and program law counts (24 domain
+  `law def` across 5 groups `enc:4`, `verdict:2`, `swap:11`,
+  `nullifier:2`, `governance:5` plus `unclassified:0` and the 4
+  `docs/PLAN.md` section 6 buckets `discharged:8`, `assumed:7`,
+  `at_target:1`, `external:2`), static swap facts (`Reason` 10
+  constructors, `Entry` 4 constructors, `Book` cap 1024, swap
+  `program_defs`), governance facts (`price_count:3`, governance
+  `program_defs`), the fixed OI-12 `liveness` object
+  (`"liveness":{"guaranteed_output":false,"aborted_run":"liveness_loss","safety":"kept","item":"OI-12","protocol":"WRK"}`),
+  and entry ABI lines. Exit codes: 0 accepted, 1 refused (with JSON
+  record on stdout and empty stderr), 2 usage, unreadable file or OOM
+  (empty stdout).
+- Replay report: `barterd replay --json MODULE.wasm LOG`
+  (`src/barterd/report.{h,c}`, `src/barterd/replay.{h,c}`,
+  `src/barterd/main.c`, schema `barter-t5-replay-v1`), reporting the ABI
+  pin, overall verdict and exit code (0 accept, 1 reject, 3 engine
+  halt), reason and halt object, stop stage/step/height, accepted entry
+  counts, final `GovState` image facts (`head`, `accts`, `spent`, `at`,
+  `cur`, `next`) on accept only (`null` on reject or halt), the fixed
+  OI-12 `liveness` object
+  (`"liveness":{"guaranteed_output":false,"aborted_run":"liveness_loss","safety":"kept","item":"OI-12"}`),
+  and one `verdicts` row for each judged entry. Guest words are encoded
+  as decimal strings and host counts as JSON numbers. `--json` with
+  `--dump` is a usage error (exit 2, empty stdout). An unreadable log
+  (exit 2) or a module load, validate or ABI pin failure (exit 3) writes
+  no record on stdout.
+
+Zero edits to `src/wasmop.h`, `src/wasm.c` and existing `src/front/*`
+files. No-crypto isolation expands to 5 paths (`src/barterd`,
+`test/barterdtool.c`, `test/pricetool.c`, `test/reporttool.c`,
+`test/barterd`), the `BARTERD_*`, `PRICE_*` and `REPORT_*` Makefile
+lists, and `#include "(front|crypto)/` checks in `src/barterd` and
+`test/reporttool.c` (`test/review.sh` lines 9, 13, 17, 22 and
+`test/gate.sh`).
+
+Fixtures and C test tools:
+
+- `test/barterdtool.c`: 15 new Mode A replay JSON rows (`json_accept`,
+  `json_accept_fill`, `json_reject`, `json_reject_state_null`,
+  `json_fill_unpaid`, `json_prices_next`, `json_u64_max`,
+  `json_halt_xcheck`, `json_halt_bound`, `json_halt_step`,
+  `json_halt_exit`, `json_genesis_reject`, `json_log_halt`,
+  `json_escape`, `text_unchanged`), growing `barterdtool` from 56 to 71
+  rows (9 bad-module, 23 replay-rule, 24 log-reader, 15 JSON report).
+- `test/reporttool.c` (libc and POSIX only, no `src/` include, strict
+  RFC 8259 reader): Mode R (23 rows on `build/barterd`, `t1.wasm`,
+  `test/barterd`: golden, grammar and text parity for the 6 logs of
+  `test/barterd/expect.txt`, golden and grammar for `limit.json`,
+  `usage_json_dump`, `io_missing_log` and `io_unwritable_stdout`) and
+  Mode S (11 rows on `build/langc`, `test/json`: golden and grammar for the 5 rows of
+  `test/json/report-expect.txt` and `static_missing_file`).
+- Goldens: 7 replay records in `test/barterd/json/`
+  (`replayRow.log.json`, `replayLate.log.json`, `replaySame.log.json`,
+  `replayPoor.log.json`, `stepFresh.log.json`, `stepReused.log.json`,
+  `limit.json`) and 5 static records plus `report-expect.txt` in
+  `test/json/` (`report-params.json`, `report-swap.json`,
+  `report-spend.json`, `report-base.json`, `report-read-amount.json`).
+
+Per Q-S11-U6-1 (a), the full sequential gate (`make -B build`,
+`make check-clang`, `make check`: `test/gate.sh`, `test/review.sh`,
+`build/fronttool`, `build/pathtool`) runs all 193 `test/eval/expect.txt`
+rows including the 11 pre-S9d over-cap `examples/spend.lang` rows and
+passes with `gate: 0 failures`. All S9d and S10 gate rows stay green
+(including `pricetool: 31 pass, 0 fail` and `pricetool: 28 pass, 0 fail`),
+with the updated and new S11 lines below. The review replayed Mode R
+with the additional stdout write-error row.
+
+- `barterdtool: 71 pass, 0 fail` (9 bad-module, 23 replay-rule, 24 log-reader, 15 JSON report rows)
+- `reporttool: 23 pass, 0 fail` (Mode R: `build/barterd`, `t1.wasm`, `test/barterd`)
+- `reporttool: 11 pass, 0 fail` (Mode S: `build/langc`, `test/json`)
+- `barterd no crypto: 5 paths, the Makefile lists and the includes checked`
+
+Review, domain and path regressions pass (`review regressions: passed`,
+`domain regressions: passed`, `path regressions: passed`).
+
+## The mutants of the S11 rows (S11)
+
+Control `m0` and 20 single-patch mutants (`m1` to `m13`, `m14a`, `m14b`,
+`m15a`, `m15b`, `m16`, `m16h`, `m17`; patch count 1 each) each run in a
+fresh scratch copy of the repository (`make -B` of 6 binaries, then the
+matching host, front or Makefile checks) sequentially under a fail-closed
+4 GiB memory cap (`m0 PASS`, all 20 mutants KILLED on their named rows,
+0 cap kills, peak 1921 MiB, total wall 3829 s under host load). Column
+`rc` gives the exit codes of `barterdtool`/`text`/`modeR` (host suite),
+`fronttool`/`modeS` (front suite) or `build`/`review`/`nocrypto` (make
+suite). Timings reflect host load, not an idle machine.
+
+| Mutant | Patch (one site, count 1) | Verdict | Observed kill rows | rc | FAIL rows | Wall | Peak |
+| --- | --- | --- | --- | --- | ---: | ---: | ---: |
+| m0 | none (control) | PASS | none; build, `t1.wasm`, `check-clang`, `fronttool`, `pathtool`, `barterdtool` 71, text 6 logs + 3 dumps, Mode R 22, Mode S 11, `review.sh`, gate `barterd no crypto` block: all rc 0 | all 0 | 0 | 1014 s | 1921 MiB |
+| m1 | `src/barterd/report.c`: verdicts row reason `null` | KILLED | `FAIL golden replayLate.log: exit 1 want 1, 771 bytes want 776, first bad byte 763`; `FAIL json_reject: ... len 771/776 diff@763` | 1/0/1 | 11 | 460 s | 120 MiB |
+| m2 | `src/barterd/report.c`: verdicts row `height` as number | KILLED | `FAIL golden replayRow.log: ... 775 bytes want 781, first bad byte 511`; `FAIL json_u64_max: ... len 730/732 diff@634` | 1/0/1 | 27 | 569 s | 121 MiB |
+| m3 | `src/barterd/replay.c`: `e->paid++` for each fill | KILLED | `FAIL json_fill_unpaid: ... len 678/678 diff@248` (Mode R 22/22 pass; see limit 2) | 1/0/0 | 1 | 718 s | 120 MiB |
+| m4 | `src/barterd/report.c`: `accts` printed when not a halt | KILLED | `FAIL json_reject_state_null: ... len 864/865 diff@289`; `FAIL golden stepReused.log: ... first bad byte 289` | 1/0/1 | 11 | 97 s | 121 MiB |
+| m5 | `src/barterd/replay.c`: halt text printed with a recorder | KILLED | `FAIL json_halt_xcheck: rc 3/3 ... len 649/630 diff@0`; `FAIL grammar limit: value expected` | 1/0/1 | 9 | 92 s | 121 MiB |
+| m6 | `src/barterd/report.c`: `exit` = reject code on a halt | KILLED | `FAIL json_halt_exit: ... len 542/542 diff@97`; `FAIL golden limit: exit 3 want 3, 548 bytes want 548, first bad byte 97` | 1/0/1 | 9 | 283 s | 121 MiB |
+| m7 | `src/barterd/replay.c`: no text step line | KILLED | 6 `FAIL text LOG` rows (first: `replayRow.log`, rc 0/0, step lines absent); `FAIL text_unchanged` | 1/6/1 | 13 | 91 s | 120 MiB |
+| m8 | `src/barterd/report.c`: `kind` before `height` | KILLED | `FAIL golden replayRow.log: ... first bad byte 503`; `FAIL grammar replayRow.log: verdicts row keys` | 1/0/1 | 27 | 60 s | 121 MiB |
+| m9 | `src/barterd/replay.c`: no recorder row for a rejected entry | KILLED | `FAIL parity replayLate.log: no checked record` (see limit 1); also `golden`, `grammar ... the reject row` and `parity` for `replayLate.log`, `replayPoor.log`, `stepReused.log`; `json_reject`, `json_reject_state_null` | 1/0/1 | 11 | 71 s | 120 MiB |
+| m10 | `src/barterd/replay.c`: `next_prices` from `LAYOUT_SS_CUR` | KILLED | `FAIL json_prices_next: ... len 586/589 diff@366` (Mode R 22/22 pass; see limit 2) | 1/0/0 | 1 | 91 s | 121 MiB |
+| m11 | `src/barterd/main.c`: `--json --dump` check off | KILLED | `FAIL usage_json_dump: exit 0 want 2, 781 stdout bytes want 0` | 0/0/1 | 1 | 83 s | 121 MiB |
+| m12 | `src/front/report.c`: origin filter dropped | KILLED | `FAIL golden report-params.json: ... first bad byte 169`; `FAIL golden report-spend.json: ... first bad byte 170` (`unclassified` grows too; no `grammar` row fails) | 0/1 | 2 | 11 s | 30 MiB |
+| m13 | `src/front/report.c`: `"ok"` always `true` | KILLED | `FAIL golden report-read-amount.json: exit 1 want 1, 1199 bytes want 1200, first bad byte 52`; `FAIL grammar report-read-amount.json: ok` | 0/1 | 2 | 12 s | 26 MiB |
+| m14a | `src/barterd/report.c`: `guaranteed_output` `true` | KILLED | `FAIL golden replayRow.log: ... 780 bytes want 781, first bad byte 412`; `FAIL grammar replayRow.log: liveness values` | 1/0/1 | 34 | 40 s | 120 MiB |
+| m14b | `src/front/report.c`: `guaranteed_output` `true` | KILLED | `FAIL golden report-params.json: ... 768 bytes want 769, first bad byte 670`; `FAIL grammar report-params.json: liveness values` | 0/1 | 10 | 17 s | 24 MiB |
+| m15a | `src/main.c`: record printed on missing-file path | KILLED | `FAIL static_missing_file: exit 2 want 2, 830 stdout bytes want 0` | 0/1 | 1 | 11 s | 30 MiB |
+| m15b | `src/barterd/main.c`: schema line on missing-log path | KILLED | `FAIL io_missing_log: exit 2 want 2, 33 stdout bytes want 0` | 0/0/1 | 1 | 90 s | 119 MiB |
+| m16 | `Makefile`: `src/front/json.c` in `BARTERD_SRC` | KILLED | `review: a replay host list of the Makefile names src/crypto or src/front: 14:BARTERD_SRC = ...` (`review.sh` rc 1); `FAIL barterd no crypto: 14:BARTERD_SRC = ...` (see limit 3) | 2/1/1 | 2 | 2 s | 2 MiB |
+| m16h | `Makefile`: `src/front/json.c` in `BARTERD_HDR` | KILLED | same two rows on `18:BARTERD_HDR = ...` (builds rc 0; see limit 3) | 0/1/1 | 2 | 2 s | 2 MiB |
+| m17 | `src/front/report.c`: `openSeal` removed from `DOMAIN_LAW_GROUPS` | KILLED | `FAIL golden report-params.json: exit 0 want 0, 769 bytes want 769, first bad byte 188` | 0/1 | 5 | 15 s | 25 MiB |
+
+Limits of this mutant run:
+
+1. `m9`: `parity replayLate.log` fails only by the route `grammar` fails,
+   then `json_rows` returns NULL, then `no checked record`. The direct
+   kills are `golden` and `grammar ... the reject row`. No mutant in this
+   set shows that the `parity` comparison itself kills a defect.
+2. `m3` and `m10` are killed only by `barterdtool` rows
+   (`json_fill_unpaid`, `json_prices_next`); Mode R stays 22/22 for them
+   because the replay goldens have no unpaid fill and no log where
+   `ssNext` prices differ from `ssCur` prices.
+3. `m16` does not link (build rc 2); `test/review.sh` line 13 and the
+   gate `barterd no crypto` block are static checks and still refuse it.
+   `m16h` (`BARTERD_HDR`) builds (rc 0) and is refused by both checks.

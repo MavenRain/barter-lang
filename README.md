@@ -7,7 +7,9 @@ certified fills and t-of-n amendments. The checker refuses any program that
 can have a runtime error. It comes from lang-template with the tcc-wasm
 host.
 
-Status: S0 (seed). The plan is `docs/PLAN.md`.
+Status: kernel, crypto prelude, T1 Wasm target (`domain/t1.lang`),
+replay host (`build/barterd`) and T5 JSON reports (`langc [--kit] report`
+and `barterd replay --json`) are in place. The plan is `docs/PLAN.md`.
 
 ## When to reach for barter-lang (DRAFT)
 
@@ -32,8 +34,15 @@ S20 makes this table final.
   status on the tcc-wasm host.
 - `probe/CAPABILITY.md`: the host probe.
 - `docs/STATUS.md` and `docs/VALIDATION.md`: the status and the gate results.
-- `docs/host/README.md`: how to build and test the host kit, and how to
-  replace the sample domain in `domain/`.
+- `docs/host/README.md`: how to build and test the host kit, the replay
+  host (`build/barterd`), the T5 JSON reports (`langc [--kit] report` and
+  `barterd replay --json`), and how to replace the sample domain in
+  `domain/`.
+- `src/barterd/` and `src/front/report.{h,c}`: the C99 replay host and
+  the T5 JSON report writers (`barter-t5-replay-v1` and
+  `barter-t5-static-v1`).
+- `test/barterd/json/` and `test/json/`: golden JSON records for the
+  replay and static T5 reports.
 
 ## License
 

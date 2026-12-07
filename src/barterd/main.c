@@ -3,7 +3,7 @@
  *   barterd check MODULE.wasm
  *   barterd call [--limit N] [--stats] MODULE.wasm NAME [ARGS...]
  *   barterd call [--limit N] [--stats] MODULE.wasm -
- *   barterd replay [--limit N] [--stats] [--dump W:N] MODULE.wasm LOG
+ *   barterd replay [--json] [--limit N] [--stats] [--dump W:N] MODULE.wasm LOG
  *   barterd price [--limit N] MODULE.wasm LOG
  *   barterd serve --port P [--limit N] MODULE.wasm LOG
  * Exit codes:
@@ -14,6 +14,7 @@
 #include "log.h"
 #include "price.h"
 #include "replay.h"
+#include "report.h"
 #include "wasm_interp.h"
 
 #include <limits.h>
@@ -642,12 +643,14 @@ static int open_replay_mod(const char *path, WasmModule **mod_out, ReplayCtx *ct
 }
 
 static int cmd_replay(int argc, char **argv) {
-  static const char usage[] = "usage: barterd replay [--limit N] [--stats] [--dump W:N] MODULE.wasm LOG\n";
-  int i = 2, show_stats = 0, abi_bad = 0, rc;
+  static const char usage[] = "usage: barterd replay [--json] [--limit N] [--stats] [--dump W:N] MODULE.wasm LOG\n";
+  int i = 2, show_stats = 0, json = 0, abi_bad = 0, rc;
   uint32_t mod_ctrl = 0u;
   WasmModule *mod = NULL;
   ReplayCtx ctx;
   ReplayOpts opts;
+  ReplayEnd end;
+  ReplayRec rec;
   unsigned char *log;
   size_t log_len = 0u;
 
@@ -656,6 +659,7 @@ static int cmd_replay(int argc, char **argv) {
   ctx.step_limit = WASM_STEP_LIMIT_DEFAULT;
   while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
     if (strcmp(argv[i], "--stats") == 0) { show_stats = 1; i++; }
+    else if (strcmp(argv[i], "--json") == 0) { json = 1; i++; }
     else if (strcmp(argv[i], "--limit") == 0 && i + 1 < argc) {
       if (!parse_u64_tok(argv[i + 1], 0, &ctx.step_limit)) {
         fputs("barterd: bad --limit value\n", stderr);
@@ -673,6 +677,10 @@ static int cmd_replay(int argc, char **argv) {
       return EXIT_USAGE;
     }
   }
+  if (json && opts.dump) {
+    fputs("barterd: --json cannot be used with --dump\n", stderr);
+    return EXIT_USAGE;
+  }
   if (i + 2 != argc) { fputs(usage, stderr); return EXIT_USAGE; }
   if ((log = read_file_all(argv[i + 1], &log_len)) == NULL) {
     fprintf(stderr, "barterd: cannot read '%s'\n", argv[i + 1]);
@@ -681,8 +689,10 @@ static int cmd_replay(int argc, char **argv) {
   rc = open_replay_mod(argv[i], &mod, &ctx, &mod_ctrl, &abi_bad);
   if (rc != EXIT_OK) {
     if (abi_bad) {
-      puts("halt abi");
-      fflush(stdout);
+      if (!json) {
+        puts("halt abi");
+        fflush(stdout);
+      }
       if (show_stats) {
         fprintf(stderr, "TOTAL calls=%llu steps=%llu call_depth=%u vstack=%u lstack=%u ctrl=%u mod_max_ctrl=%u\n",
                 (unsigned long long)ctx.calls, (unsigned long long)ctx.steps, ctx.max_call_depth,
@@ -692,8 +702,18 @@ static int cmd_replay(int argc, char **argv) {
     free(log);
     return rc;
   }
-  rc = replay_run(log, log_len, replay_wasm_step, &ctx, &opts, stdout, NULL);
-  fflush(stdout);
+  replay_rec_init(&rec);
+  if (json) opts.rec = &rec;
+  rc = replay_run(log, log_len, replay_wasm_step, &ctx, &opts, stdout, &end);
+  if (json) {
+    if (!report_write_json(stdout, &end, &rec)) {
+      fputs("barterd: cannot write json report\n", stderr);
+      rc = EXIT_HALT;
+    }
+  } else {
+    fflush(stdout);
+  }
+  replay_rec_free(&rec);
   if (show_stats) {
     fprintf(stderr, "TOTAL calls=%llu steps=%llu call_depth=%u vstack=%u lstack=%u ctrl=%u mod_max_ctrl=%u\n",
             (unsigned long long)ctx.calls, (unsigned long long)ctx.steps, ctx.max_call_depth,

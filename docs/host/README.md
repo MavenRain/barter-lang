@@ -87,6 +87,7 @@ build/langc eval PROG -
 build/langc ir PROG
 build/langc abi PROG
 build/langc build PROG -o OUT [--runtime]
+build/langc [--kit] report PROG
 ```
 
 - `check` prints `ok`, or refuses the program.
@@ -104,6 +105,20 @@ build/langc build PROG -o OUT [--runtime]
   status 2 puts a reason in out word 0.
 - `build` writes the Wasm module to `OUT`. On this target, `--runtime`
   gives the same bytes.
+- `report` (`src/front/report.{h,c}`, schema `barter-t5-static-v1`,
+  Q-S11-1 to Q-S11-7 (a)) checks `PROG` in guest mode (or kit mode with
+  `--kit`) and writes one LF-terminated buffered JSON line on stdout
+  with empty stderr: diagnostics, progress counts, domain and program
+  law counts (24 domain `law def` across 5 groups plus `unclassified`
+  and the 4 `docs/PLAN.md` section 6 buckets), static swap facts
+  (`Reason` and `Entry` constructors, `Book` cap 1024, swap
+  `program_defs`), governance facts (`price_count` 3, governance
+  `program_defs`), the fixed OI-12 `liveness` object
+  (`"liveness":{"guaranteed_output":false,"aborted_run":"liveness_loss","safety":"kept","item":"OI-12","protocol":"WRK"}`),
+  and entry ABI lines. Exit status is 0 when accepted, 1 when refused
+  (the JSON record still prints on stdout with `"ok":false`), and 2 with
+  no stdout record on a usage error, an unreadable file, or an
+  out-of-memory error.
 
 The exit status is 0 for success, 1 for a refused program and 2 for a
 usage or IO error. A diagnostic on stderr has the form
@@ -364,15 +379,18 @@ JavaScript engine.
 ### Build and no-crypto isolation
 
 `make build` builds `build/barterd` from `src/barterd/` (`wasm_interp.c`,
-`log.c`, `replay.c`, `price.c` and `main.c`) with
-`tcc -std=c99 -Wall -Werror`, together with `build/barterdtool` and
-`build/pricetool`. `make check-clang` compiles the same sources with
+`log.c`, `replay.c`, `report.c`, `price.c` and `main.c`) with
+`tcc -std=c99 -Wall -Werror`, together with `build/barterdtool`,
+`build/pricetool` and `build/reporttool`. `make check-clang` compiles the
+same sources with
 `cc -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only`.
 
-Per Q-S0-17 (b), `src/barterd/`, `test/barterdtool.c`, `test/pricetool.c`
-and `test/barterd/` contain no crypto code, no `#include` of `crypto/`
-and no crypto identifiers, and `BARTERD_*` and `PRICE_*` Makefile lists
-name no file of `src/crypto/` or `src/front/`. All cryptography runs
+Per Q-S0-17 (b), `src/barterd/`, `test/barterdtool.c`, `test/pricetool.c`,
+`test/reporttool.c` and `test/barterd/` contain no crypto code, no
+`#include` of `crypto/` and no crypto identifiers; `src/barterd/` and
+`test/reporttool.c` contain no `#include` of `front/` or `crypto/`; and
+`BARTERD_*`, `PRICE_*` and `REPORT_*` Makefile lists name no file of
+`src/crypto/` or `src/front/`. All cryptography runs
 inside the Wasm module on the 37-opcode interpreter of `src/wasmop.h`.
 The interpreter decodes each function body once, checks memory and stack
 bounds, refuses imports, custom section 0 and Data sections, and enforces
@@ -386,7 +404,7 @@ unlimited). `src/barterd/layout.h` pins `LAYOUT_ABI_LINE`
 build/barterd check MODULE.wasm
 build/barterd call [--limit N] [--stats] MODULE.wasm NAME [ARGS...]
 build/barterd call [--limit N] [--stats] MODULE.wasm -
-build/barterd replay [--limit N] [--stats] [--dump W:N] MODULE.wasm LOG
+build/barterd replay [--json] [--limit N] [--stats] [--dump W:N] MODULE.wasm LOG
 build/barterd price [--limit N] MODULE.wasm LOG
 build/barterd serve --port P [--limit N] MODULE.wasm LOG
 ```
@@ -399,9 +417,24 @@ build/barterd serve --port P [--limit N] MODULE.wasm LOG
   token grammar of `test/run-wasm.mjs` (`at:B:W,...`, `out:N`, `err:E`,
   `mem:B:N`, optional `w` suffix) and prints `STATUS [WORDS]` or `trap`.
 - `replay`: replays `LOG` against `govStepT1` using the Replay step
-  protocol. It prints `step K h H KIND accept next X paid Y` or
-  `step K h H KIND reject WHY` for each entry, then
+  protocol. In text mode it prints `step K h H KIND accept next X paid Y`
+  or `step K h H KIND reject WHY` for each entry, then
   `head H at AT accts A spent S` after accept, or `halt ...` on halt.
+- `--json` (`replay` only, `src/barterd/report.{h,c}`, schema
+  `barter-t5-replay-v1`, Q-S11-1 to Q-S11-8 (a)): buffers and prints one
+  LF-terminated single-line JSON record on stdout instead of the text
+  verdict lines whenever `replay_run` ran (exit 0 accept, exit 1 reject,
+  or exit 3 engine halt). Guest words (heights, `GovState` counts,
+  `next`, `paid`, prices) are decimal strings; host counts and exit
+  codes are JSON numbers. Final `GovState` image facts (`head`, `accts`,
+  `spent`, `at`, `cur`, `next`) appear on accept and are `null` on reject
+  or halt. The record includes the fixed OI-12 `liveness` object
+  (`"liveness":{"guaranteed_output":false,"aborted_run":"liveness_loss","safety":"kept","item":"OI-12"}`)
+  and one `verdicts` row per judged entry. `--json` with `--dump` is a
+  usage error (exit 2, no stdout record). An unreadable log (exit 2), or
+  a module load, validate or ABI pin failure (exit 3), prints no record
+  on stdout. A report write failure exits 3 with a diagnostic on stderr.
+  `--stats` still writes to stderr.
 - `price`: reads `LOG` once and prints one line on stdout:
   `price H AT C0 C1 C2 N0 N1 N2` (last accepted height `H`, `ssAt` `AT`,
   `ssCur` `prPrices` `C0..C2`, `ssNext` `prPrices` `N0..N2`, Q-S10-4 (a))
@@ -416,12 +449,13 @@ build/barterd serve --port P [--limit N] MODULE.wasm LOG
   `SIGTERM` stops the loop cleanly.
 - `--limit N`: overrides the interpreter step limit. On exhaustion,
   `call` prints `trap` and exits 3 with `limit steps` on stderr; `replay`
-  prints `halt genesis limit steps` or `halt limit steps step K` and
-  exits 3; `price` prints `error limit` and exits 3.
+  prints `halt genesis limit steps` or `halt limit steps step K` (or the
+  JSON halt record with `--json`) and exits 3; `price` prints
+  `error limit` and exits 3.
 - `--dump W:N` (`replay` only): prints `dump W:N w0 w1 ...` (decimal
   words of the final `GovState` starting at word `W`, with
   `W + N <= 25105`) after the `head` line on accept. An out-of-range
-  `W:N` is a usage error (exit 2).
+  `W:N` or `--dump` combined with `--json` is a usage error (exit 2).
 - `--stats`: prints step counts and observed maxima (`calls`, `steps`,
   `call_depth`, `vstack`, `lstack`, `ctrl`) on stderr.
 
@@ -431,8 +465,8 @@ build/barterd serve --port P [--limit N] MODULE.wasm LOG
 |---|---|
 | `0` | Success: `check` accepted, `call` completed, `replay` accepted, `price` printed a price line, or `serve` stopped cleanly on `SIGINT`/`SIGTERM` |
 | `1` | Refusal or domain reject: `check` refused the module, or `replay` / `price` hit a domain `Reason` reject |
-| `2` | Usage or IO error: bad arguments or `--dump` range, unreadable or missing file, shortened/replaced log (`error io`), or `serve` listen failure |
-| `3` | Halt: bad module or ABI mismatch (in `call`/`replay`/`price`/`serve`), trap, `--limit` exhaustion, bound error, unexpected status, `soNext`/`soPaid` cross-check failure, genesis probe reject, bad log, or out of memory |
+| `2` | Usage or IO error: bad arguments, `--json` with `--dump`, bad `--dump` range, unreadable or missing file (no JSON record on stdout), shortened/replaced log (`error io`), or `serve` listen failure |
+| `3` | Halt: bad module or ABI mismatch (in `call`/`replay`/`price`/`serve`; empty stdout in `replay --json`), trap, `--limit` exhaustion, bound error, unexpected status, `soNext`/`soPaid` cross-check failure, genesis probe reject, bad log, or out of memory |
 
 ### Log grammar
 
@@ -510,13 +544,15 @@ fill|amend|deposit|withdraw [OFF:W,W,... ...]
 | `honk barterd rows: 74 run, 0 mismatches` | `build/barterd call` agrees with Node and wants on all 68 D and 6 G rows of `test/ir/honk.lang` |
 | `honk rows: 68 diff, 6 golden, 25 abi, 33 ir, 25 locals, 0 mismatches` | the host rows of `test/ir/honk.lang` (`test/ir/honk-rows.txt`, 25 entries, 36/64 helpers, 129 pages): shape T folds (`kcPutWl`, `kcPutWll`, `hkPtAt`, `hkMsmL`, `hkSrGo`, `hkBatGo`, `hkDropW`, `hkLastOr`, `hkShSgOf`, `hkShCtaOn`, `hkTake`, `hkLenIs`), shape N folds (`wllFes`/`wlFesOn`, `hkPtSeg`, `hkBInvOn`, `hkShFoldOn`, `hkHorn`, `hkDot`, `hkShGeo`, `hkShScFo`, `hkSqs`, `hkShSqOn`, `hkShFd`, `hkCat`, `hkScGo`), shape V `LOOP_BOUNDS` builders (`hkPtApp`, `hkMonts`, `hkShPm`, `hkShLagOn`), and shared `keccakF`, `feMul`, `ptMadd` and `ptDbl` helper calls |
 | `barterd abi: 1 checked` | `LAYOUT_ABI_LINE` in `src/barterd/layout.h` equals the `govStepT1` line of `build/langc --kit abi domain/t1.lang` (Q-S10-6 (a)) |
-| `barterdtool: 56 pass, 0 fail` | `build/barterdtool` (`test/barterdtool.c`) passes all 56 C tests (9 bad-module, 23 replay-rule, 24 log-reader rows) |
+| `barterdtool: 71 pass, 0 fail` | `build/barterdtool` (`test/barterdtool.c`) passes all 71 C tests (9 bad-module, 23 replay-rule, 24 log-reader, 15 replay JSON report rows) |
 | `barterd replay: 6 logs checked, 3 dumps` | `build/barterd replay` matches `test/barterd/expect.txt` on all 6 fixture logs (exit status, verdict lines, and 497 pinned nonzero cells across 3 `0:25105` dumps; Q-S10-U5-1 (a)) |
 | `barterd lockstep verdicts: 5 checked` | the final host verdict of `replayRow.log`, `replayLate.log`, `replaySame.log`, `replayPoor.log` and `stepReused.log` agrees with the pinned guest verdict in `test/eval/expect.txt` |
 | `pricetool: 31 pass, 0 fail` | `build/pricetool` Mode A (`test/pricetool.c`) passes all 31 in-memory and file-polling price-state tests with a stub step |
 | `pricetool: 28 pass, 0 fail` | `build/pricetool` Mode B passes all 28 live `t1.wasm` tests (9 `barterd price` CLI rows and 19 `127.0.0.1` loopback `barterd serve` rows on `test/barterd/price/`) |
+| `reporttool: 23 pass, 0 fail` | `build/reporttool` Mode R (`test/reporttool.c` with `build/barterd`, `t1.wasm` and `test/barterd`) passes 23 rows: golden (`test/barterd/json/*.json`), strict RFC 8259 grammar and text-parity checks for all 6 logs of `test/barterd/expect.txt`, golden and grammar checks for `limit.json`, `usage_json_dump`, `io_missing_log` and `io_unwritable_stdout` |
+| `reporttool: 11 pass, 0 fail` | `build/reporttool` Mode S (`test/reporttool.c` with `build/langc` and `test/json`) passes 11 rows: golden and strict RFC 8259 grammar checks for the 5 rows of `test/json/report-expect.txt` (`report-params.json`, `report-swap.json`, `report-spend.json`, `report-base.json`, `report-read-amount.json`) and `static_missing_file` |
 | `barterd limit: exit 3, limit steps` | `build/barterd replay --limit 1000` on `test/barterd/replayRow.log` exits 3 and prints `halt genesis limit steps` |
-| `barterd no crypto: 4 paths and the Makefile lists checked` | static check confirming zero `crypto/` includes and zero crypto words in `src/barterd`, `test/barterdtool.c`, `test/pricetool.c` and `test/barterd`, and zero `src/crypto` or `src/front` entries in `BARTERD_*`/`PRICE_*` Makefile lists (Q-S0-17 (b)) |
+| `barterd no crypto: 5 paths, the Makefile lists and the includes checked` | static check confirming zero `crypto/` includes and zero crypto words in `src/barterd`, `test/barterdtool.c`, `test/pricetool.c`, `test/reporttool.c` and `test/barterd`, zero `src/crypto` or `src/front` entries in `BARTERD_*`/`PRICE_*`/`REPORT_*` Makefile lists, and zero `#include "(front|crypto)/` lines in `src/barterd` and `test/reporttool.c` (Q-S0-17 (b)) |
 | `gate: 0 failures` | the sum of all failures of `test/gate.sh` |
 | `review regressions: passed` | `test/review.sh` passes (including source-only replay host no-crypto, Makefile isolation and ASCII checks) |
 | `domain regressions: passed` | `build/fronttool` (the domain declaration rows) passes |

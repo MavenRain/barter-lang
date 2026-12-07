@@ -22,8 +22,21 @@ const char *replay_halt_str(ReplayHalt halt) {
   return "unknown";
 }
 
+const char *replay_kind_str(uint64_t kind) {
+  return kind < (uint64_t)LAYOUT_TAG_COUNT ? replay_kinds[kind] : "unknown";
+}
+
 const char *replay_reason_str(uint64_t reason) {
   return reason < (uint64_t)LAYOUT_REASON_COUNT ? replay_reasons[reason] : "unknown";
+}
+
+void replay_rec_init(ReplayRec *rec) {
+  memset(rec, 0, sizeof *rec);
+}
+
+void replay_rec_free(ReplayRec *rec) {
+  free(rec->rows);
+  memset(rec, 0, sizeof *rec);
 }
 
 void replay_genesis(uint64_t *gs, const uint64_t *params) {
@@ -121,18 +134,118 @@ ReplayHalt replay_apply(uint64_t *gs, const uint64_t *entry, uint64_t paid) {
   return REPLAY_HALT_NONE;
 }
 
-static int replay_log_halt(const LogReader *rd, LogErr err, FILE *out, ReplayEnd *e) {
-  fprintf(out, "halt log %s line %lu\n", log_err_str(err), rd->line);
-  e->halt = REPLAY_HALT_LOG;
+/* Emits one judged entry: prints the text line when REC is NULL, else appends
+ * a ReplayRow to REC. Returns 1 on success, 0 on recorder OOM. */
+static int replay_emit_step(FILE *out, ReplayRec *rec, uint64_t k, uint64_t h,
+                            uint64_t tag, int accepted, uint64_t next,
+                            uint64_t paid, uint64_t reason) {
+  if (rec == NULL) {
+    if (out != NULL) {
+      if (accepted) {
+        fprintf(out, "step %llu h %llu %s accept next %llu paid %llu\n",
+                (unsigned long long)k, (unsigned long long)h, replay_kinds[tag],
+                (unsigned long long)next, (unsigned long long)paid);
+      } else {
+        fprintf(out, "step %llu h %llu %s reject %s\n",
+                (unsigned long long)k, (unsigned long long)h, replay_kinds[tag],
+                replay_reason_str(reason));
+      }
+    }
+    return 1;
+  }
+  if (rec->len == rec->cap) {
+    size_t ncap = rec->cap == 0u ? 16u : rec->cap * 2u;
+    ReplayRow *nr;
+    if (ncap < rec->cap || ncap > SIZE_MAX / sizeof *nr) {
+      rec->oom = 1;
+      return 0;
+    }
+    nr = realloc(rec->rows, ncap * sizeof *nr);
+    if (nr == NULL) {
+      rec->oom = 1;
+      return 0;
+    }
+    rec->rows = nr;
+    rec->cap = ncap;
+  }
+  rec->rows[rec->len].step = k;
+  rec->rows[rec->len].height = h;
+  rec->rows[rec->len].next = accepted ? next : 0u;
+  rec->rows[rec->len].paid = accepted ? paid : 0u;
+  rec->rows[rec->len].reason = accepted ? 0u : (uint32_t)reason;
+  rec->rows[rec->len].kind = (uint16_t)tag;
+  rec->rows[rec->len].accepted = accepted ? 1u : 0u;
+  rec->len++;
+  return 1;
+}
+
+/* Records a halt in E and prints the text halt line when REC is NULL.
+ * Returns REPLAY_RC_HALT. */
+static int replay_emit_halt(FILE *out, const ReplayRec *rec, ReplayEnd *e,
+                            ReplayHalt halt, const char *text,
+                            uint64_t k, uint64_t h) {
+  e->halt = halt;
+  if (halt == REPLAY_HALT_STEP && text != NULL) {
+    size_t n = strlen(text);
+    if (n >= sizeof e->halt_text) n = sizeof e->halt_text - 1u;
+    memcpy(e->halt_text, text, n);
+    e->halt_text[n] = '\0';
+    e->has_halt_text = 1;
+  }
+  if (k > 0u) {
+    e->stopped_step = k;
+    e->stopped_height = h;
+  }
+  if (rec == NULL && out != NULL) {
+    if (halt == REPLAY_HALT_LOG) {
+      fprintf(out, "halt log %s line %lu\n", log_err_str(e->log_err), e->log_line);
+    } else if (halt == REPLAY_HALT_MEMORY) {
+      fputs("halt memory\n", out);
+    } else if (e->genesis) {
+      if (halt == REPLAY_HALT_STEP) {
+        fprintf(out, "halt genesis %s\n", text != NULL ? text : "");
+      } else if (halt == REPLAY_HALT_REJECT) {
+        fprintf(out, "halt genesis reject %s\n", replay_reason_str(e->reason));
+      } else {
+        fprintf(out, "halt genesis %s\n", replay_halt_str(halt));
+      }
+    } else {
+      const char *what = halt == REPLAY_HALT_STEP && text != NULL ? text : replay_halt_str(halt);
+      fprintf(out, "halt %s step %llu\n", what, (unsigned long long)k);
+    }
+  }
+  return REPLAY_RC_HALT;
+}
+
+/* Records the accepted end state in E and prints the text head line when
+ * REC is NULL. */
+static void replay_emit_head(FILE *out, const ReplayRec *rec,
+                             const uint64_t *gs, ReplayEnd *e) {
+  size_t i;
+  e->at = gs[LAYOUT_SS_AT];
+  e->accts = gs[LAYOUT_ACCTS];
+  e->spent = gs[LAYOUT_SPENT];
+  for (i = 0u; i < (size_t)LAYOUT_PRICE_COUNT; i++) {
+    e->cur_prices[i] = gs[(size_t)LAYOUT_SS_CUR + (size_t)LAYOUT_PR_PRICES + i];
+    e->next_prices[i] = gs[(size_t)LAYOUT_SS_NEXT + (size_t)LAYOUT_PR_PRICES + i];
+  }
+  if (rec == NULL && out != NULL) {
+    fprintf(out, "head %llu at %llu accts %llu spent %llu\n", (unsigned long long)e->head,
+            (unsigned long long)e->at, (unsigned long long)e->accts, (unsigned long long)e->spent);
+  }
+}
+
+static int replay_log_halt(const LogReader *rd, LogErr err, FILE *out,
+                           const ReplayRec *rec, ReplayEnd *e) {
   e->log_err = err;
   e->log_line = rd->line;
-  return REPLAY_RC_HALT;
+  return replay_emit_halt(out, rec, e, REPLAY_HALT_LOG, NULL, 0u, 0u);
 }
 
 /* The genesis probe: a deposit of amount 0 at height 0 on the genesis
  * state. The state update is not applied. Returns 1 if the module accepts. */
 static int replay_probe(const uint64_t *gs, uint64_t *entry, ReplayStepFn step,
-                        void *ctx, FILE *out, ReplayEnd *e) {
+                        void *ctx, FILE *out, const ReplayRec *rec, ReplayEnd *e) {
   ReplayStep res;
   ReplayHalt halt;
   const char *msg;
@@ -141,19 +254,16 @@ static int replay_probe(const uint64_t *gs, uint64_t *entry, ReplayStepFn step,
   memset(&res, 0, sizeof res);
   e->genesis = 1;
   if ((msg = step(ctx, gs, entry, &res)) != NULL) {
-    fprintf(out, "halt genesis %s\n", msg);
-    e->halt = REPLAY_HALT_STEP;
+    replay_emit_halt(out, rec, e, REPLAY_HALT_STEP, msg, 0u, 0u);
     return 0;
   }
   if ((halt = replay_check(gs, entry, &res)) != REPLAY_HALT_NONE) {
-    fprintf(out, "halt genesis %s\n", replay_halt_str(halt));
-    e->halt = halt;
+    replay_emit_halt(out, rec, e, halt, NULL, 0u, 0u);
     return 0;
   }
   if (res.status == 2u) {
-    fprintf(out, "halt genesis reject %s\n", replay_reason_str(res.out[0]));
-    e->halt = REPLAY_HALT_REJECT;
     e->reason = res.out[0];
+    replay_emit_halt(out, rec, e, REPLAY_HALT_REJECT, NULL, 0u, 0u);
     return 0;
   }
   e->genesis = 0;
@@ -162,52 +272,58 @@ static int replay_probe(const uint64_t *gs, uint64_t *entry, ReplayStepFn step,
 
 static int replay_go(LogReader *rd, uint64_t *gs, uint64_t *entry, uint64_t *params,
                      ReplayStepFn step, void *ctx, const ReplayOpts *opts,
-                     FILE *out, ReplayEnd *e) {
+                     ReplayRec *rec, FILE *out, ReplayEnd *e) {
   ReplayStep res;
   ReplayHalt halt;
   LogErr lerr;
   const char *msg;
   uint64_t k = 0u, h, i;
   int got = 0;
-  if ((lerr = log_read_head(rd, params)) != LOG_OK) return replay_log_halt(rd, lerr, out, e);
+  if ((lerr = log_read_head(rd, params)) != LOG_OK) return replay_log_halt(rd, lerr, out, rec, e);
   replay_genesis(gs, params);
-  if (!replay_probe(gs, entry, step, ctx, out, e)) return REPLAY_RC_HALT;
+  if (!replay_probe(gs, entry, step, ctx, out, rec, e)) return REPLAY_RC_HALT;
   for (;;) {
-    if ((lerr = log_read_entry(rd, entry, &got)) != LOG_OK) return replay_log_halt(rd, lerr, out, e);
+    if ((lerr = log_read_entry(rd, entry, &got)) != LOG_OK) return replay_log_halt(rd, lerr, out, rec, e);
     if (!got) break;
     k++;
     h = replay_entry_height(entry);
     memset(&res, 0, sizeof res);
     if ((msg = step(ctx, gs, entry, &res)) != NULL) {
-      fprintf(out, "halt %s step %llu\n", msg, (unsigned long long)k);
-      e->halt = REPLAY_HALT_STEP;
-      return REPLAY_RC_HALT;
+      return replay_emit_halt(out, rec, e, REPLAY_HALT_STEP, msg, k, h);
     }
     halt = replay_check(gs, entry, &res);
     if (halt == REPLAY_HALT_NONE && res.status == 0u) halt = replay_apply(gs, entry, res.out[1]);
     if (halt != REPLAY_HALT_NONE) {
-      fprintf(out, "halt %s step %llu\n", replay_halt_str(halt), (unsigned long long)k);
-      e->halt = halt;
-      return REPLAY_RC_HALT;
+      return replay_emit_halt(out, rec, e, halt, NULL, k, h);
     }
     if (res.status == 2u) {
-      fprintf(out, "step %llu h %llu %s reject %s\n", (unsigned long long)k,
-              (unsigned long long)h, replay_kinds[entry[0]], replay_reason_str(res.out[0]));
+      if (!replay_emit_step(out, rec, k, h, entry[0], 0, 0u, 0u, res.out[0])) {
+        return replay_emit_halt(out, rec, e, REPLAY_HALT_MEMORY, NULL, 0u, 0u);
+      }
       e->reason = res.out[0];
+      e->stopped_step = k;
+      e->stopped_height = h;
       return REPLAY_RC_REJECT;
     }
-    fprintf(out, "step %llu h %llu %s accept next %llu paid %llu\n", (unsigned long long)k,
-            (unsigned long long)h, replay_kinds[entry[0]], (unsigned long long)res.out[0],
-            (unsigned long long)res.out[1]);
+    if (!replay_emit_step(out, rec, k, h, entry[0], 1, res.out[0], res.out[1], 0u)) {
+      return replay_emit_halt(out, rec, e, REPLAY_HALT_MEMORY, NULL, 0u, 0u);
+    }
     e->steps = k;
     e->head = h;
+    if (entry[0] == (uint64_t)LAYOUT_TAG_FILL) {
+      e->fills++;
+      if (res.out[1] == 1u) e->paid++;
+    } else if (entry[0] == (uint64_t)LAYOUT_TAG_AMEND) {
+      e->amends++;
+    } else if (entry[0] == (uint64_t)LAYOUT_TAG_DEPOSIT) {
+      e->deposits++;
+    } else if (entry[0] == (uint64_t)LAYOUT_TAG_WITHDRAW) {
+      e->withdraws++;
+    }
   }
-  e->at = gs[LAYOUT_SS_AT];
-  e->accts = gs[LAYOUT_ACCTS];
-  e->spent = gs[LAYOUT_SPENT];
-  fprintf(out, "head %llu at %llu accts %llu spent %llu\n", (unsigned long long)e->head,
-          (unsigned long long)e->at, (unsigned long long)e->accts, (unsigned long long)e->spent);
-  if (opts != NULL && opts->dump && opts->dump_w <= (uint64_t)LAYOUT_GS_WORDS &&
+  replay_emit_head(out, rec, gs, e);
+  if (rec == NULL && out != NULL && opts != NULL && opts->dump &&
+      opts->dump_w <= (uint64_t)LAYOUT_GS_WORDS &&
       opts->dump_n <= (uint64_t)LAYOUT_GS_WORDS - opts->dump_w) {
     fprintf(out, "dump %llu:%llu", (unsigned long long)opts->dump_w, (unsigned long long)opts->dump_n);
     for (i = 0u; i < opts->dump_n; i++) {
@@ -222,20 +338,20 @@ int replay_run(const unsigned char *log, size_t len, ReplayStepFn step,
                void *ctx, const ReplayOpts *opts, FILE *out, ReplayEnd *end) {
   const size_t words = (size_t)LAYOUT_GS_WORDS + (size_t)LAYOUT_ENTRY_WORDS + (size_t)LAYOUT_PARAMS_WORDS;
   uint64_t *buf = malloc(words * sizeof *buf);
+  ReplayRec *rec = opts != NULL ? opts->rec : NULL;
   LogReader rd;
   ReplayEnd e;
   int rc;
   memset(&e, 0, sizeof e);
   if (buf == NULL) {
-    fputs("halt memory\n", out);
-    e.halt = REPLAY_HALT_MEMORY;
-    rc = REPLAY_RC_HALT;
+    rc = replay_emit_halt(out, rec, &e, REPLAY_HALT_MEMORY, NULL, 0u, 0u);
   } else {
     log_reader_init(&rd, log, len);
     rc = replay_go(&rd, buf, buf + LAYOUT_GS_WORDS, buf + LAYOUT_GS_WORDS + LAYOUT_ENTRY_WORDS,
-                   step, ctx, opts, out, &e);
+                   step, ctx, opts, rec, out, &e);
     free(buf);
   }
+  e.rc = rc;
   if (end != NULL) *end = e;
   return rc;
 }

@@ -895,8 +895,8 @@ bd_tool() {
     fail=$((fail + 1))
   fi
 }
-# barterd bad module, barterd rules and barterd log (C, test/barterdtool.c).
-bd_tool barterdtool 56
+# barterd bad module, barterd rules, barterd log and json report (C, test/barterdtool.c).
+bd_tool barterdtool 71
 # barterd replay: test/barterd/expect.txt gives the exit status and the
 # stdout lines of `barterd replay` for each fixture log (the grammar is in
 # the file). Each log of test/barterd must have a row. A row with a `dump`
@@ -972,6 +972,15 @@ echo "barterd lockstep verdicts: $bd_lock checked"
 # `barterd serve` with $tmp/t1.wasm and the logs of test/barterd/price.
 bd_tool pricetool 31
 bd_tool pricetool 28 build/barterd "$tmp/t1.wasm" test/barterd/price
+# barterd replay --json (C, test/reporttool.c). Mode R: 23 rows. For each
+# log of test/barterd/expect.txt a golden row (test/barterd/json), a
+# grammar row (strict JSON, key sequence, value types) and a parity row
+# (the text mode lines made again from the record); the limit record and
+# 3 rows covering usage, input and output errors. Mode S: 11 rows from
+# test/json/report-expect.txt, with a golden row and a grammar row for
+# `langc [--kit] report PROG`, plus `static_missing_file`.
+bd_tool reporttool 23 build/barterd "$tmp/t1.wasm" test/barterd
+bd_tool reporttool 11 build/langc test/json
 # barterd limit: 1000 steps do not complete the genesis step. The replay
 # must exit 3 and print `halt genesis limit steps`.
 bd_status=0
@@ -984,14 +993,16 @@ else
 fi
 # barterd no crypto (Q-S0-17 (b)): the replay host, its tools and its
 # fixtures have no include of crypto/ and no name of the fixed word list.
-# The BARTERD_ and PRICE_ lists of the Makefile name no file of src/crypto
-# or src/front.
-if rg -n -i 'crypto/|keccak|poseidon|bn254|schnorr|honk|pairing|u256' src/barterd test/barterdtool.c test/pricetool.c test/barterd >"$tmp/bd-crypto.txt" ||
-  rg -n '^(BARTERD|PRICE)_[A-Z_]* *=.*src/(crypto|front)' Makefile >>"$tmp/bd-crypto.txt"; then
+# The BARTERD_, PRICE_ and REPORT_ lists of the Makefile name no file of
+# src/crypto or src/front. src/barterd and test/reporttool.c have no include
+# of front/ or crypto/.
+if rg -n -i 'crypto/|keccak|poseidon|bn254|schnorr|honk|pairing|u256' src/barterd test/barterdtool.c test/pricetool.c test/reporttool.c test/barterd >"$tmp/bd-crypto.txt" ||
+  rg -n '^(BARTERD|PRICE|REPORT)_[A-Z_]* *=.*src/(crypto|front)' Makefile >>"$tmp/bd-crypto.txt" ||
+  rg -n '#include "(front|crypto)/' src/barterd test/reporttool.c >>"$tmp/bd-crypto.txt"; then
   echo "FAIL barterd no crypto: $(head -n 1 "$tmp/bd-crypto.txt" | cut -c 1-160)"
   fail=$((fail + 1))
 else
-  echo "barterd no crypto: 4 paths and the Makefile lists checked"
+  echo "barterd no crypto: 5 paths, the Makefile lists and the includes checked"
 fi
 
 status=0

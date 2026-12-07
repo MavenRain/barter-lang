@@ -40,24 +40,62 @@ typedef enum {
 /* Exit status of a replay. */
 enum { REPLAY_RC_ACCEPT = 0, REPLAY_RC_REJECT = 1, REPLAY_RC_HALT = 3 };
 
+enum { REPLAY_HALT_TEXT_MAX = 128 };
+
+/* One judged entry verdict recorded during a replay (accept or reject). */
+typedef struct {
+  uint64_t step;     /* 1-based entry index */
+  uint64_t height;   /* height word of the entry */
+  uint64_t next;     /* soNext (accept only) */
+  uint64_t paid;     /* soPaid (accept only) */
+  uint32_t reason;   /* Reason tag (reject only) */
+  uint16_t kind;     /* LAYOUT_TAG_* */
+  uint16_t accepted; /* 1 accept, 0 reject */
+} ReplayRow;
+
+/* In-memory recorder of judged verdicts for JSON reporting. */
+typedef struct {
+  ReplayRow *rows;
+  size_t len;
+  size_t cap;
+  int oom; /* 1 if growing the array failed */
+} ReplayRec;
+
 typedef struct {
   int dump;                /* 1: print DUMP_N words of the last gs from DUMP_W */
   uint64_t dump_w, dump_n; /* the caller checks dump_w + dump_n <= LAYOUT_GS_WORDS */
+  ReplayRec *rec;          /* non-NULL: record verdicts instead of printing text */
 } ReplayOpts;
 
 /* How a replay ended (for callers that do not read the printed lines). */
 typedef struct {
+  int rc;                /* REPLAY_RC_ACCEPT, REPLAY_RC_REJECT or REPLAY_RC_HALT */
   ReplayHalt halt;       /* REPLAY_HALT_NONE on accept and on reject */
   int genesis;           /* 1: the halt came from the genesis probe */
+  int has_halt_text;     /* 1: halt_text holds the step halt text */
+  char halt_text[REPLAY_HALT_TEXT_MAX];
   LogErr log_err;        /* set when halt is REPLAY_HALT_LOG */
   unsigned long log_line;
   uint64_t steps;        /* entries that the replay accepted */
-  uint64_t reason;       /* Reason tag of a reject */
+  uint64_t reason;       /* Reason tag of a reject or genesis reject */
+  uint64_t stopped_step; /* 1-based entry index on entry reject or entry halt, else 0 */
+  uint64_t stopped_height; /* height word of that entry */
+  uint64_t fills;        /* accepted fill entries */
+  uint64_t paid;         /* accepted fill entries with soPaid 1 */
+  uint64_t deposits;     /* accepted deposit entries */
+  uint64_t withdraws;    /* accepted withdraw entries */
+  uint64_t amends;       /* accepted amend entries */
   uint64_t head, at, accts, spent; /* the head line values */
+  uint64_t cur_prices[LAYOUT_PRICE_COUNT];  /* ssCur prices on accept */
+  uint64_t next_prices[LAYOUT_PRICE_COUNT]; /* ssNext prices on accept */
 } ReplayEnd;
 
 const char *replay_halt_str(ReplayHalt halt);
+const char *replay_kind_str(uint64_t kind);
 const char *replay_reason_str(uint64_t reason);
+
+void replay_rec_init(ReplayRec *rec);
+void replay_rec_free(ReplayRec *rec);
 
 /* Sets GS to govState p p 0 bkZero. */
 void replay_genesis(uint64_t *gs, const uint64_t *params);

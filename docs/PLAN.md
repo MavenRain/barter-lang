@@ -286,6 +286,16 @@ part 2, second commit).
 | 2026-12-06 | Q-S10-U5-1 (D-U5-1) "(a) Keep pinned dump cells in test/barterd/expect.txt (Recommended)": compare `barterd replay --dump 0:25105` against the 497 pinned nonzero `cell` lines in `test/barterd/expect.txt` across 3 dump blocks (`replayRow.log`, `replaySame.log`, `stepFresh.log`), verified against guest lockstep eval and `test/eval/expect.txt`. | USER, S10 |
 | 2026-12-06 | Q-S10-U5-2 (D-U5-2) "(a) Keep S10 and Q-* tags in gate and review comments (Recommended)": keep the `S10`, `Q-S10-6 (a)`, `Q-S10-7 (a)` and `Q-S0-17 (b)` tags in the new comments of `test/gate.sh` and `test/review.sh`, matching existing `S9a` to `S9d` comments. | USER, S10 |
 | 2026-12-06 | Q-S10-U6-1 "(a) Grant full sequential make check (Recommended)": run the full `make check` (`test/gate.sh` with all 193 `test/eval/expect.txt` rows, including the 11 pre-S9d over-cap `examples/spend.lang` rows, sequentially inside the 5 GiB eval arena), matching S9d close practice Q-S9d-U5-2. | USER, S10 |
+| 2026-12-06 | Q-S11-1 "(a) Two T5 producers (Recommended)": produce static facts from `langc [--kit] report PROG` (`barter-t5-static-v1`) and replay verdicts from `barterd replay --json MODULE.wasm LOG` (`barter-t5-replay-v1`), with no law count in `barterd`. | USER, S11 |
+| 2026-12-06 | Q-S11-2 "(a) Single-line fixed-key buffered JSON (Recommended)": write one LF-terminated JSON line in fixed key order, built in memory before writing so stdout never holds a partial record. | USER, S11 |
+| 2026-12-06 | Q-S11-3 "(a) Guest words as decimal strings, host counts as numbers (Recommended)": encode every guest word as a decimal string so u64 prices and heights stay exact in `jq` and JavaScript, and encode host and compiler counts as JSON numbers. | USER, S11 |
+| 2026-12-06 | Q-S11-4 "(a) JSON line on exit 0, 1 and 3 from the engine (Recommended)": print the JSON line whenever `replay_run` ran (accept, reject or engine halt) and leave stdout empty on exit 2 and on module load, validate or ABI pin failures. | USER, S11 |
+| 2026-12-06 | Q-S11-5 "(a) One verdicts row per judged entry with height (Recommended)": emit one `verdicts` row per judged entry holding its height word, and emit `GovState` image facts (`head`, `accts`, `spent`, `at`, `cur`, `next`) on accept only. | USER, S11 |
+| 2026-12-06 | Q-S11-6 "(a) Fixed liveness object for OI-12 in both reports (Recommended)": emit the fixed OI-12 `liveness` object in both T5 reports, with `"protocol":"WRK"` in the static report only. | USER, S11 |
+| 2026-12-06 | Q-S11-7 "(a) Checked-module law counts, pinned group table and PLAN buckets (Recommended)": count domain and program laws from the checked module, group the 24 domain laws via a pinned name table with `unclassified`, and include the PLAN section 6 buckets table. | USER, S11 |
+| 2026-12-06 | Q-S11-8 "(a) Refuse --json with --dump as usage error (Recommended)": reject `barterd replay --json --dump` with exit status 2 and empty stdout. | USER, S11 |
+| 2026-12-06 | Q-S11-9 "(a) Single C test driver test/reporttool.c (Recommended)": run golden, RFC 8259 grammar and text-parity checks in C (`build/reporttool`), wired into `test/gate.sh` through `bd_tool` lines only. | USER, S11 |
+| 2026-12-07 | Q-S11-U6-1 "(a) Grant full sequential make check (Recommended)": run the full `make check` (`test/gate.sh` with all 193 `test/eval/expect.txt` rows, including the 11 pre-S9d over-cap `examples/spend.lang` rows, sequentially inside the 5 GiB eval arena), matching S10 close practice Q-S10-U6-1 and S9d close practice Q-S9d-U5-2. | USER, S11 |
 
 The seed is `bin/new-lang.sh barter-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -1905,8 +1915,21 @@ the kit row "a trap is equal to a trap". The host crypto ABI and
   tally, for the WRK protocol (Q-S0-16 (a), M1). The module runs the
   rounds of one member (Q-S1-2 (a)): base OT, OT extension, the
   authenticated preprocessing, the garbling and the evaluation (OI-13).
-- T5: a JSON report: swap facts, governance facts, law counts, the verdict
-  at each height.
+- T5: a JSON report with two single-line buffered producers (Q-S11-1 to
+  Q-S11-9 (a)): `langc [--kit] report PROG` (`src/front/report.{h,c}`,
+  schema `barter-t5-static-v1`) reports check diagnostics, progress
+  counts, domain and program law counts (24 domain `law def` across 5
+  groups plus `unclassified` and the 4 section 6 buckets), static swap
+  and governance facts (`Reason` and `Entry` constructors, `Book` cap
+  1024, `price_count` 3, program definition counts), entry ABI lines,
+  and the fixed OI-12 `liveness` object with `"protocol":"WRK"`;
+  `barterd replay --json MODULE.wasm LOG` (`src/barterd/report.{h,c}`,
+  schema `barter-t5-replay-v1`) reports the ABI pin, overall verdict and
+  exit code (0, 1 or 3), reason and halt object, stop stage/step/height,
+  accepted swap and governance counts, final `GovState` image facts on
+  accept only, the fixed OI-12 `liveness` object, and one `verdicts` row
+  for each judged entry (guest words as decimal strings, host counts as
+  numbers).
 
 ### 8.3 Four C programs
 
@@ -2111,8 +2134,8 @@ gate; logs that are kept come from a serial run.
 | S9c2 | T1 lowering part 3b (Q-S9-2 (a), Q-S9c-1 (a), Q-S9c-2 (a), Q-S9c-5 to Q-S9c-8 (a)): `settleT1` in `domain/t1.lang` (`slot 29253 out 1 err 1`, 9668 Wasm locals, 1358032 B body, 64 KiB scratch tier) and full `zkVrf` lowering (`t1.wasm` 2438226 B / 1524 pages / 42/64 helpers / 83 funcs; gate: 57 t1 rows (29 D, 15 G, 3 E, 7 I, 3 L, 0 mismatches), 0 failures; 8/8 S9c2 mutants killed (7 row kills + `m4` check kill), 12/12 total S9c mutants killed across S9c1 and S9c2) | DONE (2026-12-04) |
 | S9d | T1 lowering part 4 (Q-S9-2 (a), Q-S9-3 (a), Q-S9d-1 to Q-S9d-5 (a), Q-S9d-U5-1 (a), Q-S9d-U5-2 (a)): `StepOut`, `stNext`, `stPaid`, `govStepOut`, `vdMap` and lockstep host model (`HParams`, `HState`, `hpForget`, `hsForget`, `hsApply`, `lsGo`) in `domain/domain.lang`; `govStepT1` in `domain/t1.lang` (`slot 31558 out 2 err 1`, 9671 Wasm locals, 1379064 B body; `t1.wasm` 3817310 B / 1526 pages / 42/64 helpers / 52/64 sealed defs / 84 funcs; zero compiler C changes and zero new opcodes in `src/wasmop.h`); `test/gate.sh` `hostrows` checks non-empty D-row wants; 91 `t1` rows (52 D with 23 pinned `govStepT1` wants, 22 G including `fiNext`, 4 E, 9 I, 4 L, 0 mismatches), 193 `expect.txt` evals (+9 lockstep rows in `examples/params.lang` and `examples/spend.lang`), `gate: 0 failures`; all mutants `m1`..`m10` (including `m1a`, `m1b`, `m1c`) killed in both design and gate forms (`m0` PASS) | DONE (2026-12-05) |
 | S10 | `barterd` replay mode (Q-S0-17 (b), Q-S0-19 (a), Q-S1-7 (a), Q-S10-1 to Q-S10-7 (a), Q-S10-U5-1 (a), Q-S10-U5-2 (a), Q-S10-U6-1 (a)): C99 37-opcode Wasm interpreter and replay host `build/barterd` (`src/barterd/`: `check`, `call`, `replay`, `price`, loopback `serve`), zero crypto code and zero edits to `src/wasmop.h`, `src/wasm.c`, `src/front/*`; `test/barterdtool.c` (56/56 pass), `test/pricetool.c` (Mode A 30/30, Mode B 27/27 pass), `test/barterd/` (6 replay logs, 5 price logs, `expect.txt` with 497 pinned nonzero cells across 3 `0:25105` dumps); gate checks 50 `barterd check` modules, 1846 `barterd differential` cases, 297 `barterd` host rows, ABI pin, 6 replay logs, 5 lockstep verdicts, `--limit 1000` halt and static no-crypto isolation (`gate: 0 failures`); all 13 mutants `m1`..`m13` killed on named rows (`m0` PASS) | DONE (2026-12-06) |
-| S11 | T5 JSON report | NEXT |
-| S12 | T2 relation export (Q-S0-6 (a), Q-S0-14 (a)) and the TFHE share relation (Q-S1-1 (a)) | |
+| S11 | T5 JSON report (Q-S11-1 to Q-S11-9 (a), Q-S11-U6-1 (a)): two single-line buffered JSON producers (`langc [--kit] report PROG` in `src/front/report.{h,c}`, schema `barter-t5-static-v1`, and `barterd replay --json MODULE.wasm LOG` in `src/barterd/report.{h,c}`, schema `barter-t5-replay-v1`), guest words as decimal strings and host counts as numbers, fixed OI-12 `liveness` object in both reports (`"protocol":"WRK"` in static only), `--json --dump` refused (exit 2), empty stdout on IO/usage/bad-module/ABI failures; `test/barterdtool.c` (71/71 pass, +15 JSON report rows), `test/reporttool.c` (Mode R 22/22 on 7 replay goldens in `test/barterd/json/`, Mode S 11/11 on 5 static goldens and `report-expect.txt` in `test/json/`), expanded no-crypto isolation (5 paths, `BARTERD_*`/`PRICE_*`/`REPORT_*` Makefile lists, `#include` checks in `src/barterd` and `test/reporttool.c`), zero edits to `src/wasmop.h`, `src/wasm.c` and existing `src/front/*` (`gate: 0 failures`); all 20 mutants (`m1`..`m13`, `m14a`, `m14b`, `m15a`, `m15b`, `m16`, `m16h`, `m17`) killed (`m0` PASS) | DONE (2026-12-07) |
+| S12 | T2 relation export (Q-S0-6 (a), Q-S0-14 (a)) and the TFHE share relation (Q-S1-1 (a)) | NEXT |
 | S13 | T3 FHE circuit, the depth bound, the share checks (Q-S1-1 (a), OI-14) | |
 | S14 | T4 Bristol circuits for WRK (Q-S0-16 (a)) | |
 | S14b | T4 part 2: the WRK party program in the module (Q-S1-2 (a)): base OT, OT extension, preprocessing, garbling, evaluation (OI-13) | |
@@ -2156,7 +2179,11 @@ and S14b. S9 needs S8b to S8d.
 - OI-11 `doc-check.pl` was not run at S0 (gavel and ratify S0 precedent).
 - OI-12 WRK has no guaranteed output: one corrupt member can abort a T4
   run (Q-S0-16 (a)). An aborted run is a loss of liveness, not of safety.
-  T5 states it.
+  T5 states it (Q-S11-6 (a)): both T5 JSON reports print the fixed
+  `liveness` object
+  `"liveness":{"guaranteed_output":false,"aborted_run":"liveness_loss","safety":"kept","item":"OI-12"}`,
+  with `"protocol":"WRK"` in the static report (`barter-t5-static-v1`)
+  only.
 - OI-13 The base OT, the OT extension, the garbling hash and the PRF of
   the WRK port are fixed at S14b (a question then). No sibling source.
 - OI-14 The TFHE parameters, the noise bound of a share and the threshold

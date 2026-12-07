@@ -9,6 +9,7 @@
 #include "front/front.h"
 #include "front/json.h"
 #include "front/lower.h"
+#include "front/report.h"
 #include "target.h"
 
 #define ARENA_LIMIT_BYTES ((size_t)5 << 30) /* 1 << 32 before S8c2 u6 (Q-S8c2-u6-7 (a)): the FA verifier row stopped at 4 GiB; 1 << 31 before S8c2 u4 (ruling A): the FA delta row (one feInv) stopped at 2 GB; 1 << 30 before S8c u3b (Q-S8c-12 (a)): the u3b domain load adds 65 MB to each row; fpPtGuest rows 5 and 6 take 1.11 GB */
@@ -19,6 +20,7 @@ typedef enum {
   CMD_IR,
   CMD_ABI,
   CMD_BUILD,
+  CMD_REPORT,
   CMD_FMT,
 } Command;
 
@@ -44,6 +46,7 @@ static const struct {
   {"ir", CMD_IR},
   {"abi", CMD_ABI},
   {"build", CMD_BUILD},
+  {"report", CMD_REPORT},
   {"fmt", CMD_FMT},
 };
 
@@ -53,6 +56,7 @@ static int usage(FILE *err) {
         "       langc [--kit] ir PROG\n"
         "       langc [--kit] abi PROG [--text]\n"
         "       langc [--kit] build PROG -o OUT [--runtime]\n"
+        "       langc [--kit] report PROG\n"
         "       langc fmt [--check] PROG\n"
         "--kit: the kit mode, the trusted test scope of the kit gate\n", err);
   return 2;
@@ -94,6 +98,7 @@ static int parse_options(int argc, char **argv, Options *opt, Diag *diag) {
       opt->prog_path = argv[2 + opt->json];
       return argc == 3 + opt->json ? 1 : diag_fail(diag, "USAGE", NULL, "too many arguments");
     case CMD_IR:
+    case CMD_REPORT:
       return argc == 3 ? 1 : diag_fail(diag, "USAGE", NULL, "too many arguments");
     case CMD_ABI:
       /* The JSON ABI is the default; --text gives the C-K4-16 lines (C-c7-1). */
@@ -185,6 +190,7 @@ static int run_target(const Options *opt, Machine *machine, Diag *diag) {
     case CMD_CHECK:
     case CMD_EVAL:
     case CMD_BUILD:
+    case CMD_REPORT:
     case CMD_FMT:
       break;
   }
@@ -207,6 +213,28 @@ static int check_json(const Options *opt, Arena *arena, Diag *diag) {
     && check_program_progress(arena, &decls, &machine, diag, opt->mode, &progress);
   if (!ok && diag->set && (strncmp(diag->code, "IO", 2) == 0 || strcmp(diag->code, "OOM") == 0)) return 2;
   json_check(stdout, opt->prog_path, diag, &progress);
+  return ok ? 0 : 1;
+}
+
+/* langc [--kit] report PROG: exit 0 or 1 with the single-line static report
+   on stdout and nothing on stderr; exit 2 with no stdout on usage, IO or OOM. */
+static int run_report(const Options *opt, Arena *arena, Diag *diag) {
+  char *text = NULL;
+  size_t len = 0;
+  DeclList decls;
+  Machine machine;
+  CheckProgress progress;
+  int loaded;
+  int ok;
+  memset(&machine, 0, sizeof machine);
+  memset(&progress, 0, sizeof progress);
+  if (!read_source(arena, opt->prog_path, &text, &len, diag)) return 2;
+  loaded = front_load(arena, opt->prog_path, text, len, &decls, diag);
+  ok = loaded && check_program_progress(arena, &decls, &machine, diag, opt->mode, &progress);
+  if (!ok && diag->set && (strncmp(diag->code, "IO", 2) == 0 || strcmp(diag->code, "OOM") == 0)) return 2;
+  if (!report_static_json(stdout, opt->prog_path, opt->mode, ok, loaded ? &machine : NULL, diag, &progress)) {
+    return diag_fail(diag, "IO", NULL, "cannot write the report") + 2;
+  }
   return ok ? 0 : 1;
 }
 
@@ -250,6 +278,7 @@ static int run_fmt(const Options *opt, Arena *arena, Diag *diag) {
 
 static int run(const Options *opt, Arena *arena, Diag *diag) {
   if (opt->command == CMD_CHECK && opt->json) return check_json(opt, arena, diag);
+  if (opt->command == CMD_REPORT) return run_report(opt, arena, diag);
   char *text = NULL;
   size_t len = 0;
   if (!read_source(arena, opt->prog_path, &text, &len, diag)) return 2;
@@ -268,6 +297,7 @@ static int run(const Options *opt, Arena *arena, Diag *diag) {
     case CMD_IR:
     case CMD_ABI:
     case CMD_BUILD:
+    case CMD_REPORT:
     case CMD_FMT:
       break;
   }
@@ -291,7 +321,7 @@ int main(int argc, char **argv) {
   /* check --json puts a refusal on stdout only (S8, Q-S8-3 (a)); fmt
      --check prints its own `PROG:LINE: not canonical` line, with no diag
      (Q-S8-4 (a)); the Wasm writer prints its refusal line with no diag. */
-  int in_json = status == 1 && opt.command == CMD_CHECK && opt.json;
+  int in_json = status == 1 && ((opt.command == CMD_CHECK && opt.json) || opt.command == CMD_REPORT);
   if (status != 0 && !in_json && diag.set) diag_print(&diag, stderr);
   return status;
 }

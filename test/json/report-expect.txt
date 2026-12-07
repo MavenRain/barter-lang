@@ -1,0 +1,5 @@
+examples/params.lang kit 0 report-params.json
+examples/swap.lang guest 0 report-swap.json
+examples/spend.lang kit 0 report-spend.json
+examples/base.lang guest 0 report-base.json
+test/check/read-amount.lang guest 1 report-read-amount.json

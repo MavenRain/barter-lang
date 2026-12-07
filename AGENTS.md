@@ -10,17 +10,19 @@ program that can have a runtime error. See `README.md` for when to use it.
 
 ## Status
 
-Through S10: the kernel, crypto prelude, T1 Wasm target (`domain/t1.lang`
-with `govStepT1`), and the C99 replay host `build/barterd` are in place.
-Read `docs/PLAN.md` section 12 for the slice table (S11 T5 JSON report
-is next).
+Through S11: the kernel, crypto prelude, T1 Wasm target (`domain/t1.lang`
+with `govStepT1`), the C99 replay host `build/barterd`, and the T5 JSON
+reports (`langc [--kit] report PROG` and `barterd replay --json`) are in
+place. Read `docs/PLAN.md` section 12 for the slice table (S12 T2 relation
+export is next).
 
 ## Build and test
 
 - Build: `make build` builds `build/langc`, `build/barterd` and the C
   test tools (`build/fronttool`, `build/pathtool`, `build/notraptool`,
-  `build/barterdtool`, `build/pricetool`, `build/cryptotool`,
-  `build/poseidongen`, `build/pairinggen`) with TinyCC.
+  `build/barterdtool`, `build/pricetool`, `build/reporttool`,
+  `build/cryptotool`, `build/poseidongen`, `build/pairinggen`) with
+  TinyCC.
 - Static check: `make check-clang` syntax-checks all C sources with
   `cc -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only`.
 - Gate: `make check` in the repo root runs `test/gate.sh`,
@@ -33,18 +35,29 @@ is next).
 
 - `src/barterd/`: C99 37-opcode Wasm interpreter and replay host
   (`wasm_interp.{h,c}`, `layout.h`, `log.{h,c}`, `replay.{h,c}`,
-  `price.{h,c}`, `main.c`).
+  `report.{h,c}`, `price.{h,c}`, `main.c`).
+- `src/front/report.{h,c}`: static T5 JSON report writer for
+  `langc [--kit] report PROG` (schema `barter-t5-static-v1`).
 - `test/barterd/`: text replay logs (`*.log`), price fixture logs
-  (`price/*.log`) and `expect.txt`.
-- `test/barterdtool.c` -> `build/barterdtool`: 56 C tests for bad Wasm
-  modules, host replay rules and log reader refusals.
+  (`price/*.log`), replay JSON goldens (`test/barterd/json/*.json`) and
+  `expect.txt`.
+- `test/json/`: `check --json` goldens (`expect.txt`), plus static T5
+  JSON report goldens (`report-expect.txt` and `report-*.json`).
+- `test/barterdtool.c` -> `build/barterdtool`: 71 C tests for bad Wasm
+  modules, host replay rules, log reader refusals and replay JSON reports.
 - `test/pricetool.c` -> `build/pricetool`: 31 stub tests with no
   arguments (Mode A) and 28 live `t1.wasm` CLI and `127.0.0.1` loopback
   `serve` tests when invoked as
   `build/pricetool build/barterd T1.wasm test/barterd/price` (Mode B).
-- `build/barterd`: CLI subcommands `check`, `call`, `replay`, `price`
-  and `serve`. See `docs/host/README.md` for flags, log grammar and exit
-  codes (0/1/2/3).
+- `test/reporttool.c` -> `build/reporttool`: 23 Mode R replay JSON tests
+  (golden, strict RFC 8259 grammar, text parity and CLI errors) when invoked as
+  `build/reporttool build/barterd T1.wasm test/barterd`, and 11 Mode S
+  static JSON tests (golden and grammar on `test/json/report-expect.txt`
+  and `test/json/report-*.json`) when invoked as
+  `build/reporttool build/langc test/json`.
+- `build/barterd`: CLI subcommands `check`, `call`, `replay` (text and
+  `--json`, schema `barter-t5-replay-v1`), `price` and `serve`. See
+  `docs/host/README.md` for flags, log grammar and exit codes (0/1/2/3).
 
 ### `test/barterd/expect.txt` grammar
 
@@ -67,9 +80,11 @@ ASCII text with LF line endings:
   verbatim. Do not edit them.
 - Do not add a core type or a core operation that `design/DESIGN.md` does
   not give.
-- Keep `src/barterd/`, `test/barterdtool.c`, `test/pricetool.c` and
-  `test/barterd/` free of crypto code and crypto references, and keep
-  `BARTERD_*` and `PRICE_*` Makefile lists free of `src/crypto` and
+- Keep `src/barterd/`, `test/barterdtool.c`, `test/pricetool.c`,
+  `test/reporttool.c` and `test/barterd/` free of crypto code and crypto
+  references, keep `src/barterd/` and `test/reporttool.c` free of
+  `#include "front/` and `#include "crypto/`, and keep `BARTERD_*`,
+  `PRICE_*` and `REPORT_*` Makefile lists free of `src/crypto` and
   `src/front`.
 - A question that is not ruled stays open in `docs/PLAN.md` section 1.2.
 - Do not put a wallet address, a facilitator URL or a deploy secret in the
@@ -79,6 +94,8 @@ ASCII text with LF line endings:
 
 - `langc check --json`: refusal codes, fix hints, progress counts (S8).
 - `langc fmt`: the canonical printer (S8).
+- `langc [--kit] report`: static T5 JSON report (S11).
+- `barterd replay --json`: replay T5 JSON report (S11).
 - `langc mcp`: an MCP server over stdio for authoring (S15).
 - `langc serve`: the same tools over HTTP behind x402 (S16).
 - `SKILL.md`: graded examples (S15).
