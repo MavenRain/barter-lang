@@ -53,6 +53,7 @@ static const struct {
   {"REFUSE_LOWER", "Use a form that the target can lower."},
   {"REFUSE_MAP", "Use a map form that the domain accepts."},
   {"REFUSE_NAME", "Use a different name. The domain keeps this name."},
+  {"REFUSE_NOIR", "Use distinct Noir names and u32 bounds for each closed Params definition."},
   {"REFUSE_OPEN", "Use open only in a law def of domain/domain.lang."},
   {"REFUSE_PARTIAL", "Use fold or unfold. A program cannot use def rec or a forward name."},
   {"REFUSE_RETRO", "Apply the amendment from its height + 1. It cannot change the past."},

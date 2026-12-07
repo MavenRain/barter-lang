@@ -1005,12 +1005,135 @@ else
   echo "barterd no crypto: 5 paths, the Makefile lists and the includes checked"
 fi
 
+# T2 Noir export: poseidon_nr table matches `build/poseidongen nrh`,
+# test/noir/NAME.nr matches `langc noir test/noir/NAME.lang` (guest mode),
+# test/noir/refuse/*.lang exits 1 with 0 stdout bytes and REFUSE_NOIR,
+# noir/barter/src/lib.nr matches `langc noir test/noir/gov.lang`, the
+# @PSCONST@ block matches `build/poseidongen nr`, closed stdout exits 2
+# with IO, `build/cryptotool noirkat` writes the same 8 Noir KAT files, and
+# `build/cryptotool noirguest` matches `langc --kit eval test/noir/kat.lang`
+# on katMsg, katCrossYes and katCrossNo.
+status=0
+build/poseidongen nrh >"$tmp/ps-nrh.txt" 2>"$tmp/err" || status=$?
+if [ "$status" -eq 0 ] && [ -s "$tmp/ps-nrh.txt" ] && cmp -s "$tmp/ps-nrh.txt" src/front/poseidon_nr.h; then
+  echo "poseidon_nr table: $(wc -l <"$tmp/ps-nrh.txt" | tr -d ' ') lines, same as src/front/poseidon_nr.h"
+else
+  echo "FAIL poseidon_nr table: build/poseidongen nrh exit $status, the print is not src/front/poseidon_nr.h"
+  fail=$((fail + 1))
+fi
+nrows=0
+for want in $(printf '%s\n' test/noir/*.nr | LC_ALL=C sort); do
+  nrows=$((nrows + 1))
+  name=$(basename "$want" .nr)
+  status=0
+  build/langc noir "test/noir/$name.lang" >"$tmp/nr.out" 2>"$tmp/nr.err" || status=$?
+  if [ "$status" -ne 0 ] || [ -s "$tmp/nr.err" ]; then
+    echo "FAIL noir row $name: exit $status $(head -n 1 "$tmp/nr.err" | cut -c1-120)"
+    fail=$((fail + 1))
+  elif ! cmp -s "$want" "$tmp/nr.out"; then
+    echo "FAIL noir row $name: the text is not $want: $(cmp "$want" "$tmp/nr.out" 2>&1 | cut -c1-120)"
+    fail=$((fail + 1))
+  fi
+done
+[ "$nrows" -eq 2 ] || { echo "FAIL noir rows: $nrows rows, want 2"; fail=$((fail + 1)); }
+echo "noir rows: $nrows checked"
+nrefs=0
+for src in $(printf '%s\n' test/noir/refuse/*.lang | LC_ALL=C sort); do
+  nrefs=$((nrefs + 1))
+  name=$(basename "$src" .lang)
+  status=0
+  build/langc noir "$src" >"$tmp/nrf.out" 2>"$tmp/nrf.err" || status=$?
+  first=$(head -n 1 "$tmp/nrf.err")
+  case "$status:$(test -s "$tmp/nrf.out" && echo nonempty || echo empty):$first" in
+    '1:empty:langc: REFUSE_NOIR: '*) ;;
+    *) echo "FAIL noir refusal $name: exit $status $(wc -c <"$tmp/nrf.out") bytes: $first"; fail=$((fail + 1)) ;;
+  esac
+done
+[ "$nrefs" -eq 1 ] || { echo "FAIL noir refusals: $nrefs rows, want 1"; fail=$((fail + 1)); }
+echo "noir refusals: $nrefs checked"
+status=0
+build/langc noir test/noir/gov.lang >"$tmp/np.out" 2>"$tmp/np.err" || status=$?
+if [ "$status" -ne 0 ] || [ -s "$tmp/np.err" ]; then
+  echo "FAIL noir package: exit $status $(head -n 1 "$tmp/np.err" | cut -c1-120)"
+  fail=$((fail + 1))
+elif ! cmp -s noir/barter/src/lib.nr "$tmp/np.out"; then
+  echo "FAIL noir package: noir/barter/src/lib.nr is not the emitted text: $(cmp noir/barter/src/lib.nr "$tmp/np.out" 2>&1 | cut -c1-120)"
+  fail=$((fail + 1))
+fi
+echo "noir package: 1 checked"
+status=0
+build/poseidongen nr >"$tmp/ps-noir-want.txt" 2>"$tmp/err" || status=$?
+build/langc noir test/noir/gov.lang >"$tmp/noir-const-full.nr" 2>>"$tmp/err" || status=$((status + 10))
+awk '/^\/\/ @PSCONST@ begin/,/^\/\/ @PSCONST@ end/' "$tmp/noir-const-full.nr" >"$tmp/ps-noir-got.txt"
+if [ "$status" -eq 0 ] && [ -s "$tmp/ps-noir-want.txt" ] && cmp -s "$tmp/ps-noir-want.txt" "$tmp/ps-noir-got.txt"; then
+  echo "noir constants: 1 checked"
+else
+  echo "FAIL noir constants: exit $status, emitted @PSCONST@ block is not build/poseidongen nr"
+  fail=$((fail + 1))
+fi
+status=0
+build/langc noir test/noir/gov.lang >&- 2>"$tmp/nio.err" || status=$?
+first=$(head -n 1 "$tmp/nio.err")
+case "$status:$first" in
+  '2:langc: IO: '*) ;;
+  *) echo "FAIL noir io: exit $status: $first"; fail=$((fail + 1)) ;;
+esac
+echo "noir io: 1 checked"
+mkdir -p "$tmp/nk/intent/src" "$tmp/nk/cross/src" "$tmp/nk/elig/src" "$tmp/nk/share/src"
+status=0
+build/cryptotool noirkat "$tmp/nk" >"$tmp/nk.out" 2>"$tmp/nk.err" || status=$?
+if [ "$status" -ne 0 ] || [ -s "$tmp/nk.out" ] || [ -s "$tmp/nk.err" ]; then
+  echo "FAIL noir kat: cryptotool exit $status $(head -n 1 "$tmp/nk.err" | cut -c1-120)"
+  fail=$((fail + 1))
+fi
+nkats=0
+for rel in intent/Prover.toml intent/src/kat.nr cross/Prover.toml cross/src/kat.nr elig/Prover.toml elig/src/kat.nr share/Prover.toml share/src/kat.nr; do
+  nkats=$((nkats + 1))
+  if ! cmp -s "noir/$rel" "$tmp/nk/$rel"; then
+    echo "FAIL noir kat $rel: $(cmp "noir/$rel" "$tmp/nk/$rel" 2>&1 | cut -c1-120)"
+    fail=$((fail + 1))
+  fi
+done
+[ "$nkats" -eq 8 ] || { echo "FAIL noir kat: $nkats files, want 8"; fail=$((fail + 1)); }
+echo "noir kat: $nkats checked"
+status=0
+build/cryptotool noirguest >"$tmp/ng-want.txt" 2>"$tmp/ng.err" || status=$?
+nglines=$(wc -l <"$tmp/ng-want.txt" | tr -d ' ')
+if [ "$status" -ne 0 ] || [ -s "$tmp/ng.err" ] || [ "$nglines" -ne 3 ]; then
+  echo "FAIL noir guest parity: cryptotool exit $status ($nglines lines) $(head -n 1 "$tmp/ng.err" | cut -c1-120)"
+  fail=$((fail + 1))
+fi
+: >"$tmp/ng-got.txt"
+ng=0
+for name in katMsg katCrossYes katCrossNo; do
+  ng=$((ng + 1))
+  want=$(awk -v n="$ng" 'NR == n { print; exit }' "$tmp/ng-want.txt")
+  status=0
+  build/langc --kit eval test/noir/kat.lang "$name" >"$tmp/ng-one.out" 2>"$tmp/ng-eval.err" || status=$?
+  cat "$tmp/ng-one.out" >>"$tmp/ng-got.txt"
+  got=$(cat "$tmp/ng-one.out")
+  n1=$(wc -l <"$tmp/ng-one.out" | tr -d ' ')
+  if [ "$status" -ne 0 ] || [ -s "$tmp/ng-eval.err" ] || [ "$n1" -ne 1 ] || [ -z "$want" ] || [ "$got" != "$want" ]; then
+    echo "FAIL noir guest parity $name: exit $status ($n1 lines) want [$want] got [$got] $(head -n 1 "$tmp/ng-eval.err" | cut -c1-120)"
+    fail=$((fail + 1))
+  fi
+done
+if ! cmp -s "$tmp/ng-want.txt" "$tmp/ng-got.txt"; then
+  echo "FAIL noir guest parity: the output is not build/cryptotool noirguest"
+  fail=$((fail + 1))
+fi
+[ "$ng" -eq 3 ] || { echo "FAIL noir guest parity: $ng rows, want 3"; fail=$((fail + 1)); }
+echo "noir guest parity: $ng checked"
+
 status=0
 build/langc 2>/dev/null || status=$?
 [ "$status" -eq 2 ] || { echo "FAIL usage: want exit 2, got $status"; fail=$((fail + 1)); }
 status=0
 build/langc --kit 2>/dev/null || status=$?
 [ "$status" -eq 2 ] || { echo "FAIL usage --kit: want exit 2, got $status"; fail=$((fail + 1)); }
+status=0
+build/langc noir 2>/dev/null || status=$?
+[ "$status" -eq 2 ] || { echo "FAIL usage noir: want exit 2, got $status"; fail=$((fail + 1)); }
 status=0
 build/langc check "$tmp/missing.lang" 2>/dev/null || status=$?
 [ "$status" -eq 2 ] || { echo "FAIL missing file: want exit 2, got $status"; fail=$((fail + 1)); }

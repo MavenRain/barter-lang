@@ -8,8 +8,10 @@ can have a runtime error. It comes from lang-template with the tcc-wasm
 host.
 
 Status: kernel, crypto prelude, T1 Wasm target (`domain/t1.lang`),
-replay host (`build/barterd`) and T5 JSON reports (`langc [--kit] report`
-and `barterd replay --json`) are in place. The plan is `docs/PLAN.md`.
+replay host (`build/barterd`), T5 JSON reports (`langc [--kit] report`
+and `barterd replay --json`) and T2 Noir relation export
+(`langc [--kit] noir` and `noir/`) are in place. The plan is
+`docs/PLAN.md`.
 
 ## When to reach for barter-lang (DRAFT)
 
@@ -43,6 +45,11 @@ S20 makes this table final.
   `barter-t5-static-v1`).
 - `test/barterd/json/` and `test/json/`: golden JSON records for the
   replay and static T5 reports.
+- `docs/NOIR-RELATIONS.md`, `noir/`, `src/front/noir.{h,c}` and
+  `test/noir/`: the T2 Noir library exporter (`langc [--kit] noir`), the
+  `barter` Noir library, the four relation packages (`intent`, `cross`,
+  `elig`, `share`), the offline runner (`noir/make.sh`) and the byte
+  compare and guest-parity fixtures.
 
 ## License
 

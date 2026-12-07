@@ -3218,6 +3218,805 @@ static void att_rows(unsigned *bad) {
   }
 }
 
+/* Print A as 0x plus 64 lowercase big-endian hex digits to F. */
+static int fe_put_hex(FILE *f, const Fe *a) {
+  char s[67];
+  size_t i;
+  s[0] = '0';
+  s[1] = 'x';
+  for (i = 0u; i < BN_LIMBS; i++)
+    snprintf(s + 2u + 8u * i, 9u, "%08x", (unsigned)a->w[BN_LIMBS - 1u - i]);
+  return fputs(s, f) != EOF;
+}
+
+/* Noir known-answer test data writer (Prover.toml and src/kat.nr for
+   intent, cross, elig and share) and guest parity printer from the C
+   Poseidon and BN254 oracle. */
+static const char NK_HEAD_TOML[] =
+    "# `cryptotool noirkat DIR` writes this text. Do not edit it: the gate compares it byte for byte.\n";
+static const char NK_HEAD_NR[] =
+    "// `cryptotool noirkat DIR` writes this text. Do not edit it: the gate compares it byte for byte.\n";
+
+enum {
+  NK_TAG_STMT = 5,
+  NK_TAG_CROSS = 6,
+  NK_TAG_ELIG = 7,
+  NK_TAG_SECRET = 8,
+  NK_TAG_LEAF = 9,
+  NK_TAG_NODE = 10,
+  NK_TAG_HANDLE = 11,
+  NK_TAG_SHARE = 12,
+  NK_TAG_KEY = 13,
+  NK_TAG_CT = 14
+};
+
+/* Shared intent inputs for intent, cross, elig, share and noirguest. */
+#define NK_NF 5ULL
+#define NK_TIN 1ULL
+#define NK_TOUT 2ULL
+#define NK_SO 12ULL
+#define NK_WS 3u
+#define NK_WLP 4u
+#define NK_DL 20u
+#define NK_A 9ULL
+#define NK_RHO_A 1001ULL
+#define NK_M 7ULL
+#define NK_RHO_M 1002ULL
+#define NK_RHO_O 1003ULL
+
+typedef struct {
+  const char *name;
+  uint64_t o;
+  uint32_t h;
+} NkCrossCase;
+
+static const NkCrossCase NK_CROSS[6] = {
+    {"START", 12ULL, 3u},
+    {"END", 8ULL, 8u},
+    {"TIE", 10ULL, 5u},
+    {"NO", 7ULL, 7u},
+    {"BEFORE", 12ULL, 2u},
+    {"AFTER", 6ULL, 11u},
+};
+
+static FILE *nk_open(const char *dir, const char *rel) {
+  char path[1024];
+  int n = snprintf(path, sizeof path, "%s/%s", dir, rel);
+  FILE *f;
+  if (n < 0 || (size_t)n >= sizeof path) {
+    fprintf(stderr, "cryptotool: noirkat path too long: %s/%s\n", dir, rel);
+    return NULL;
+  }
+  f = fopen(path, "wb");
+  if (f == NULL)
+    fprintf(stderr, "cryptotool: cannot write %s\n", path);
+  return f;
+}
+
+static int nk_close(FILE *f, int ok, const char *rel) {
+  int err = ferror(f);
+  int closed = fclose(f) == 0;
+  if (!ok || err || !closed) {
+    fprintf(stderr, "cryptotool: write error on %s\n", rel);
+    return 0;
+  }
+  return 1;
+}
+
+static int nk_field_nr(FILE *f, const char *name, const Fe *v) {
+  return fprintf(f, "pub global %s: Field = ", name) >= 0 &&
+         fe_put_hex(f, v) && fputs(";\n", f) != EOF;
+}
+
+static int nk_u64_nr(FILE *f, const char *name, uint64_t v) {
+  return fprintf(f, "pub global %s: u64 = %llu;\n", name, (unsigned long long)v) >= 0;
+}
+
+static int nk_u32_nr(FILE *f, const char *name, uint32_t v) {
+  return fprintf(f, "pub global %s: u32 = %u;\n", name, (unsigned)v) >= 0;
+}
+
+static int nk_field_arr_nr(FILE *f, const char *name, const Fe *xs, size_t n) {
+  size_t i;
+  int ok = fprintf(f, "pub global %s: [Field; %u] = [", name, (unsigned)n) >= 0;
+  for (i = 0u; ok && i < n; i++) {
+    if (i > 0u)
+      ok = fputs(", ", f) != EOF;
+    ok = ok && fe_put_hex(f, &xs[i]);
+  }
+  return ok && fputs("];\n", f) != EOF;
+}
+
+static int nk_u64_arr_nr(FILE *f, const char *name, const uint64_t *xs, size_t n) {
+  size_t i;
+  int ok = fprintf(f, "pub global %s: [u64; %u] = [", name, (unsigned)n) >= 0;
+  for (i = 0u; ok && i < n; i++) {
+    if (i > 0u)
+      ok = fputs(", ", f) != EOF;
+    ok = ok && fprintf(f, "%llu", (unsigned long long)xs[i]) >= 0;
+  }
+  return ok && fputs("];\n", f) != EOF;
+}
+
+static int nk_field_toml(FILE *f, const char *name, const Fe *v) {
+  return fprintf(f, "%s = \"", name) >= 0 && fe_put_hex(f, v) && fputs("\"\n", f) != EOF;
+}
+
+static int nk_u64_toml(FILE *f, const char *name, uint64_t v) {
+  return fprintf(f, "%s = %llu\n", name, (unsigned long long)v) >= 0;
+}
+
+static int nk_u32_toml(FILE *f, const char *name, uint32_t v) {
+  return fprintf(f, "%s = %u\n", name, (unsigned)v) >= 0;
+}
+
+static int nk_field_arr_toml(FILE *f, const char *name, const Fe *xs, size_t n) {
+  size_t i;
+  int ok = fprintf(f, "%s = [", name) >= 0;
+  for (i = 0u; ok && i < n; i++) {
+    if (i > 0u)
+      ok = fputs(", ", f) != EOF;
+    ok = ok && fputs("\"", f) != EOF && fe_put_hex(f, &xs[i]) && fputs("\"", f) != EOF;
+  }
+  return ok && fputs("]\n", f) != EOF;
+}
+
+static int nk_u64_arr_toml(FILE *f, const char *name, const uint64_t *xs, size_t n) {
+  size_t i;
+  int ok = fprintf(f, "%s = [", name) >= 0;
+  for (i = 0u; ok && i < n; i++) {
+    if (i > 0u)
+      ok = fputs(", ", f) != EOF;
+    ok = ok && fprintf(f, "%llu", (unsigned long long)xs[i]) >= 0;
+  }
+  return ok && fputs("]\n", f) != EOF;
+}
+
+static void nk_intent_msg(Fe *out, const PoseidonParams *p) {
+  uint64_t v[7] = {NK_NF, NK_TIN, NK_TOUT, NK_SO, (uint64_t)NK_WS, (uint64_t)NK_WLP, (uint64_t)NK_DL};
+  sc_msg_intent(out, p, v);
+}
+
+static void nk_cm(Fe *out, const PoseidonParams *p, uint64_t v, const Fe *rho) {
+  Fe fv;
+  fe_from_u64(&fv, v);
+  sc_p2(out, p, &fv, rho);
+}
+
+static void nk_stmt(Fe *out, const PoseidonParams *p, const Fe *msg, const Fe *cm_a, const Fe *cm_m) {
+  Fe cms;
+  sc_p2(&cms, p, cm_a, cm_m);
+  sc_msg_word(out, p, NK_TAG_STMT, msg, &cms);
+}
+
+static void nk_mul_add(U256 *acc, uint64_t a, uint64_t b) {
+  U256 ua;
+  U256 ub;
+  U256 prod;
+  u256_from_u64(&ua, a);
+  u256_from_u64(&ub, b);
+  u256_mul(&prod, &ua, &ub);
+  u256_add(acc, acc, &prod);
+}
+
+/* Mirror of r_cross decay test: 1 when lhs <= rhs at the clamped height. */
+static uint64_t nk_decay_test(uint32_t ws, uint32_t wlp, uint64_t so, uint64_t m, uint64_t o,
+                              uint32_t h) {
+  uint64_t wl = (uint64_t)wlp + 1ULL;
+  uint64_t s = (uint64_t)ws;
+  uint64_t hh = (uint64_t)h;
+  uint64_t hc = hh < s ? s : (hh > s + wl ? s + wl : hh);
+  U256 lhs;
+  U256 rhs;
+  u256_from_u64(&lhs, 0u);
+  nk_mul_add(&lhs, wl, so);
+  nk_mul_add(&lhs, hc, m);
+  nk_mul_add(&lhs, s, so);
+  u256_from_u64(&rhs, 0u);
+  nk_mul_add(&rhs, wl, o);
+  nk_mul_add(&rhs, hc, so);
+  nk_mul_add(&rhs, s, m);
+  return u256_cmp(&lhs, &rhs) <= 0 ? 1u : 0u;
+}
+
+static void nk_cross_d(Fe *out, const PoseidonParams *p, const Fe *st, uint64_t o, const Fe *rho_o,
+                       uint32_t h, const Fe *bit) {
+  Fe cm_o;
+  Fe fh;
+  Fe hb;
+  Fe right;
+  nk_cm(&cm_o, p, o, rho_o);
+  fe_from_u64(&fh, (uint64_t)h);
+  sc_msg_word(&hb, p, NK_TAG_CROSS, &fh, bit);
+  sc_msg_word(&right, p, NK_TAG_CROSS, &cm_o, &hb);
+  sc_msg_word(out, p, NK_TAG_CROSS, st, &right);
+}
+
+static int nk_write_intent(const PoseidonParams *p, const char *dir, Fe *in_d_out, Fe *cm_a_out) {
+  Fe nf;
+  Fe tin;
+  Fe tout;
+  Fe rho_a;
+  Fe rho_m;
+  Fe msg;
+  Fe cm_a;
+  Fe cm_m;
+  Fe cm_m_eq;
+  Fe cm_a0;
+  Fe cm_m_hi;
+  Fe in_d;
+  Fe in_d_eq;
+  Fe in_d_a0;
+  Fe in_d_mhi;
+  FILE *f;
+  int ok;
+  fe_from_u64(&nf, NK_NF);
+  fe_from_u64(&tin, NK_TIN);
+  fe_from_u64(&tout, NK_TOUT);
+  fe_from_u64(&rho_a, NK_RHO_A);
+  fe_from_u64(&rho_m, NK_RHO_M);
+  nk_intent_msg(&msg, p);
+  nk_cm(&cm_a, p, NK_A, &rho_a);
+  nk_cm(&cm_m, p, NK_M, &rho_m);
+  nk_stmt(&in_d, p, &msg, &cm_a, &cm_m);
+  nk_cm(&cm_m_eq, p, NK_SO, &rho_m);
+  nk_stmt(&in_d_eq, p, &msg, &cm_a, &cm_m_eq);
+  nk_cm(&cm_a0, p, 0u, &rho_a);
+  nk_stmt(&in_d_a0, p, &msg, &cm_a0, &cm_m);
+  nk_cm(&cm_m_hi, p, NK_SO + 1ULL, &rho_m);
+  nk_stmt(&in_d_mhi, p, &msg, &cm_a, &cm_m_hi);
+  *in_d_out = in_d;
+  *cm_a_out = cm_a;
+
+  f = nk_open(dir, "intent/Prover.toml");
+  if (f == NULL)
+    return 0;
+  ok = fputs(NK_HEAD_TOML, f) != EOF &&
+       nk_field_toml(f, "d", &in_d) &&
+       nk_field_toml(f, "nf", &nf) &&
+       nk_field_toml(f, "tin", &tin) &&
+       nk_field_toml(f, "tout", &tout) &&
+       nk_u64_toml(f, "so", NK_SO) &&
+       nk_u32_toml(f, "ws", NK_WS) &&
+       nk_u32_toml(f, "wlp", NK_WLP) &&
+       nk_u32_toml(f, "dl", NK_DL) &&
+       nk_u64_toml(f, "a", NK_A) &&
+       nk_field_toml(f, "rho_a", &rho_a) &&
+       nk_u64_toml(f, "m", NK_M) &&
+       nk_field_toml(f, "rho_m", &rho_m);
+  if (!nk_close(f, ok, "intent/Prover.toml"))
+    return 0;
+
+  f = nk_open(dir, "intent/src/kat.nr");
+  if (f == NULL)
+    return 0;
+  ok = fputs(NK_HEAD_NR, f) != EOF &&
+       nk_field_nr(f, "IN_D", &in_d) &&
+       nk_field_nr(f, "IN_NF", &nf) &&
+       nk_field_nr(f, "IN_TIN", &tin) &&
+       nk_field_nr(f, "IN_TOUT", &tout) &&
+       nk_u64_nr(f, "IN_SO", NK_SO) &&
+       nk_u32_nr(f, "IN_WS", NK_WS) &&
+       nk_u32_nr(f, "IN_WLP", NK_WLP) &&
+       nk_u32_nr(f, "IN_DL", NK_DL) &&
+       nk_u64_nr(f, "IN_A", NK_A) &&
+       nk_field_nr(f, "IN_RHO_A", &rho_a) &&
+       nk_u64_nr(f, "IN_M", NK_M) &&
+       nk_field_nr(f, "IN_RHO_M", &rho_m) &&
+       nk_field_nr(f, "IN_D_EQ", &in_d_eq) &&
+       nk_field_nr(f, "IN_D_A0", &in_d_a0) &&
+       nk_field_nr(f, "IN_D_MHI", &in_d_mhi);
+  return nk_close(f, ok, "intent/src/kat.nr");
+}
+
+static int nk_write_cross(const PoseidonParams *p, const char *dir, const Fe *in_d,
+                          const Fe *cm_a) {
+  Fe nf;
+  Fe tin;
+  Fe tout;
+  Fe rho_m;
+  Fe rho_o;
+  Fe bits[6];
+  Fe ds[6];
+  Fe zero;
+  Fe two;
+  Fe d_flip;
+  Fe d_bit2;
+  char cname[32];
+  size_t i;
+  FILE *f;
+  int ok;
+  fe_from_u64(&nf, NK_NF);
+  fe_from_u64(&tin, NK_TIN);
+  fe_from_u64(&tout, NK_TOUT);
+  fe_from_u64(&rho_m, NK_RHO_M);
+  fe_from_u64(&rho_o, NK_RHO_O);
+  for (i = 0u; i < 6u; i++) {
+    uint64_t b = nk_decay_test(NK_WS, NK_WLP, NK_SO, NK_M, NK_CROSS[i].o, NK_CROSS[i].h);
+    fe_from_u64(&bits[i], b);
+    nk_cross_d(&ds[i], p, in_d, NK_CROSS[i].o, &rho_o, NK_CROSS[i].h, &bits[i]);
+  }
+  fe_from_u64(&zero, 0u);
+  nk_cross_d(&d_flip, p, in_d, NK_CROSS[2].o, &rho_o, NK_CROSS[2].h, &zero);
+  fe_from_u64(&two, 2u);
+  nk_cross_d(&d_bit2, p, in_d, NK_CROSS[3].o, &rho_o, NK_CROSS[3].h, &two);
+
+  /* Prover.toml holds the TIE case (index 2). */
+  f = nk_open(dir, "cross/Prover.toml");
+  if (f == NULL)
+    return 0;
+  ok = fputs(NK_HEAD_TOML, f) != EOF &&
+       nk_field_toml(f, "d", &ds[2]) &&
+       nk_field_toml(f, "nf", &nf) &&
+       nk_field_toml(f, "tin", &tin) &&
+       nk_field_toml(f, "tout", &tout) &&
+       nk_u64_toml(f, "so", NK_SO) &&
+       nk_u32_toml(f, "ws", NK_WS) &&
+       nk_u32_toml(f, "wlp", NK_WLP) &&
+       nk_u32_toml(f, "dl", NK_DL) &&
+       nk_field_toml(f, "cm_a", cm_a) &&
+       nk_u64_toml(f, "m", NK_M) &&
+       nk_field_toml(f, "rho_m", &rho_m) &&
+       nk_u64_toml(f, "o", NK_CROSS[2].o) &&
+       nk_field_toml(f, "rho_o", &rho_o) &&
+       nk_u32_toml(f, "h", NK_CROSS[2].h) &&
+       nk_field_toml(f, "bit", &bits[2]);
+  if (!nk_close(f, ok, "cross/Prover.toml"))
+    return 0;
+
+  f = nk_open(dir, "cross/src/kat.nr");
+  if (f == NULL)
+    return 0;
+  ok = fputs(NK_HEAD_NR, f) != EOF &&
+       nk_field_nr(f, "CR_NF", &nf) &&
+       nk_field_nr(f, "CR_TIN", &tin) &&
+       nk_field_nr(f, "CR_TOUT", &tout) &&
+       nk_u64_nr(f, "CR_SO", NK_SO) &&
+       nk_u32_nr(f, "CR_WS", NK_WS) &&
+       nk_u32_nr(f, "CR_WLP", NK_WLP) &&
+       nk_u32_nr(f, "CR_DL", NK_DL) &&
+       nk_field_nr(f, "CR_CM_A", cm_a) &&
+       nk_u64_nr(f, "CR_M", NK_M) &&
+       nk_field_nr(f, "CR_RHO_M", &rho_m) &&
+       nk_field_nr(f, "CR_RHO_O", &rho_o);
+  for (i = 0u; ok && i < 6u; i++) {
+    snprintf(cname, sizeof cname, "CR_%s_O", NK_CROSS[i].name);
+    ok = ok && nk_u64_nr(f, cname, NK_CROSS[i].o);
+    snprintf(cname, sizeof cname, "CR_%s_H", NK_CROSS[i].name);
+    ok = ok && nk_u32_nr(f, cname, NK_CROSS[i].h);
+    snprintf(cname, sizeof cname, "CR_%s_BIT", NK_CROSS[i].name);
+    ok = ok && nk_field_nr(f, cname, &bits[i]);
+    snprintf(cname, sizeof cname, "CR_%s_D", NK_CROSS[i].name);
+    ok = ok && nk_field_nr(f, cname, &ds[i]);
+  }
+  ok = ok &&
+       nk_field_nr(f, "CR_D_FLIP", &d_flip) &&
+       nk_field_nr(f, "CR_D_BIT2", &d_bit2);
+  return nk_close(f, ok, "cross/src/kat.nr");
+}
+
+/* Merkle root with the exact Noir algebra: left = cur + b*(sib - cur),
+   right = sib + b*(cur - sib), so non-boolean b (such as b = 2) matches. */
+static void nk_merkle(Fe *out, const PoseidonParams *p, const Fe *leaf, const Fe path[8],
+                      const Fe bits[8]) {
+  Fe cur = *leaf;
+  Fe diff;
+  Fe prod;
+  Fe left;
+  Fe right;
+  size_t i;
+  for (i = 0u; i < 8u; i++) {
+    fe_sub(&diff, &path[i], &cur, &BN254_FR);
+    fe_mul(&prod, &bits[i], &diff, &BN254_FR);
+    fe_add(&left, &cur, &prod, &BN254_FR);
+    fe_sub(&diff, &cur, &path[i], &BN254_FR);
+    fe_mul(&prod, &bits[i], &diff, &BN254_FR);
+    fe_add(&right, &path[i], &prod, &BN254_FR);
+    sc_msg_word(&cur, p, NK_TAG_NODE, &left, &right);
+  }
+  *out = cur;
+}
+
+static void nk_elig_d(Fe *out, const PoseidonParams *p, const Fe *root, const Fe *hu,
+                      const Fe *sm) {
+  Fe right;
+  sc_msg_word(&right, p, NK_TAG_ELIG, hu, sm);
+  sc_msg_word(out, p, NK_TAG_ELIG, root, &right);
+}
+
+static int nk_write_elig(const PoseidonParams *p, const char *dir, const Fe *sm) {
+  static const uint64_t BITS1[8] = {0u, 1u, 1u, 0u, 1u, 0u, 0u, 1u};
+  static const uint64_t BITS2[8] = {1u, 0u, 0u, 1u, 0u, 1u, 1u, 0u};
+  Fe rho;
+  Fe zero;
+  Fe one;
+  Fe two;
+  Fe hs_kat;
+  Fe key_id;
+  Fe c_u;
+  Fe leaf;
+  Fe path[8];
+  Fe bits[8];
+  Fe bits2[8];
+  Fe bits_b2[8];
+  Fe root;
+  Fe root2;
+  Fe root_b2;
+  Fe hu;
+  Fe d;
+  Fe d2;
+  Fe root_p1;
+  Fe hu_p1;
+  Fe d_rootbad;
+  Fe d_hubad;
+  Fe d_b2;
+  size_t i;
+  FILE *f;
+  int ok;
+  fe_from_u64(&rho, 2001u);
+  fe_from_u64(&zero, 0u);
+  fe_from_u64(&one, 1u);
+  fe_from_u64(&two, 2u);
+  /* msKey of the G1 generator (1, 2) is hash2(1, 2). */
+  sc_p2(&hs_kat, p, &one, &two);
+  key_id = hs_kat;
+  sc_msg_word(&c_u, p, NK_TAG_SECRET, &rho, &zero);
+  sc_msg_word(&leaf, p, NK_TAG_LEAF, &key_id, &c_u);
+  for (i = 0u; i < 8u; i++) {
+    fe_from_u64(&path[i], 3001u + (uint64_t)i);
+    fe_from_u64(&bits[i], BITS1[i]);
+    fe_from_u64(&bits2[i], BITS2[i]);
+    bits_b2[i] = bits[i];
+  }
+  bits_b2[0] = two;
+  nk_merkle(&root, p, &leaf, path, bits);
+  nk_merkle(&root2, p, &leaf, path, bits2);
+  nk_merkle(&root_b2, p, &leaf, path, bits_b2);
+  sc_msg_word(&hu, p, NK_TAG_HANDLE, &rho, sm);
+  nk_elig_d(&d, p, &root, &hu, sm);
+  nk_elig_d(&d2, p, &root2, &hu, sm);
+  fe_add(&root_p1, &root, &one, &BN254_FR);
+  nk_elig_d(&d_rootbad, p, &root_p1, &hu, sm);
+  fe_add(&hu_p1, &hu, &one, &BN254_FR);
+  nk_elig_d(&d_hubad, p, &root, &hu_p1, sm);
+  nk_elig_d(&d_b2, p, &root_b2, &hu, sm);
+
+  f = nk_open(dir, "elig/Prover.toml");
+  if (f == NULL)
+    return 0;
+  ok = fputs(NK_HEAD_TOML, f) != EOF &&
+       nk_field_toml(f, "d", &d) &&
+       nk_field_toml(f, "root", &root) &&
+       nk_field_toml(f, "hu", &hu) &&
+       nk_field_toml(f, "sm", sm) &&
+       nk_field_toml(f, "rho", &rho) &&
+       nk_field_toml(f, "key_id", &key_id) &&
+       nk_field_arr_toml(f, "path", path, 8u) &&
+       nk_field_arr_toml(f, "bits", bits, 8u);
+  if (!nk_close(f, ok, "elig/Prover.toml"))
+    return 0;
+
+  f = nk_open(dir, "elig/src/kat.nr");
+  if (f == NULL)
+    return 0;
+  ok = fputs(NK_HEAD_NR, f) != EOF &&
+       nk_field_nr(f, "EL_D", &d) &&
+       nk_field_nr(f, "EL_ROOT", &root) &&
+       nk_field_nr(f, "EL_HU", &hu) &&
+       nk_field_nr(f, "EL_SM", sm) &&
+       nk_field_nr(f, "EL_RHO", &rho) &&
+       nk_field_nr(f, "EL_KEY_ID", &key_id) &&
+       nk_field_arr_nr(f, "EL_PATH", path, 8u) &&
+       nk_field_arr_nr(f, "EL_BITS", bits, 8u) &&
+       nk_field_arr_nr(f, "EL_BITS2", bits2, 8u) &&
+       nk_field_nr(f, "EL_ROOT2", &root2) &&
+       nk_field_nr(f, "EL_D2", &d2) &&
+       nk_field_nr(f, "EL_D_ROOTBAD", &d_rootbad) &&
+       nk_field_nr(f, "EL_D_HUBAD", &d_hubad) &&
+       nk_field_arr_nr(f, "EL_BITS_B2", bits_b2, 8u) &&
+       nk_field_nr(f, "EL_ROOT_B2", &root_b2) &&
+       nk_field_nr(f, "EL_D_B2", &d_b2) &&
+       nk_field_nr(f, "EL_HS_KAT", &hs_kat);
+  return nk_close(f, ok, "elig/src/kat.nr");
+}
+
+static void nk_chain(Fe *out, const PoseidonParams *p, uint64_t tag, const uint64_t *xs,
+                     size_t n) {
+  Fe h;
+  Fe x;
+  size_t j;
+  fe_from_u64(&h, 0u);
+  for (j = 0u; j < n; j++) {
+    fe_from_u64(&x, xs[j]);
+    sc_msg_word(&h, p, tag, &h, &x);
+  }
+  *out = h;
+}
+
+static void nk_share_d(Fe *out, const PoseidonParams *p, const Fe *it, const Fe *idx,
+                       const uint64_t *a, uint64_t b, const uint64_t *s, uint64_t dsh) {
+  Fe key_cm;
+  Fe a_cm;
+  Fe fb;
+  Fe ct_cm;
+  Fe left;
+  Fe fdsh;
+  Fe r1;
+  Fe right;
+  nk_chain(&key_cm, p, NK_TAG_KEY, s, 8u);
+  nk_chain(&a_cm, p, NK_TAG_CT, a, 8u);
+  fe_from_u64(&fb, b);
+  sc_msg_word(&ct_cm, p, NK_TAG_CT, &a_cm, &fb);
+  sc_msg_word(&left, p, NK_TAG_SHARE, it, idx);
+  fe_from_u64(&fdsh, dsh);
+  sc_msg_word(&r1, p, NK_TAG_SHARE, &ct_cm, &fdsh);
+  sc_msg_word(&right, p, NK_TAG_SHARE, &key_cm, &r1);
+  sc_msg_word(out, p, NK_TAG_SHARE, &left, &right);
+}
+
+/* Port of the gavel-lang share KAT rows with barter-lang tags and names. */
+static int nk_write_share(const PoseidonParams *p, const char *dir, const Fe *it) {
+  static const uint64_t LWE_Q = 4294967296ULL;
+  static const uint64_t LWE_B = 1024ULL;
+  static const uint64_t A_POS[8] = {100001u, 200003u, 300007u, 400009u,
+                                    500011u, 600013u, 700019u, 800021u};
+  static const uint64_t S_POS[8] = {70001u, 60007u, 50009u, 40009u,
+                                    30011u, 20011u, 10007u, 5003u};
+  static const uint64_t B_POS = 123456789ULL;
+  static const uint64_t A_NEG[8] = {1u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
+  static const uint64_t S_NEG[8] = {5u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
+  static const uint64_t B_NEG = 42ULL;
+  static const uint64_t ZERO8[8] = {0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
+  uint64_t a_bad[8];
+  uint64_t s_bad[8];
+  uint64_t acc = 0u;
+  uint64_t tot;
+  uint64_t dsh_pos;
+  uint64_t k_pos_u;
+  uint64_t dsh_neg;
+  uint64_t dsh_em;
+  uint64_t k_em_u;
+  uint64_t dsh_ep;
+  uint64_t k_ep_u;
+  uint64_t dsh_nn;
+  uint64_t k_nn_u;
+  uint64_t dsh_np;
+  uint64_t k_np_u;
+  uint64_t dsh_nh;
+  Fe idx;
+  Fe fq;
+  Fe qinv;
+  Fe tmp;
+  Fe e_pos;
+  Fe k_pos;
+  Fe d_pos;
+  Fe e_neg;
+  Fe k_neg;
+  Fe d_neg;
+  Fe e_em;
+  Fe k_em;
+  Fe d_em;
+  Fe e_ep;
+  Fe k_ep;
+  Fe d_ep;
+  Fe d_zero;
+  Fe k_ar;
+  Fe d_ar;
+  Fe k_sr;
+  Fe d_sr;
+  Fe d_br;
+  Fe k_dr;
+  Fe d_dr;
+  Fe e_nn;
+  Fe k_nn;
+  Fe d_nn;
+  Fe e_np;
+  Fe k_np;
+  Fe d_np;
+  Fe two64;
+  Fe two96;
+  Fe two128;
+  Fe e_nh;
+  Fe d_nh;
+  Fe d_dp1;
+  Fe num;
+  Fe k_wrap;
+  size_t i;
+  FILE *f;
+  int ok;
+  for (i = 0u; i < 8u; i++) {
+    acc += A_POS[i] * S_POS[i];
+    a_bad[i] = A_POS[i];
+    s_bad[i] = S_POS[i];
+  }
+  a_bad[0] += LWE_Q;
+  s_bad[0] += LWE_Q;
+  fe_from_u64(&idx, 2u);
+  fe_from_u64(&fq, LWE_Q);
+  fe_inv(&qinv, &fq, &BN254_FR);
+
+  /* Honest positive noise e = 17. */
+  tot = acc + LWE_Q + 17ULL;
+  k_pos_u = tot / LWE_Q;
+  dsh_pos = tot % LWE_Q;
+  fe_from_u64(&e_pos, 17u);
+  fe_from_u64(&k_pos, k_pos_u);
+  nk_share_d(&d_pos, p, it, &idx, A_POS, B_POS, S_POS, dsh_pos);
+
+  /* Honest negative noise e = -20 with <a, s> = 5 < 20 (k = 0 wrap path). */
+  dsh_neg = LWE_Q - 15ULL;
+  fe_from_u64(&tmp, 20u);
+  fe_neg(&e_neg, &tmp, &BN254_FR);
+  fe_from_u64(&k_neg, 0u);
+  nk_share_d(&d_neg, p, it, &idx, A_NEG, B_NEG, S_NEG, dsh_neg);
+
+  /* Honest noise edges: e = -bnd and e = +bnd. */
+  tot = acc + LWE_Q - LWE_B;
+  k_em_u = tot / LWE_Q;
+  dsh_em = tot % LWE_Q;
+  fe_from_u64(&tmp, LWE_B);
+  fe_neg(&e_em, &tmp, &BN254_FR);
+  fe_from_u64(&k_em, k_em_u);
+  nk_share_d(&d_em, p, it, &idx, A_POS, B_POS, S_POS, dsh_em);
+
+  tot = acc + LWE_Q + LWE_B;
+  k_ep_u = tot / LWE_Q;
+  dsh_ep = tot % LWE_Q;
+  fe_from_u64(&e_ep, LWE_B);
+  fe_from_u64(&k_ep, k_ep_u);
+  nk_share_d(&d_ep, p, it, &idx, A_POS, B_POS, S_POS, dsh_ep);
+
+  /* Zero vector for q_1, q_big and bnd_q. */
+  nk_share_d(&d_zero, p, it, &idx, ZERO8, 0u, ZERO8, 0u);
+
+  /* Range bad rows: a_range, s_range, b_range and d_range. */
+  fe_from_u64(&k_ar, k_pos_u + S_POS[0]);
+  nk_share_d(&d_ar, p, it, &idx, a_bad, B_POS, S_POS, dsh_pos);
+  fe_from_u64(&k_sr, k_pos_u + A_POS[0]);
+  nk_share_d(&d_sr, p, it, &idx, A_POS, B_POS, s_bad, dsh_pos);
+  nk_share_d(&d_br, p, it, &idx, A_POS, B_POS + LWE_Q, S_POS, dsh_pos);
+  fe_from_u64(&k_dr, k_pos_u - 1ULL);
+  nk_share_d(&d_dr, p, it, &idx, A_POS, B_POS, S_POS, dsh_pos + LWE_Q);
+
+  /* Noise bad rows: e = -bnd - 1, e = bnd + 1 and e = 2^128 - bnd. */
+  tot = acc + LWE_Q - (LWE_B + 1ULL);
+  k_nn_u = tot / LWE_Q;
+  dsh_nn = tot % LWE_Q;
+  fe_from_u64(&tmp, LWE_B + 1ULL);
+  fe_neg(&e_nn, &tmp, &BN254_FR);
+  fe_from_u64(&k_nn, k_nn_u);
+  nk_share_d(&d_nn, p, it, &idx, A_POS, B_POS, S_POS, dsh_nn);
+
+  tot = acc + LWE_Q + (LWE_B + 1ULL);
+  k_np_u = tot / LWE_Q;
+  dsh_np = tot % LWE_Q;
+  fe_from_u64(&e_np, LWE_B + 1ULL);
+  fe_from_u64(&k_np, k_np_u);
+  nk_share_d(&d_np, p, it, &idx, A_POS, B_POS, S_POS, dsh_np);
+
+  fe_mul(&two64, &fq, &fq, &BN254_FR);
+  fe_mul(&two96, &two64, &fq, &BN254_FR);
+  fe_mul(&two128, &two64, &two64, &BN254_FR);
+  fe_from_u64(&tmp, LWE_B);
+  fe_sub(&e_nh, &two128, &tmp, &BN254_FR);
+  dsh_nh = LWE_Q - LWE_B;
+  nk_share_d(&d_nh, p, it, &idx, ZERO8, 0u, ZERO8, dsh_nh);
+
+  /* k_wrap and eq_bad: dsh' = dsh_pos + 1, k_wrap = (acc + e + q - dsh') / q. */
+  nk_share_d(&d_dp1, p, it, &idx, A_POS, B_POS, S_POS, dsh_pos + 1ULL);
+  fe_from_u64(&num, acc + LWE_Q + 17ULL - (dsh_pos + 1ULL));
+  fe_mul(&k_wrap, &num, &qinv, &BN254_FR);
+
+  f = nk_open(dir, "share/Prover.toml");
+  if (f == NULL)
+    return 0;
+  ok = fputs(NK_HEAD_TOML, f) != EOF &&
+       nk_field_toml(f, "d", &d_pos) &&
+       nk_field_toml(f, "it", it) &&
+       nk_field_toml(f, "idx", &idx) &&
+       nk_u64_arr_toml(f, "a", A_POS, 8u) &&
+       nk_u64_toml(f, "b", B_POS) &&
+       nk_u64_arr_toml(f, "s", S_POS, 8u) &&
+       nk_field_toml(f, "e", &e_pos) &&
+       nk_field_toml(f, "k", &k_pos) &&
+       nk_u64_toml(f, "dsh", dsh_pos);
+  if (!nk_close(f, ok, "share/Prover.toml"))
+    return 0;
+
+  f = nk_open(dir, "share/src/kat.nr");
+  if (f == NULL)
+    return 0;
+  ok = fputs(NK_HEAD_NR, f) != EOF &&
+       nk_field_nr(f, "SH_IT", it) &&
+       nk_field_nr(f, "SH_IDX", &idx) &&
+       nk_u64_arr_nr(f, "SH_A_POS", A_POS, 8u) &&
+       nk_u64_arr_nr(f, "SH_S_POS", S_POS, 8u) &&
+       nk_u64_nr(f, "SH_B_POS", B_POS) &&
+       nk_field_nr(f, "SH_E_POS", &e_pos) &&
+       nk_field_nr(f, "SH_K_POS", &k_pos) &&
+       nk_u64_nr(f, "SH_DSH_POS", dsh_pos) &&
+       nk_field_nr(f, "SH_D_POS", &d_pos) &&
+       nk_u64_arr_nr(f, "SH_A_NEG", A_NEG, 8u) &&
+       nk_u64_arr_nr(f, "SH_S_NEG", S_NEG, 8u) &&
+       nk_u64_nr(f, "SH_B_NEG", B_NEG) &&
+       nk_field_nr(f, "SH_E_NEG", &e_neg) &&
+       nk_field_nr(f, "SH_K_NEG", &k_neg) &&
+       nk_u64_nr(f, "SH_DSH_NEG", dsh_neg) &&
+       nk_field_nr(f, "SH_D_NEG", &d_neg) &&
+       nk_field_nr(f, "SH_E_EM", &e_em) &&
+       nk_field_nr(f, "SH_K_EM", &k_em) &&
+       nk_u64_nr(f, "SH_DSH_EM", dsh_em) &&
+       nk_field_nr(f, "SH_D_EM", &d_em) &&
+       nk_field_nr(f, "SH_E_EP", &e_ep) &&
+       nk_field_nr(f, "SH_K_EP", &k_ep) &&
+       nk_u64_nr(f, "SH_DSH_EP", dsh_ep) &&
+       nk_field_nr(f, "SH_D_EP", &d_ep) &&
+       nk_field_nr(f, "SH_D_ZERO", &d_zero) &&
+       nk_u64_arr_nr(f, "SH_A_BAD", a_bad, 8u) &&
+       nk_field_nr(f, "SH_K_AR", &k_ar) &&
+       nk_field_nr(f, "SH_D_AR", &d_ar) &&
+       nk_u64_arr_nr(f, "SH_S_BAD", s_bad, 8u) &&
+       nk_field_nr(f, "SH_K_SR", &k_sr) &&
+       nk_field_nr(f, "SH_D_SR", &d_sr) &&
+       nk_u64_nr(f, "SH_B_BAD", B_POS + LWE_Q) &&
+       nk_field_nr(f, "SH_D_BR", &d_br) &&
+       nk_u64_nr(f, "SH_DSH_BAD", dsh_pos + LWE_Q) &&
+       nk_field_nr(f, "SH_K_DR", &k_dr) &&
+       nk_field_nr(f, "SH_D_DR", &d_dr) &&
+       nk_field_nr(f, "SH_E_NN", &e_nn) &&
+       nk_field_nr(f, "SH_K_NN", &k_nn) &&
+       nk_u64_nr(f, "SH_DSH_NN", dsh_nn) &&
+       nk_field_nr(f, "SH_D_NN", &d_nn) &&
+       nk_field_nr(f, "SH_E_NP", &e_np) &&
+       nk_field_nr(f, "SH_K_NP", &k_np) &&
+       nk_u64_nr(f, "SH_DSH_NP", dsh_np) &&
+       nk_field_nr(f, "SH_D_NP", &d_np) &&
+       nk_field_nr(f, "SH_E_NH", &e_nh) &&
+       nk_field_nr(f, "SH_K_NH", &two96) &&
+       nk_u64_nr(f, "SH_DSH_NH", dsh_nh) &&
+       nk_field_nr(f, "SH_D_NH", &d_nh) &&
+       nk_u64_nr(f, "SH_DSH_DP1", dsh_pos + 1ULL) &&
+       nk_field_nr(f, "SH_D_DP1", &d_dp1) &&
+       nk_field_nr(f, "SH_K_WRAP", &k_wrap);
+  return nk_close(f, ok, "share/src/kat.nr");
+}
+
+static int noirkat_data(const char *dir) {
+  static PoseidonParams p;
+  Fe in_d;
+  Fe cm_a;
+  if (dir == NULL || dir[0] == '\0' || strlen(dir) > 512u) {
+    fputs("cryptotool: noirkat DIR: empty or too long directory path\n", stderr);
+    return 2;
+  }
+  poseidon_params(&p, &BN254_FR);
+  if (!nk_write_intent(&p, dir, &in_d, &cm_a) ||
+      !nk_write_cross(&p, dir, &in_d, &cm_a) ||
+      !nk_write_elig(&p, dir, &in_d) ||
+      !nk_write_share(&p, dir, &in_d))
+    return 1;
+  return 0;
+}
+
+/* Print the 3 guest parity values (katMsg, katCrossYes, katCrossNo) in the
+   exact eval print form of langc. */
+static int noirguest_data(void) {
+  static PoseidonParams p;
+  Fe msg;
+  uint64_t b_yes;
+  uint64_t b_no;
+  poseidon_params(&p, &BN254_FR);
+  nk_intent_msg(&msg, &p);
+  b_yes = nk_decay_test(NK_WS, NK_WLP, NK_SO, NK_M, NK_CROSS[1].o, NK_CROSS[1].h);
+  b_no = nk_decay_test(NK_WS, NK_WLP, NK_SO, NK_M, NK_CROSS[3].o, NK_CROSS[3].h);
+  fputs("fe", stdout);
+  put_fe(&msg);
+  putchar('\n');
+  puts(b_yes ? "inr unit" : "inl unit");
+  puts(b_no ? "inr unit" : "inl unit");
+  return ferror(stdout) ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
   Rng rng = {0x5338676176656c31ULL};
   const Field fr = {"fr", &BN254_FR};
@@ -3231,8 +4030,12 @@ int main(int argc, char **argv) {
     pf_fixtures();
     return 0;
   }
+  if (argc == 3 && strcmp(argv[1], "noirkat") == 0)
+    return noirkat_data(argv[2]);
+  if (argc == 2 && strcmp(argv[1], "noirguest") == 0)
+    return noirguest_data();
   if (argc != 1) {
-    fputs("usage: cryptotool [fixtures | pairing-fixtures]\n", stderr);
+    fputs("usage: cryptotool [fixtures | pairing-fixtures | noirkat DIR | noirguest]\n", stderr);
     return 2;
   }
   word_rows(&rng);

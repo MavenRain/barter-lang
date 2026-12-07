@@ -1,0 +1,3 @@
+-- Noir export row: no closed Params def, so no generated globals.
+def amt1 : Amount := amSucc amZero
+def keepParams : Params -> Params := fun (p : Params) => p

@@ -3018,8 +3018,9 @@ def zkCheck : Word -> WLL -> WLL -> WLL -> Fe -> Verdict Fe :=
 def zkShare : Word -> WLL -> WLL -> WLL -> Fe -> Verdict Fe :=
   fun (n : Word) (vk : WLL) (pub : WLL) (prf : WLL) (d : Fe) => vdCheck Fe (zkVrf n vk pub prf) badShare (accept Fe d)
 -- Stand-in share verification key (Q-S8d-u1-1 (a)): the FA circuit
--- verification key until S12 provides the real share relation. Opaque
--- (Q-S8b2-38 (a)) so settle laws compare it by name without walking the list.
+-- verification key until S13 binds the real share verification key
+-- (Q-S12-2 (a), OI-14, OI-24). Opaque (Q-S8b2-38 (a)) so settle laws compare
+-- it by name without walking the list.
 opaque def shareVk : WLL :=
   wllCons (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x0000000bw (
     wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000000w (wlCons 0x00000009w (
@@ -3115,7 +3116,8 @@ opaque def itMsg : Intent -> Fe :=
 -- itStmt i is the statement word of the intent i (Q-S8c2-5). Check 4 of
 -- settle compares it with the word z of the caller: when the two words
 -- are not equal, check 4 gives reject badProof. At S8c2 the statement
--- word is the message word itMsg i. S12 gives the real word.
+-- word is the message word itMsg i. S13 gives the real word (Q-S12-2 (a),
+-- OI-27).
 def itStmt : Intent -> Fe := fun (i : Intent) => itMsg i
 def settleProof : Params -> Book -> Intent -> Quote -> Certificate -> Height -> Fe -> Share -> Verdict Outcome :=
   fun (p : Params) (b : Book) (i : Intent) (q : Quote) (c : Certificate) (h : Height) (z : Fe) (e : Share) =>

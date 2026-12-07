@@ -10,11 +10,13 @@ program that can have a runtime error. See `README.md` for when to use it.
 
 ## Status
 
-Through S11: the kernel, crypto prelude, T1 Wasm target (`domain/t1.lang`
-with `govStepT1`), the C99 replay host `build/barterd`, and the T5 JSON
-reports (`langc [--kit] report PROG` and `barterd replay --json`) are in
-place. Read `docs/PLAN.md` section 12 for the slice table (S12 T2 relation
-export is next).
+Through S12: the kernel, crypto prelude, T1 Wasm target (`domain/t1.lang`
+with `govStepT1`), the C99 replay host `build/barterd`, the T5 JSON
+reports (`langc [--kit] report PROG` and `barterd replay --json`) and the
+T2 Noir relation export (`langc [--kit] noir PROG`, `noir/barter` and the
+four packages `noir/{intent,cross,elig,share}`) are in place. Read
+`docs/PLAN.md` section 12 for the slice table (S13 T3 FHE circuit and
+share bind is next).
 
 ## Build and test
 
@@ -59,6 +61,23 @@ export is next).
   `--json`, schema `barter-t5-replay-v1`), `price` and `serve`. See
   `docs/host/README.md` for flags, log grammar and exit codes (0/1/2/3).
 
+## Noir relations (T2)
+
+- `src/front/noir.{h,c}` and `src/front/poseidon_nr.h`: T2 Noir library
+  exporter for `langc [--kit] noir PROG` (`REFUSE_NOIR` on `Params` name
+  clashes or counts above `u32`).
+- `noir/`: `barter` library (`noir/barter/src/lib.nr`), four binary
+  relation packages (`noir/{intent,cross,elig,share}/` with `Prover.toml`,
+  `src/kat.nr`, `src/main.nr`), and offline runner `noir/make.sh`.
+- `test/noir/`: emitter goldens (`{gov,none}.{lang,nr}`), refusal fixture
+  (`refuse/clash.lang`) and guest parity inputs (`kat.lang`).
+- Gate: `test/gate.sh` checks bytes only (8 Noir rows plus `langc noir`
+  usage; no `nargo` and no `bb`).
+- Offline Noir checks: `sh noir/make.sh test|info|prove OUT` (pinned
+  `nargo 1.0.0` and `bb 6.0.0`, optional `NARGO`, `BB` and local
+  `CRS=DIR`; 39 `#[test]` cases across the 4 packages). See
+  `docs/NOIR-RELATIONS.md`.
+
 ### `test/barterd/expect.txt` grammar
 
 ASCII text with LF line endings:
@@ -96,6 +115,7 @@ ASCII text with LF line endings:
 - `langc fmt`: the canonical printer (S8).
 - `langc [--kit] report`: static T5 JSON report (S11).
 - `barterd replay --json`: replay T5 JSON report (S11).
+- `langc [--kit] noir`: T2 Noir library export (S12).
 - `langc mcp`: an MCP server over stdio for authoring (S15).
 - `langc serve`: the same tools over HTTP behind x402 (S16).
 - `SKILL.md`: graded examples (S15).

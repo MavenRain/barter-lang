@@ -9,6 +9,7 @@
 #include "front/front.h"
 #include "front/json.h"
 #include "front/lower.h"
+#include "front/noir.h"
 #include "front/report.h"
 #include "target.h"
 
@@ -21,6 +22,7 @@ typedef enum {
   CMD_ABI,
   CMD_BUILD,
   CMD_REPORT,
+  CMD_NOIR,
   CMD_FMT,
 } Command;
 
@@ -47,6 +49,7 @@ static const struct {
   {"abi", CMD_ABI},
   {"build", CMD_BUILD},
   {"report", CMD_REPORT},
+  {"noir", CMD_NOIR},
   {"fmt", CMD_FMT},
 };
 
@@ -57,6 +60,7 @@ static int usage(FILE *err) {
         "       langc [--kit] abi PROG [--text]\n"
         "       langc [--kit] build PROG -o OUT [--runtime]\n"
         "       langc [--kit] report PROG\n"
+        "       langc [--kit] noir PROG\n"
         "       langc fmt [--check] PROG\n"
         "--kit: the kit mode, the trusted test scope of the kit gate\n", err);
   return 2;
@@ -99,6 +103,7 @@ static int parse_options(int argc, char **argv, Options *opt, Diag *diag) {
       return argc == 3 + opt->json ? 1 : diag_fail(diag, "USAGE", NULL, "too many arguments");
     case CMD_IR:
     case CMD_REPORT:
+    case CMD_NOIR:
       return argc == 3 ? 1 : diag_fail(diag, "USAGE", NULL, "too many arguments");
     case CMD_ABI:
       /* The JSON ABI is the default; --text gives the C-K4-16 lines (C-c7-1). */
@@ -191,6 +196,7 @@ static int run_target(const Options *opt, Machine *machine, Diag *diag) {
     case CMD_EVAL:
     case CMD_BUILD:
     case CMD_REPORT:
+    case CMD_NOIR:
     case CMD_FMT:
       break;
   }
@@ -238,6 +244,34 @@ static int run_report(const Options *opt, Arena *arena, Diag *diag) {
   return ok ? 0 : 1;
 }
 
+/* langc [--kit] noir PROG: checks PROG and writes the T2 Noir library to
+   stdout; exit 1 on a check refusal or REFUSE_NOIR, exit 2 on usage, IO or OOM. */
+static int run_noir(const Options *opt, Arena *arena, Diag *diag) {
+  char *text = NULL;
+  size_t len = 0;
+  DeclList decls;
+  Machine machine;
+  int ok;
+  if (!read_source(arena, opt->prog_path, &text, &len, diag)) return 2;
+  ok = front_load(arena, opt->prog_path, text, len, &decls, diag)
+    && check_program(arena, &decls, &machine, diag, opt->mode);
+  if (!ok) {
+    if (diag->set && (strncmp(diag->code, "IO", 2) == 0 || strcmp(diag->code, "OOM") == 0)) return 2;
+    return 1;
+  }
+#ifdef SIGPIPE
+  /* Report a closed pipe as an I/O error from the stream. */
+  if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) {
+    return diag_fail(diag, "IO", "noir", "cannot ignore SIGPIPE") + 2;
+  }
+#endif
+  if (!report_noir(&machine, stdout, diag)) {
+    if (diag->set && (strncmp(diag->code, "IO", 2) == 0 || strcmp(diag->code, "OOM") == 0)) return 2;
+    return 1;
+  }
+  return 0;
+}
+
 /* The line of the first byte where TEXT and the canonical text CANON
    differ (1 + the newlines in the common prefix), or 0 when they are equal. */
 static size_t first_diff_line(const char *text, size_t len, const FmtText *canon) {
@@ -279,6 +313,7 @@ static int run_fmt(const Options *opt, Arena *arena, Diag *diag) {
 static int run(const Options *opt, Arena *arena, Diag *diag) {
   if (opt->command == CMD_CHECK && opt->json) return check_json(opt, arena, diag);
   if (opt->command == CMD_REPORT) return run_report(opt, arena, diag);
+  if (opt->command == CMD_NOIR) return run_noir(opt, arena, diag);
   char *text = NULL;
   size_t len = 0;
   if (!read_source(arena, opt->prog_path, &text, &len, diag)) return 2;
@@ -298,6 +333,7 @@ static int run(const Options *opt, Arena *arena, Diag *diag) {
     case CMD_ABI:
     case CMD_BUILD:
     case CMD_REPORT:
+    case CMD_NOIR:
     case CMD_FMT:
       break;
   }

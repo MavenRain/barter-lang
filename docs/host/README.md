@@ -18,14 +18,17 @@ These files make the language and its Wasm target:
 - the domain and its embed tool: `domain/` and `gen/`
 - the examples: `examples/`
 - the tests: `test/parse/`, `test/check/`, `test/eval/`, `test/ir/`,
-  `test/notrap/`, `test/barterd/`, `test/review.sh`, `test/fronttool.c`,
-  `test/pathtool.c`, `test/notraptool.c`, `test/barterdtool.c` and
-  `test/pricetool.c`
+  `test/notrap/`, `test/barterd/`, `test/json/`, `test/noir/`,
+  `test/review.sh`, `test/fronttool.c`, `test/pathtool.c`,
+  `test/notraptool.c`, `test/barterdtool.c`, `test/pricetool.c` and
+  `test/reporttool.c`
+- the Noir packages and offline runner: `noir/barter/`, `noir/intent/`,
+  `noir/cross/`, `noir/elig/`, `noir/share/` and `noir/make.sh`
 - the differential files: `test/grid.awk` and `test/run-wasm.mjs`. They
   run in the S3 gate (see "Gate").
 - the build and gate files: `Makefile`, `test/gate.sh` and `PIN`
-- the host docs: `docs/host/README.md`, `docs/host/CAPABILITY.md` and
-  `formers/tcc-wasm.md`
+- the host docs: `docs/host/README.md`, `docs/host/CAPABILITY.md`,
+  `docs/NOIR-RELATIONS.md` and `formers/tcc-wasm.md`
 
 ## Build
 
@@ -88,6 +91,7 @@ build/langc ir PROG
 build/langc abi PROG
 build/langc build PROG -o OUT [--runtime]
 build/langc [--kit] report PROG
+build/langc [--kit] noir PROG
 ```
 
 - `check` prints `ok`, or refuses the program.
@@ -119,6 +123,16 @@ build/langc [--kit] report PROG
   (the JSON record still prints on stdout with `"ok":false`), and 2 with
   no stdout record on a usage error, an unreadable file, or an
   out-of-memory error.
+- `noir` (`src/front/noir.{h,c}`, `src/front/poseidon_nr.h`, Q-S12-1 (a))
+  checks `PROG` in guest mode (or kit mode with `--kit`) and writes the T2
+  Noir library module (`lib.nr`, BN254 circomlib Poseidon constants,
+  `N_<P>`/`T_<P>`/`Q_<P>` globals for each closed `Params` definition,
+  helpers, and the four relations `r_intent`, `r_cross`, `r_elig`,
+  `r_share`) to stdout. It creates no directories and does not lower
+  `PROG`. Exit status is 0 on success, 1 with empty stdout when the
+  checker refuses `PROG` or on `REFUSE_NOIR` (duplicate Noir `Params` name
+  or count above `u32`), and 2 on a usage error, an unreadable file, or a
+  stdout write or flush failure (`IO`). See `docs/NOIR-RELATIONS.md`.
 
 The exit status is 0 for success, 1 for a refused program and 2 for a
 usage or IO error. A diagnostic on stderr has the form
@@ -553,18 +567,33 @@ fill|amend|deposit|withdraw [OFF:W,W,... ...]
 | `reporttool: 11 pass, 0 fail` | `build/reporttool` Mode S (`test/reporttool.c` with `build/langc` and `test/json`) passes 11 rows: golden and strict RFC 8259 grammar checks for the 5 rows of `test/json/report-expect.txt` (`report-params.json`, `report-swap.json`, `report-spend.json`, `report-base.json`, `report-read-amount.json`) and `static_missing_file` |
 | `barterd limit: exit 3, limit steps` | `build/barterd replay --limit 1000` on `test/barterd/replayRow.log` exits 3 and prints `halt genesis limit steps` |
 | `barterd no crypto: 5 paths, the Makefile lists and the includes checked` | static check confirming zero `crypto/` includes and zero crypto words in `src/barterd`, `test/barterdtool.c`, `test/pricetool.c`, `test/reporttool.c` and `test/barterd`, zero `src/crypto` or `src/front` entries in `BARTERD_*`/`PRICE_*`/`REPORT_*` Makefile lists, and zero `#include "(front|crypto)/` lines in `src/barterd` and `test/reporttool.c` (Q-S0-17 (b)) |
+| `poseidon_nr table: 223 lines, same as src/front/poseidon_nr.h` | `build/poseidongen nrh` equals `src/front/poseidon_nr.h` |
+| `noir rows: 2 checked` | `build/langc noir test/noir/{gov,none}.lang` equals `test/noir/{gov,none}.nr` |
+| `noir refusals: 1 checked` | `build/langc noir test/noir/refuse/clash.lang` exits 1 with 0 stdout bytes and `langc: REFUSE_NOIR: ` |
+| `noir package: 1 checked` | `noir/barter/src/lib.nr` equals `build/langc noir test/noir/gov.lang` |
+| `noir constants: 1 checked` | the emitted `// @PSCONST@` block of `build/langc noir test/noir/gov.lang` equals `build/poseidongen nr` |
+| `noir io: 1 checked` | `build/langc noir test/noir/gov.lang` with closed stdout exits 2 with `langc: IO: ` |
+| `noir kat: 8 checked` | `build/cryptotool noirkat DIR` equals `Prover.toml` and `src/kat.nr` of `noir/{intent,cross,elig,share}` |
+| `noir guest parity: 3 checked` | `build/langc --kit eval test/noir/kat.lang` on `katMsg`, `katCrossYes` and `katCrossNo` equals `build/cryptotool noirguest` |
 | `gate: 0 failures` | the sum of all failures of `test/gate.sh` |
 | `review regressions: passed` | `test/review.sh` passes (including source-only replay host no-crypto, Makefile isolation and ASCII checks) |
 | `domain regressions: passed` | `build/fronttool` (the domain declaration rows) passes |
 | `path regressions: passed` | `build/pathtool` (the path rows) passes |
 
-The gate also checks the usage and IO exit codes, five `eval` refusals and
-the absence of em-dashes and en-dashes outside `design/DESIGN.md`. It
-checks memory 0 of the modules of `test/ir/natops.lang` and
-`examples/functions.lang` (0 heap words): 1 page, minimum = maximum.
-`langc eval` refuses a Flag of 2 with `EVAL_ARGS` (`pick 2 4 9`). The doc
-check of lang-template (`perl bin/doc-check.pl` with this repository as
-the root) must report 0 problems.
+The gate also checks the usage and IO exit codes (including `langc noir`
+with no program exiting 2), five `eval` refusals and the absence of
+em-dashes and en-dashes outside `design/DESIGN.md`. It checks memory 0 of
+the modules of `test/ir/natops.lang` and `examples/functions.lang` (0 heap
+words): 1 page, minimum = maximum. `langc eval` refuses a Flag of 2 with
+`EVAL_ARGS` (`pick 2 4 9`). The doc check of lang-template (`perl
+bin/doc-check.pl` with this repository as the root) must report 0
+problems.
+
+`test/gate.sh` does not run `nargo` or `bb` (Q-S12-8 (a)). Offline Noir
+checks run through `sh noir/make.sh test`, `sh noir/make.sh info`, and
+`sh noir/make.sh prove OUT` with pinned `nargo 1.0.0` (`NARGO`), pinned
+`bb 6.0.0` (`BB`), and optional local `CRS=DIR` (see
+`docs/NOIR-RELATIONS.md`).
 
 The differential grid runs at S3. `test/grid.awk` makes cases from each
 module's IR; node and `langc eval` must agree on every result.

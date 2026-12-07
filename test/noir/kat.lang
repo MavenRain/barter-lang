@@ -1,0 +1,22 @@
+-- Guest parity inputs for the Noir known-answer test vectors.
+-- katIntent holds nf = 5, tin = 1, tout = 2, a = 9, m = 7, so = 12,
+-- ws = 3, wlp = 4 (window length 5) and dl = 20.
+def ht1 : Height := htSucc htZero
+def ht2 : Height := htSucc ht1
+def ht3 : Height := htSucc ht2
+def ht4 : Height := htSucc ht3
+def ht7 : Height := htSucc (htSucc (htSucc ht4))
+def ht8 : Height := htSucc ht7
+def ht12 : Height := htSucc (htSucc (htSucc (htSucc ht8)))
+def ht16 : Height := htSucc (htSucc (htSucc (htSucc ht12)))
+def ht20 : Height := htSucc (htSucc (htSucc (htSucc ht16)))
+def amt1 : Amount := amSucc amZero
+def amt4 : Amount := amSucc (amSucc (amSucc amt1))
+def amt7 : Amount := amSucc (amSucc (amSucc amt4))
+def amt8 : Amount := amSucc amt7
+def amt9 : Amount := amSucc amt8
+def amt12 : Amount := amSucc (amSucc (amSucc amt9))
+def katIntent : Intent := intent (token 1) (token 2) (seal Amount amt9) (seal Amount amt7) (seal Height htZero) amt12 (window ht3 ht4) ht20 (nullifier 5) (key fxKey7) (sig fxIntent7R fxIntent7S)
+def katMsg : Fe := itMsg katIntent
+def katCrossYes : Sum Unit Unit := decayAt katIntent ht8 amt8 amt7
+def katCrossNo : Sum Unit Unit := decayAt katIntent ht7 amt7 amt7

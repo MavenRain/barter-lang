@@ -11,7 +11,10 @@
    S8c2: `poseidongen nr` prints the constant span of
    test/crypto/honk/fa/src/main.nr, the Noir circuit of the FA fixture: the
    same 204 values in canonical form as the globals PS_M and PS_C.
-   test/gate.sh compares that print with the span of the file. */
+   test/gate.sh compares that print with the span of the file.
+   `poseidongen nrh` prints src/front/poseidon_nr.h, the canonical table for
+   `langc noir` (src/front/noir.c); test/gate.sh compares that print with
+   the file. */
 #include <stdio.h>
 #include <string.h>
 
@@ -124,6 +127,39 @@ static void put_nr(const PoseidonParams *p) {
   printf("// @PSCONST@ end\n");
 }
 
+/* The text of src/front/poseidon_nr.h: the 204 Poseidon constants in canonical
+   form (< r), for `langc noir` (src/front/noir.c). */
+static void put_nrh(const PoseidonParams *p) {
+  uint32_t i;
+  uint32_t j;
+  printf("/* The canonical Poseidon table of `langc noir` in src/front/noir.c.\n");
+  printf("   `build/poseidongen nrh` prints this file, and test/gate.sh compares\n");
+  printf("   the two: do not edit it by hand. Each value is 8 Words, limb 0 is\n");
+  printf("   the low Word. The MDS and round values are in canonical form (< r),\n");
+  printf("   in the order of PS_M and PS_C printed by `build/poseidongen nr`. */\n");
+  printf("#ifndef LANG_FRONT_POSEIDON_NR_H\n");
+  printf("#define LANG_FRONT_POSEIDON_NR_H\n\n");
+  printf("#include <stdint.h>\n\n");
+  printf("#define PS_NR_WIDTH %uu\n", (unsigned)POSEIDON_WIDTH);
+  printf("#define PS_NR_ROUNDS %uu\n\n", (unsigned)POSEIDON_ROUNDS);
+  printf("static const uint32_t ps_nr_mds[%u][8] = {\n", (unsigned)(POSEIDON_WIDTH * POSEIDON_WIDTH));
+  for (i = 0; i < POSEIDON_WIDTH; i++)
+    for (j = 0; j < POSEIDON_WIDTH; j++) {
+      printf("  ");
+      put_words(p->mds[i][j].w);
+      printf("%s\n", i * POSEIDON_WIDTH + j + 1u < POSEIDON_WIDTH * POSEIDON_WIDTH ? "," : "");
+    }
+  printf("};\n");
+  printf("static const uint32_t ps_nr_rc[%u][8] = {\n", (unsigned)POSEIDON_CONSTANTS);
+  for (i = 0; i < POSEIDON_CONSTANTS; i++) {
+    printf("  ");
+    put_words(p->rc[i].w);
+    printf("%s\n", i + 1u < POSEIDON_CONSTANTS ? "," : "");
+  }
+  printf("};\n\n");
+  printf("#endif\n");
+}
+
 int main(int argc, char **argv) {
   static PoseidonParams p;
   Fe r1;
@@ -143,6 +179,10 @@ int main(int argc, char **argv) {
   }
   if (argc == 2 && strcmp(argv[1], "nr") == 0) {
     put_nr(&p);
+    return 0;
+  }
+  if (argc == 2 && strcmp(argv[1], "nrh") == 0) {
+    put_nrh(&p);
     return 0;
   }
   for (i = 0; i < POSEIDON_WIDTH; i++)

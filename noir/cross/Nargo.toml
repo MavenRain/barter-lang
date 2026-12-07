@@ -1,0 +1,7 @@
+[package]
+name = "cross"
+type = "bin"
+compiler_version = ">=1.0.0"
+
+[dependencies]
+barter = { path = "../barter" }

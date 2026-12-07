@@ -777,3 +777,160 @@ Limits of this mutant run:
 3. `m16` does not link (build rc 2); `test/review.sh` line 13 and the
    gate `barterd no crypto` block are static checks and still refuse it.
    `m16h` (`BARTERD_HDR`) builds (rc 0) and is refused by both checks.
+
+## T2 Noir relation export and TFHE share relation (S12)
+
+Date: 2026-12-07. nargo: 1.0.0. bb: 6.0.0.
+
+S12 is a pure addition (Q-S12-1 (a) to Q-S12-8 (a), Q-S12-U5-1 (a),
+Q-S12-U5-2 (a)): `langc [--kit] noir PROG` (`src/front/noir.{h,c}`,
+`src/front/poseidon_nr.h`, `REFUSE_NOIR`, `gen/poseidon.c` `nrh`), the
+`barter` Noir library (`noir/barter/src/lib.nr`), four binary relation
+packages (`noir/{intent,cross,elig,share}`), offline runner `noir/make.sh`,
+`test/cryptotool.c` (`noirkat`, `noirguest`), `test/noir/` fixtures, and
+`docs/NOIR-RELATIONS.md`. `domain/domain.lang` code, `t1.wasm`,
+`src/barterd/` and `src/wasmop.h` do not change (only two comment notes in
+`domain/domain.lang` move from S12 to S13).
+
+### Test profile gate counts and prove run of record (S12)
+
+Commands: `nargo info --program-dir PKG`,
+`bb gates -b PKG/target/PKG.json -t evm` (no `-c` flag and no CRS read),
+and `sh noir/make.sh prove OUT` with `NARGO`, `BB` (network denied) and
+local `CRS=DIR` (Q-S12-U5-1 (a); when `CRS` is set, `noir/make.sh` adds
+`-c "$CRS"` to `bb prove`, with no network CRS download).
+
+Test profile (`LWE_N = 8`, `LWE_Q = 2^32`, `LWE_B = 2^10`),
+`n = ceil(log2(circuit_size))`:
+
+| Package | ACIR opcodes | Brillig opcodes | circuit_size | n | 2^n |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `intent` | 3807 | 17 | 13944 | 14 | 16384 |
+| `cross` | 5768 | 17 | 19677 | 15 | 32768 |
+| `elig` | 8224 | 0 | 24094 | 15 | 32768 |
+| `share` | 13336 | 8 | 42104 | 16 | 65536 |
+
+`bb gates` `acir_opcodes` equals the `nargo info` ACIR count for all four
+packages. `nargo compile` took at most 1.3 s (peak physical RSS at most
+178.2 MiB); `bb gates` took 0.1 s (peak resident at most 90.2 MiB).
+
+For the test-profile prove run of record, one verbatim invocation of
+`sh noir/make.sh prove OUT` ran compile, execute, and
+`bb prove -t evm --write_vk --verify` on all four packages. `bb` reported
+`Proof verified successfully` for 4 of 4 packages in 6.1 s wall time (peak
+physical RSS 189.9 MiB, peak resident 240.2 MiB).
+
+The sha256 of `noir/barter/src/lib.nr` is
+`7dbc69161fcab6f75d665ac0e10ccbc8ff0302662f8a581e97dc8c8407a063aa`.
+
+| File | Bytes | sha256 |
+| --- | ---: | --- |
+| `OUT/intent/proof` | 8000 | `7cbffda7afc3c0228d8a8a00da426f36c2e8932c2ff8beb70736650873fc515b` |
+| `OUT/intent/vk` | 1888 | `263e7433bdb708143f9a22fc74df8b7a6152d960901da46afe6e56d4bb94b50b` |
+| `OUT/intent/public_inputs` | 32 | `a1cdf468278f18cb8202923819dbbf6a3cfba5181d0193e33b9220c3062110cb` |
+| `OUT/cross/proof` | 8384 | `b73eaf9acd132f7bff4349516f1a15bead7ef42a830c2b29058a7fdda1c53522` |
+| `OUT/cross/vk` | 1888 | `618625b6198d387bf7b2a1d4d22f360cabadef44cfc5a4a521482a302f854059` |
+| `OUT/cross/public_inputs` | 32 | `7882ecce1b8595987c66d25c882cc14634c432cf573a77bed7142a49bc2d8d2b` |
+| `OUT/elig/proof` | 8384 | `448e35b349a087f073f34e8db9289ed0497e45fec5c8ba179cee2253c9d2caec` |
+| `OUT/elig/vk` | 1888 | `f47a6b431c454f7dbd90eb5b86ad8a83e190c7b762292fba4b31f998feb87503` |
+| `OUT/elig/public_inputs` | 32 | `8d523487dc96fb1288fe4ed3978423aa4372f22a048710cb740dcd2fa4dfd5d5` |
+| `OUT/share/proof` | 8768 | `8ffca096f63e4eb6ca8858c004ebecf41a3e8cacfbf82843fcd319e3de43d15d` |
+| `OUT/share/vk` | 1888 | `7012acdf0143739dca311e28eef9afb5bcda16cdc5fe20969cbf764197833e92` |
+| `OUT/share/public_inputs` | 32 | `0a39eb32f421d4e9018e17934337f63db43e881671b523f7cf31ecb098c90376` |
+
+Package source hashes and verification-key checks (all four passed):
+
+| Package | `src/main.nr` sha256 | vk words 0, 1, 2 | n | `384 n + 2624` | `public_inputs` = `Prover.toml` `d` |
+| --- | --- | --- | ---: | ---: | --- |
+| `intent` | `fa39fc46b1a84feae4ec17507b4481ffee018af40fbe40389c2776ff03ced663` | 14, 9, 5 | 14 | 8000 | yes |
+| `cross` | `bb5ae5c3a81976c9cd1e6accbc53063bfb036b03e120b675d499fa9d6a502bfe` | 15, 9, 5 | 15 | 8384 | yes |
+| `elig` | `c38a3195ff736c63af9e3c2664edb584686d3cee22986e3088d0ed6bebaa7489` | 15, 9, 5 | 15 | 8384 | yes |
+| `share` | `14e7bcd08616ac9cc2731de25150318204fa48689be27d50fd80c47f31defe20` | 16, 9, 5 | 16 | 8768 | yes |
+
+The generated output files (`proof`, `vk`, `vk_hash`, `public_inputs`) are
+not stored in the repository, and no Word list is pasted. Word 0 of each
+`vk` equals `n` from `bb gates`; word 1 is 9 (`8 + 1`, matching the FA and
+FB fixtures for one public input); word 2 is 5 for all four packages.
+`public_inputs` is 32 bytes (big-endian) and equals `d` in each
+`Prover.toml`. Each proof size equals `384 n + 2624` bytes. A zero-knowledge
+proof uses fresh randomness, so a new run of `prove` can produce different
+`proof` bytes and a different `proof` sha256; do not expect equal `proof`
+bytes across runs. `vk` and `public_inputs` stay fixed.
+
+### Candidate TFHE profile of `r_share` (OI-14, OI-24)
+
+Measured in an external scratch copy of `share` at `q = 2^64`
+(`18446744073709551616`) and `bnd = 2^46` (`70368744177664`) under the
+4 GiB physical RSS cap.
+
+Measured ladder (`nargo compile`, `nargo info`, `bb gates -t evm`):
+
+| N | ACIR opcodes | Brillig | circuit_size | n | compile wall | compile peak phys | gates peak phys |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 | 23512 | 8 | 72004 | 17 | 2.2 s | 251.5 MiB | 140.3 MiB |
+| 64 | 84568 | 8 | 251404 | 18 | 9.4 s | 837.5 MiB | 307.8 MiB |
+| 128 | 165976 | 8 | 490604 | 19 | 26.5 s | 1354.4 MiB | 556.2 MiB |
+| 256 | 328792 | 8 | 969004 | 20 | 49.2 s | 2844.9 MiB | 1134.2 MiB |
+
+Exact linear fit from `N = 16` and `N = 64`:
+
+- `ACIR = 1272 N + 3160`
+- `circuit_size = 3737.5 N + 12204`
+
+The fit has zero residual at `N = 128` and `N = 256` for ACIR opcodes,
+Brillig opcodes (8), and `circuit_size`.
+
+Extrapolated (not directly measured) at `N = 918`:
+
+- `ACIR`: 1170856
+- `Brillig`: 8
+- `circuit_size`: 3443229
+- `n`: 22 (`2^22 = 4194304`, about 18 percent free inside `L = 22`)
+
+Direct compilation at `N = 918` with `nargo 1.0.0` exceeds the 4 GiB memory
+cap (`nargo compile` hit the cap at 66.6 s / 4105.9 MiB physical RSS;
+`nargo info` hit the cap at 55.6 s / 4096.2 MiB physical RSS; the ladder
+projects about 10 GiB for compile and about 4 GiB for `bb gates`). Per
+Q-S12-U5-2 (a), the ladder fit is the S12 measure and no direct compile,
+execute, or prove run at `N = 918` is performed. Two S13 packing levers
+reduce the 3737.5 gates per word further: pack 3 words of 64 bits into one
+field element (about one-third of hash-chain steps), and for a binary key
+pack 248 bits into one field element (key chain drops from 918 steps to 4).
+
+### Gate rows, offline tests, and mutants (S12)
+
+Per Q-S12-8 (a), the full sequential gate (`make -B build`,
+`make check-clang`, `make check`: `test/gate.sh`, `test/review.sh`,
+`build/fronttool`, `build/pathtool`) runs all 193 `test/eval/expect.txt`
+rows including the 11 pre-S9d over-cap `examples/spend.lang` rows and
+passes with `gate: 0 failures`, preserving all S9d, S10, and S11 rows and
+adding the eight bytes-only Noir rows (no `nargo` and no `bb` in
+`test/gate.sh`):
+
+- `poseidon_nr table: 223 lines, same as src/front/poseidon_nr.h`
+- `noir rows: 2 checked`
+- `noir refusals: 1 checked`
+- `noir package: 1 checked`
+- `noir constants: 1 checked`
+- `noir io: 1 checked`
+- `noir kat: 8 checked`
+- `noir guest parity: 3 checked`
+
+The usage block also checks that `langc noir` with no program exits 2.
+Offline `sh noir/make.sh test` (`nargo 1.0.0`, `--test-threads 2
+--deny-warnings`) passes 39 of 39 tests (`intent` 6, `cross` 10, `elig` 7,
+`share` 16) with zero warnings.
+
+Mutants under the 4 GiB physical RSS cap in isolated scratch copies:
+
+- C side: control `m0` PASS (0 failures, peak 1549.5 MiB); all 11
+  single-patch mutants `c1` to `c11` KILLED on their named Noir gate rows
+  (peak 1549.7 MiB, total wall 190.3 s).
+- Noir side (offline `nargo test` across all four packages): opening and
+  closing clean controls PASS (39/39 ok); 26 of 27 single-line mutants
+  (`a1` to `a10`, `a12` to `a23`, `n1` to `n4`) KILLED on named `#[test]`
+  cases (peak `nargo test` 229.8 MiB, total wall 132.5 s); 1 known
+  gavel-lang NOT TESTABLE survivor `a11` (`assert(N <= 65536)`, no test has
+  `N = 65537`), 0 unexpected survivors. `a19` (`eb.assert_max_bit_size::<65>()`)
+  is uniquely killed by `share::noise_hi`, and `n3` (`+ 1` removed from `wl`)
+  is killed by `cross::no_below_floor`.
