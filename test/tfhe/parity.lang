@@ -1,0 +1,33 @@
+-- Guest parity inputs for the T3 TFHE circuit `cross`: each def calls
+-- decayTest wl s hc o so m on one fixed vector. The same vectors, in the
+-- same order, are in the table of test/tfhetool.c (`tfhetool guest`).
+-- yes = inr unit, no = inl unit. All values are in 0..3, thus each vector
+-- is in range at --amt 4 --ht 3 and at the default widths.
+def ph0 : Height := htZero
+def ph1 : Height := htSucc ph0
+def ph2 : Height := htSucc ph1
+def ph3 : Height := htSucc ph2
+def pa0 : Amount := amZero
+def pa1 : Amount := amSucc pa0
+def pa2 : Amount := amSucc pa1
+def pa3 : Amount := amSucc pa2
+-- lhs 1, rhs 2: yes; no when the wl*o term is not there.
+def parLt : Sum Unit Unit := decayTest ph1 ph0 ph0 pa2 pa1 pa0
+-- lhs 2, rhs 1: no; yes when the wl*so term is not there.
+def parGt : Sum Unit Unit := decayTest ph1 ph0 ph0 pa1 pa2 pa0
+-- lhs 7, rhs 7 with six different nonzero products: yes at the tie.
+def parTie : Sum Unit Unit := decayTest ph1 ph2 ph1 pa3 pa2 pa1
+-- lhs 7, rhs 6: no by one.
+def parGtOne : Sum Unit Unit := decayTest ph1 ph2 ph1 pa2 pa2 pa1
+-- lhs 5, rhs 6: yes by one.
+def parLtOne : Sum Unit Unit := decayTest ph1 ph1 ph1 pa3 pa2 pa1
+-- o = 3, m = 0: lhs 1, rhs 4: yes.
+def parSwapYes : Sum Unit Unit := decayTest ph1 ph0 ph1 pa3 pa1 pa0
+-- o = 0, m = 3 (the swap of parSwapYes): lhs 4, rhs 1: no.
+def parSwapNo : Sum Unit Unit := decayTest ph1 ph0 ph1 pa0 pa1 pa3
+-- Only hc: lhs hc*m = 4, rhs hc*so = 2: no.
+def parHcNo : Sum Unit Unit := decayTest ph0 ph0 ph2 pa0 pa1 pa2
+-- Only s: lhs s*so = 4, rhs s*m = 2: no.
+def parSNo : Sum Unit Unit := decayTest ph0 ph2 ph0 pa0 pa2 pa1
+-- Only s: lhs s*so = 2, rhs s*m = 4: yes.
+def parSYes : Sum Unit Unit := decayTest ph0 ph2 ph0 pa0 pa1 pa2

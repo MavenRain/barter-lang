@@ -9,8 +9,9 @@ host.
 
 Status: kernel, crypto prelude, T1 Wasm target (`domain/t1.lang`),
 replay host (`build/barterd`), T5 JSON reports (`langc [--kit] report`
-and `barterd replay --json`) and T2 Noir relation export
-(`langc [--kit] noir` and `noir/`) are in place. The plan is
+and `barterd replay --json`), T2 Noir relation export
+(`langc [--kit] noir` and `noir/`), and T3 TFHE Boolean circuit export
+(`langc [--kit] tfhe` and `build/tfhetool`) are in place. The plan is
 `docs/PLAN.md`.
 
 ## When to reach for barter-lang (DRAFT)
@@ -50,6 +51,11 @@ S20 makes this table final.
   `barter` Noir library, the four relation packages (`intent`, `cross`,
   `elig`, `share`), the offline runner (`noir/make.sh`) and the byte
   compare and guest-parity fixtures.
+- `docs/TFHE-CIRCUIT.md`, `src/front/tfhe.{h,c}`, `test/tfhe/` and
+  `test/tfhetool.c`: the T3 TFHE Boolean circuit exporter
+  (`langc [--kit] tfhe`), the RFC 8785 JSON Lines fixtures, the
+  `REFUSE_DEPTH` refusal fixture, and the independent C simulator and
+  guest-parity tool (`build/tfhetool`).
 
 ## License
 

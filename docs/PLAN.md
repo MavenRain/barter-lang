@@ -306,6 +306,17 @@ part 2, second commit).
 | 2026-12-07 | Q-S12-8 "(a) Bytes-only Noir gate rows and full sequential make check (Recommended)": `test/gate.sh` checks bytes only (no `nargo` and no `bb`); run `nargo` and `bb` offline through `noir/make.sh`; allow the 11 pre-S9d over-cap `examples/spend.lang` rows in sequential `make -B check` as in Q-S11-U6-1 (a). | USER, S12 |
 | 2026-12-07 | Q-S12-U5-1 "(a) Keep `CRS=DIR` in `noir/make.sh` (Recommended)": keep optional `CRS=DIR` (`-c "$CRS"` on `bb prove`) in `noir/make.sh` for offline local-CRS proving, matching `test/crypto/honk/fa/make.sh`, and document `CRS=DIR` in `docs/NOIR-RELATIONS.md` and `docs/VALIDATION.md`. | USER, S12 |
 | 2026-12-07 | Q-S12-U5-2 "(a) Accept the candidate ladder fit at N = 918 (Recommended)": do not run above the 4 GiB cap for `r_share` at `N = 918` with `nargo 1.0.0`; record the measured ladder (`N = 16, 64, 128, 256` at `q = 2^64`, `bnd = 2^46`) and state plainly that `N = 918` (`circuit_size = 3443229`, `n = 22`) is extrapolated. | USER, S12 |
+| 2026-12-07 | Q-S13-1 "(a) Split S13a and S13b (Recommended)": ship S13a (T3 TFHE circuit export, pure addition) before S13b (packed share relation, real key, and guest bind) so the pure addition is committed before fixtures change. | USER, S13 |
+| 2026-12-07 | Q-S13-2 "(a) `langc [--kit] tfhe PROG [--amt A] [--ht H]` JSON Lines Boolean gate list (Recommended)": export the `cross` circuit as RFC 8785 JSON Lines (`program`, `circuit`, `committee`) with public and sealed wires (gavel-lang precedent) so a C simulator checks it against the guest. | USER, S13 |
+| 2026-12-07 | Q-S13-3 "(a) Two-sealed-input depth rule F1 with ripple-carry trees (Recommended)": count two-sealed-input gates on the longest path to `out` (public-input gates and NOT cost 0), using ripple-carry partial-product trees, adders, and comparator with static bound `2 * (amt + ht + 2) + 2 * clog2(ht) + 1` (measured depth 206 <= 207 at 64 / 32). | USER, S13 |
+| 2026-12-07 | Q-S13-4 "(a) Export `cross` only; open item for tally (Recommended)": S13a exports `cross` (`decayTest`) only; the amendment tally moves to open item OI-29 until `domain/domain.lang` defines a tally word. | USER, S13 |
+| 2026-12-07 | Q-S13-5 "(a) Fix the gavel-lang TFHE profile for OI-14 (Recommended)": fix `V1_4_PARAM_MESSAGE_2_CARRY_2_KS_PBS_TUNIFORM_2M128` (`LWE_N = 918`, `glwe_k = 1`, `poly_n = 2048`, `q = 2^64`, share noise bound `2^46`, committee cap `1024`, keygen `EXTERNAL`). | USER, S13 |
+| 2026-12-07 | Q-S13-6 "(a) Words mod `q`, lever 1 plus one-permutation chain step (Recommended)": threshold key shares are words mod `q` (not binary), so lever 2 (248 binary bits per field element) is recorded as not applicable; S13b packs 3 words of 64 bits per BN254 field element with a one-permutation chain step. | USER, S13 |
+| 2026-12-07 | Q-S13-7 "(a) Two public inputs `[it, d]` and `it` compare with no layout change (Recommended)": S13b switches `r_share` to two public inputs `[it, d]` and binds `settleShare` to compare `it` with `itStmt i` without changing slot layout; the full threshold share set and key/ciphertext commitments move to OI-28. | USER, S13 |
+| 2026-12-07 | Q-S13-8 "(a) Keep `itStmt` equal to `itMsg` at S13 (Recommended)": keep `itStmt` equal to `itMsg` as an explicit S13 boundary so the real commitment statement word moves with OI-28 into one later layout break. | USER, S13 |
+| 2026-12-07 | Q-S13-9 "(a) Real key and one proof from the fixed profile under 4 GiB cap (Recommended)": build `shareVk` and one proof of record offline at the fixed OI-14 profile under the 4 GiB physical RSS cap; stop and ask if any step exceeds the cap. | USER, S13 |
+| 2026-12-07 | Q-S13-10 "(a) Record 11 killed + 1 equivalent (`t1`) and name `t1b` (Recommended)": record the measured S13a mutant result as 11 killed plus 1 equivalent (`t1`, NOT costs 1 in `measure_depth`), name killed depth-rule mutant `t1b` (two-sealed OR costs 0) as the stand-in, and state that the "NOT costs 0" clause has no effect on the depth of `cross`. | USER, S13a |
+| 2026-12-07 | Q-S13-11 "(a) Grant cap off for `sh test/gate.sh` only at S13a close (Recommended)": keep the 4 GiB physical RSS cap off for the `sh test/gate.sh` step only (covering the 11 pre-S9d over-cap `examples/spend.lang` rows, matching Q-S12-8 (a) and Q-S11-U6-1 (a)) and keep the 4 GiB cap enforced on every other close step. | USER, S13a |
 
 The seed is `bin/new-lang.sh barter-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -1832,8 +1843,9 @@ not reduce for a variable `n` (Q-S7-7 (a)). The rows:
 
 ## 7. Refusals
 
-Fourteen codes (Q-S0-32 (a); Q-S0-17 (b) adds `REFUSE_WORD`; Q-S12-1 (a)
-adds `REFUSE_NOIR`). `langc check --json` gives each with a fix hint.
+Fifteen codes (Q-S0-32 (a); Q-S0-17 (b) adds `REFUSE_WORD`; Q-S12-1 (a)
+adds `REFUSE_NOIR`; T3 TFHE export adds `REFUSE_DEPTH`). `langc check --json`
+gives each with a fix hint.
 
 | Code | Cause |
 |---|---|
@@ -1851,6 +1863,7 @@ adds `REFUSE_NOIR`). `langc check --json` gives each with a fix hint.
 | `REFUSE_LAW` | A stated DISCHARGED law that the checker cannot prove. |
 | `REFUSE_WORD` | A user program that names `Word` or a `Word` operation (Q-S0-17 (b)). |
 | `REFUSE_NOIR` | A closed `Params` definition in `langc noir` whose Noir name clashes with an earlier `Params` definition or whose count exceeds the `u32` range (Q-S12-1 (a)). |
+| `REFUSE_DEPTH` | A closed `Params` definition in `langc tfhe` whose member count exceeds the TFHE share limit 1024, or a TFHE circuit that exceeds the gate limit `FHE_GATE_MAX` (131072). |
 
 Kernel codes. The checker of the port also gives codes that are not in
 this table. S8 (2026-11-08, Q-S8-1 (a)) maps them:
@@ -1901,6 +1914,13 @@ any output byte and refuses a duplicate Noir name or a count above `u32`
 with exit status 1, empty stdout, and a diagnostic on stderr (hint in
 `src/front/codes.c`; refusal fixture `test/noir/refuse/clash.lang`).
 
+The T3 TFHE exporter builds `REFUSE_DEPTH`: `report_tfhe` in
+`src/front/tfhe.c` checks all closed `Params` definitions and builds the
+full `cross` gate list before writing any output byte, refusing a
+committee size above 1024 shares or a gate count above `FHE_GATE_MAX`
+(131072) with exit status 1, empty stdout, and a diagnostic on stderr
+(hint in `src/front/codes.c`; refusal fixture `test/tfhe/refuse/big.lang`).
+
 ## 8. Route
 
 ### 8.1 Kernel
@@ -1935,8 +1955,19 @@ the kit row "a trap is equal to a trap". The host crypto ABI and
   checks each proof (Z1), and the host carries the statement word to
   `settle` (H1); binding `shareVk`, `shPub`, `itStmt` and `zkCheck`
   `d`-to-`pub` equality moves to S13 (Q-S12-2 (a), OI-14, OI-24, OI-27).
-- T3: an FHE circuit with a static depth bound (Q-S0-15 (a)). The module
-  checks each decryption share by its Noir proof (Q-S1-1 (a)).
+- T3: a TFHE Boolean circuit export with a static depth bound
+  (Q-S0-15 (a)): `langc [--kit] tfhe PROG [--amt A] [--ht H]`
+  (`src/front/tfhe.{h,c}`, `REFUSE_DEPTH`, `docs/TFHE-CIRCUIT.md`) emits
+  RFC 8785 JSON Lines (`program`, `circuit` `"cross"`, and one `committee`
+  line per closed `Params` definition) for the exact crossing relation
+  `wl*so + hc*m + s*so <= wl*o + hc*so + s*m` (`decayTest`), with depth
+  rule F1 and static bound `2 * (amt + ht + 2) + 2 * clog2(ht) + 1`
+  (434 gates, depth 22, bound 23 at `4 / 3`; 74041 gates, depth 206,
+  bound 207 at `64 / 32`), checked by `build/tfhetool` (`test/tfhetool.c`)
+  for exhaustive/sampled oracle equivalence and guest parity. The module
+  checks each decryption share by its Noir proof (Q-S1-1 (a)); packing
+  `r_share` at the fixed TFHE profile and binding `shareVk`, `shPub`, and
+  `zkCheck` follow in the next slice.
 - T4: Bristol Fashion circuits for intent matching and the amendment
   tally, for the WRK protocol (Q-S0-16 (a), M1). The module runs the
   rounds of one member (Q-S1-2 (a)): base OT, OT extension, the
@@ -2136,6 +2167,17 @@ gate; logs that are kept come from a serial run.
   (`NARGO`), pinned `bb 6.0.0` (`BB`), and optional local `CRS=DIR`
   (Q-S12-U5-1 (a)): 39 `#[test]` cases across `intent` (6), `cross` (10),
   `elig` (7), and `share` (16), zero warnings (`--deny-warnings`).
+- TFHE rows: `test/gate.sh` checks `langc tfhe` and `build/tfhetool` with
+  zero external FHE tools: `tfhe rows` (3 goldens
+  `test/tfhe/{gov,none,small}.jsonl`), `tfhe refusals` (1:
+  `test/tfhe/refuse/big.lang` with 1025 members giving `REFUSE_DEPTH` and
+  empty stdout), `tfhe io` (closed stdout exit 2 with `IO`), `tfhe sim`
+  (3 pinned `build/tfhetool sim` summaries: 2,097,152 exhaustive vectors at
+  `4 / 3` and 1099 fixed vectors at `64 / 32`, plus wire-class and F1 depth
+  recount), `tfhe guest parity` (10 `langc --kit eval test/tfhe/parity.lang`
+  rows matching `build/tfhetool guest` on `small.jsonl` and `gov.jsonl`),
+  and 6 `langc tfhe` usage checks (bare, `--amt 0`, `--amt 65`, `--ht 0`,
+  `--ht 33`, `--unknown`, each exit 2).
 
 ## 11. Port sources
 
@@ -2176,7 +2218,8 @@ gate; logs that are kept come from a serial run.
 | S10 | `barterd` replay mode (Q-S0-17 (b), Q-S0-19 (a), Q-S1-7 (a), Q-S10-1 to Q-S10-7 (a), Q-S10-U5-1 (a), Q-S10-U5-2 (a), Q-S10-U6-1 (a)): C99 37-opcode Wasm interpreter and replay host `build/barterd` (`src/barterd/`: `check`, `call`, `replay`, `price`, loopback `serve`), zero crypto code and zero edits to `src/wasmop.h`, `src/wasm.c`, `src/front/*`; `test/barterdtool.c` (56/56 pass), `test/pricetool.c` (Mode A 30/30, Mode B 27/27 pass), `test/barterd/` (6 replay logs, 5 price logs, `expect.txt` with 497 pinned nonzero cells across 3 `0:25105` dumps); gate checks 50 `barterd check` modules, 1846 `barterd differential` cases, 297 `barterd` host rows, ABI pin, 6 replay logs, 5 lockstep verdicts, `--limit 1000` halt and static no-crypto isolation (`gate: 0 failures`); all 13 mutants `m1`..`m13` killed on named rows (`m0` PASS) | DONE (2026-12-06) |
 | S11 | T5 JSON report (Q-S11-1 to Q-S11-9 (a), Q-S11-U6-1 (a)): two single-line buffered JSON producers (`langc [--kit] report PROG` in `src/front/report.{h,c}`, schema `barter-t5-static-v1`, and `barterd replay --json MODULE.wasm LOG` in `src/barterd/report.{h,c}`, schema `barter-t5-replay-v1`), guest words as decimal strings and host counts as numbers, fixed OI-12 `liveness` object in both reports (`"protocol":"WRK"` in static only), `--json --dump` refused (exit 2), empty stdout on IO/usage/bad-module/ABI failures; `test/barterdtool.c` (71/71 pass, +15 JSON report rows), `test/reporttool.c` (Mode R 22/22 on 7 replay goldens in `test/barterd/json/`, Mode S 11/11 on 5 static goldens and `report-expect.txt` in `test/json/`), expanded no-crypto isolation (5 paths, `BARTERD_*`/`PRICE_*`/`REPORT_*` Makefile lists, `#include` checks in `src/barterd` and `test/reporttool.c`), zero edits to `src/wasmop.h`, `src/wasm.c` and existing `src/front/*` (`gate: 0 failures`); all 20 mutants (`m1`..`m13`, `m14a`, `m14b`, `m15a`, `m15b`, `m16`, `m16h`, `m17`) killed (`m0` PASS) | DONE (2026-12-07) |
 | S12 | T2 Noir relation export and TFHE share relation (Q-S0-6 (a), Q-S0-14 (a), Q-S1-1 (a), Q-S12-1 to Q-S12-8 (a), Q-S12-U5-1 (a), Q-S12-U5-2 (a)): `langc [--kit] noir PROG` (`src/front/noir.{h,c}`, `src/front/poseidon_nr.h`, `REFUSE_NOIR`, `gen/poseidon.c` `nrh`), `barter` library (`noir/barter/src/lib.nr`: circomlib Poseidon, `Params` globals, `r_intent`, `r_cross`, `r_elig`, generic `r_share` ported from gavel-lang), four packages `noir/{intent,cross,elig,share}` (one public `Field` `d`, 39 offline `#[test]` cases), offline runner `noir/make.sh` (`NARGO`, `BB`, `CRS=DIR`), `test/cryptotool.c` (`noirkat`, `noirguest`), `test/noir/` fixtures, 8 bytes-only Noir gate rows plus usage in `test/gate.sh`, zero edits to `domain/domain.lang` code / `t1.wasm` / `src/barterd/` / `src/wasmop.h`, 11/11 C mutants and 26/27 Noir mutants killed (`a11` NOT TESTABLE), test-profile `bb prove -t evm --write_vk --verify` run of record (`intent` 13944 / n=14, `cross` 19677 / n=15, `elig` 24094 / n=15, `share` 42104 / n=16), candidate TFHE `r_share` ladder (`N = 16, 64, 128, 256` at `q = 2^64`, `bnd = 2^46`) and extrapolated fit at `N = 918` (`circuit_size = 3443229`, `n = 22`), `docs/NOIR-RELATIONS.md`, `docs/VALIDATION.md` | DONE (2026-12-07) |
-| S13 | T3 FHE circuit, the depth bound, the share checks and S13 bind (real `shareVk`, `shPub` bind, real `itStmt`, `zkCheck` `d`-to-`pub` bind; Q-S1-1 (a), Q-S12-2 (a), OI-14, OI-24, OI-27) and the two `r_share` packing levers (pack three 64-bit words per field element; pack 248 binary key bits per field element) | NEXT |
+| S13a | T3 TFHE Boolean circuit export (pure addition; Q-S0-15 (a), Q-S13-1 to Q-S13-5 (a), Q-S13-10 (a), Q-S13-11 (a)): `langc [--kit] tfhe PROG [--amt A] [--ht H]` (`src/front/tfhe.{h,c}`, `REFUSE_DEPTH` in `src/front/codes.c`), RFC 8785 JSON Lines (`program`, `circuit` `"cross"` for `decayTest`, `committee`), fixed OI-14 TFHE profile (`LWE_N = 918`, `q = 2^64`, share noise `2^46`, cap 1024, keygen EXTERNAL), F1 depth rule and static bound `2 * (amt + ht + 2) + 2 * clog2(ht) + 1` (434 gates / depth 22 / bound 23 at `4 / 3`; 74041 gates / depth 206 / bound 207 at `64 / 32`; 2048 width pairs swept), independent C simulator `build/tfhetool` (`test/tfhetool.c`: `sim` exhaustive 2,097,152 vectors at `4 / 3` and 1099 fixed vectors at `64 / 32`; `guest` 10 parity vectors), `test/tfhe/` fixtures, 5 T3 gate rows (`rows` 3, `refusals` 1, `io` 1, `sim` 3, `guest parity` 10) plus 6 usage checks in `test/gate.sh`, zero edits to `domain/domain.lang` / `t1.wasm` / `src/barterd/` / `src/wasmop.h`, mutants `m0` PASS with 11 killed + 1 equivalent (`t1`, NOT costs 1; extra depth-rule mutant `t1b` killed), `docs/TFHE-CIRCUIT.md`, `docs/VALIDATION.md` | DONE (2026-12-07) |
+| S13b | Packed `r_share` at fixed OI-14 profile (words mod `q`, lever 1 plus one-permutation chain step; lever 2 not applicable), real `shareVk` and offline proof of record under 4 GiB cap, two public inputs `[it, d]`, `zkCheck` `pubOne` and `settleShare` `it` bind (`itStmt` stays `itMsg`, no layout change; Q-S1-1 (a), Q-S12-2 (a), Q-S13-1 (a), Q-S13-5 to Q-S13-9 (a), OI-14, OI-24, OI-27, OI-28) | NEXT |
 | S14 | T4 Bristol circuits for WRK (Q-S0-16 (a)) | |
 | S14b | T4 part 2: the WRK party program in the module (Q-S1-2 (a)): base OT, OT extension, preprocessing, garbling, evaluation (OI-13) | |
 | S14c | `barterd` member mode: the TCP links (Q-S1-3 (a)), the OS seed (Q-S1-4 (a)), the WRK rows (OI-16) | |
@@ -2227,7 +2270,15 @@ and S14b. S9 needs S8b to S8d.
 - OI-13 The base OT, the OT extension, the garbling hash and the PRF of
   the WRK port are fixed at S14b (a question then). No sibling source.
 - OI-14 The TFHE parameters, the noise bound of a share and the threshold
-  key generation are fixed at S13. The key generation is EXTERNAL (OI-9).
+  key generation are fixed by Q-S13-5 (a): the gavel-lang parameter set
+  `V1_4_PARAM_MESSAGE_2_CARRY_2_KS_PBS_TUNIFORM_2M128` (`LWE_N = 918`,
+  `glwe_k = 1`, `poly_n = 2048`, `q = 2^64 = 18446744073709551616`, share
+  noise bound `2^46`, committee cap `1024`, keygen `EXTERNAL` per OI-9).
+  The dimension-918 LWE decryption claim is carried from gavel-lang as an
+  external assumption and is not checked against an FHE library here. S13a
+  exports this profile in `langc tfhe` and enforces the 1024-share limit
+  with `REFUSE_DEPTH`; S13b packs `r_share` and builds `shareVk` at this
+  profile.
 - OI-15 The run time of the Noir verifier in the prelude under the C99
   interpreter is not known. S8c2 measures it (Q-S8c-1 (a)). S8c measured
   the pairing (Q-S8c-17 (a)): a `pairingCheckC` row of n pairs uses
@@ -2293,9 +2344,13 @@ and S14b. S9 needs S8b to S8d.
   without splitting). Two packing levers remain for S13: (1) pack 3 words
   of 64 bits into one BN254 field element (about one-third of chain
   steps), and (2) for a binary key, pack 248 bits into one field element
-  (key chain drops from 918 steps to 4). Per Q-S12-2 (a), binding `shPub`
-  to the intent and replacing the FA stand-in `shareVk` (Q-S8d-u1-1 (a),
-  Q-S8d-u1-2 (a)) move to S13 once OI-14 fixes TFHE parameters.
+  (key chain drops from 918 steps to 4). Per Q-S13-6 (a), threshold key
+  shares are words mod `q` (not binary), so lever 2 is recorded as not
+  applicable; S13b uses lever 1 plus a one-permutation chain step and
+  measures `r_share` at the fixed OI-14 profile under the 4 GiB cap
+  (Q-S13-5 (a), Q-S13-9 (a)). Per Q-S12-2 (a) and Q-S13-1 (a), binding
+  `shPub` to the intent and replacing the FA stand-in `shareVk`
+  (Q-S8d-u1-1 (a), Q-S8d-u1-2 (a)) move to S13b.
 - OI-25 The consumer of `sdExpand` (the ChaCha20 seed expander on
   `Seed`) does not exist at S8d (Q-S8d-3 (b)). S9a adds the fixed `Seed`
   slot at byte 192 and the kit entry `sdExpandT1` (Q-S9-4 (a)). This
@@ -2317,8 +2372,21 @@ and S14b. S9 needs S8b to S8d.
   never inspects that decoded list against its `d` argument. Each S12
   relation has one public field `d` (`public_inputs` = 32 bytes,
   big-endian, key header count 9), and the S12 prove run confirmed
-  `public_inputs` equals the `d` of each `Prover.toml`. For the S13 bind,
-  `zkCheck` (and `zkShare`, or `settleShare` for `shPub`) must decode
-  `pub` via `wllFes` and verify that it holds one canonical `Fe` equal to
-  `d` (or derive the accepted `Fe` directly from `pub`), and `settleShare`
-  must bind `shPub` to the guest share statement word.
+  `public_inputs` equals the `d` of each `Prover.toml`. For the S13b bind
+  (Q-S13-7 (a), Q-S13-8 (a)), `zkCheck` decodes `pub` via `wllFes` and
+  checks one canonical `Fe` equal to `d`, `r_share` takes two public inputs
+  `[it, d]`, and `settleShare` checks `it` against `itStmt i` without a
+  layout break; `itStmt` stays `itMsg` at S13b, and moving `itStmt` to the
+  real commitment statement word moves with OI-28 to one later layout break.
+- OI-28 Full threshold share bind and real `itStmt` statement word
+  (Q-S13-7 (a), Q-S13-8 (a)). S13b binds each share proof to `it`
+  (`itStmt i`) without changing slot layout, leaving member index,
+  registered member key commitments, ciphertext commitment, share value,
+  and a share list unbound inside `d'`, and keeping `itStmt` equal to
+  `itMsg`. Closing both requires new slot fields (public commitment words
+  in `Intent` and `Quote`, plus threshold share-set fields in `Share`) and
+  moves together to one later layout break.
+- OI-29 T3 amendment tally circuit (Q-S13-4 (a)). S13a exports the `cross`
+  circuit (`decayTest`) only; `domain/domain.lang` has no amendment tally
+  definition yet, so the T3 tally circuit waits until a tally word exists
+  in the domain.

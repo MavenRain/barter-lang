@@ -1,0 +1,20 @@
+-- TFHE refusal: a closed Params def with 1025 members is above the 1024 share limit.
+def amt1 : Amount := amSucc amZero
+def ht2 : Height := htSucc (htSucc htZero)
+def mbCat : Members -> Members -> Members :=
+  fun (xs : Members) (ys : Members) =>
+    elim (fun (u : Members) => Members) ys (fun (k : Key) (t : Members) (ih : Members) => mbCons k ih) xs
+def m1 : Members := mbCons (key fxKey1) mbNil
+def m2 : Members := mbCat m1 m1
+def m4 : Members := mbCat m2 m2
+def m8 : Members := mbCat m4 m4
+def m16 : Members := mbCat m8 m8
+def m32 : Members := mbCat m16 m16
+def m64 : Members := mbCat m32 m32
+def m128 : Members := mbCat m64 m64
+def m256 : Members := mbCat m128 m128
+def m512 : Members := mbCat m256 m256
+def m1024 : Members := mbCat m512 m512
+def m1025 : Members := mbCons (key fxKey1) m1024
+def basePrices : Prices := prices amt1 amt1 amt1
+def bigGov : Params := params m1025 ht2 ht2 paNil basePrices refl refl

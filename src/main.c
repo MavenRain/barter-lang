@@ -11,6 +11,7 @@
 #include "front/lower.h"
 #include "front/noir.h"
 #include "front/report.h"
+#include "front/tfhe.h"
 #include "target.h"
 
 #define ARENA_LIMIT_BYTES ((size_t)5 << 30) /* 1 << 32 before S8c2 u6 (Q-S8c2-u6-7 (a)): the FA verifier row stopped at 4 GiB; 1 << 31 before S8c2 u4 (ruling A): the FA delta row (one feInv) stopped at 2 GB; 1 << 30 before S8c u3b (Q-S8c-12 (a)): the u3b domain load adds 65 MB to each row; fpPtGuest rows 5 and 6 take 1.11 GB */
@@ -23,6 +24,7 @@ typedef enum {
   CMD_BUILD,
   CMD_REPORT,
   CMD_NOIR,
+  CMD_TFHE,
   CMD_FMT,
 } Command;
 
@@ -36,6 +38,8 @@ typedef struct {
   int runtime;
   int json;
   int fmt_check; /* fmt --check (S8, Q-S8-4 (a)) */
+  unsigned tfhe_amt;
+  unsigned tfhe_ht;
   CheckMode mode; /* orbit-lang S3: --kit selects the kit mode */
 } Options;
 
@@ -50,6 +54,7 @@ static const struct {
   {"build", CMD_BUILD},
   {"report", CMD_REPORT},
   {"noir", CMD_NOIR},
+  {"tfhe", CMD_TFHE},
   {"fmt", CMD_FMT},
 };
 
@@ -61,6 +66,7 @@ static int usage(FILE *err) {
         "       langc [--kit] build PROG -o OUT [--runtime]\n"
         "       langc [--kit] report PROG\n"
         "       langc [--kit] noir PROG\n"
+        "       langc [--kit] tfhe PROG [--amt A] [--ht H]\n"
         "       langc fmt [--check] PROG\n"
         "--kit: the kit mode, the trusted test scope of the kit gate\n", err);
   return 2;
@@ -88,6 +94,39 @@ static int parse_build_options(int argc, char **argv, Options *opt, Diag *diag) 
   return opt->out_path != NULL ? 1 : diag_fail(diag, "USAGE", NULL, "build needs -o OUT");
 }
 
+static int parse_u32_range(const char *text, unsigned min_v, unsigned max_v, unsigned *out) {
+  unsigned v = 0u;
+  const char *p = text;
+  if (p == NULL || *p == '\0') return 0;
+  for (; *p != '\0'; p++) {
+    if (*p < '0' || *p > '9') return 0;
+    v = v * 10u + (unsigned)(*p - '0');
+    if (v > max_v) return 0;
+  }
+  if (v < min_v) return 0;
+  *out = v;
+  return 1;
+}
+
+static int parse_tfhe_options(int argc, char **argv, Options *opt, Diag *diag) {
+  opt->tfhe_amt = TFHE_AMT_DEF;
+  opt->tfhe_ht = TFHE_HT_DEF;
+  for (int i = 3; i < argc; i++) {
+    if (strcmp(argv[i], "--amt") == 0) {
+      if (i + 1 >= argc) return diag_fail(diag, "USAGE", NULL, "--amt needs a bit width");
+      if (!parse_u32_range(argv[++i], TFHE_AMT_MIN, TFHE_AMT_MAX, &opt->tfhe_amt))
+        return diag_fail(diag, "USAGE", NULL, "--amt must be an integer in %u..%u", TFHE_AMT_MIN, TFHE_AMT_MAX);
+    } else if (strcmp(argv[i], "--ht") == 0) {
+      if (i + 1 >= argc) return diag_fail(diag, "USAGE", NULL, "--ht needs a bit width");
+      if (!parse_u32_range(argv[++i], TFHE_HT_MIN, TFHE_HT_MAX, &opt->tfhe_ht))
+        return diag_fail(diag, "USAGE", NULL, "--ht must be an integer in %u..%u", TFHE_HT_MIN, TFHE_HT_MAX);
+    } else {
+      return diag_fail(diag, "USAGE", NULL, "unknown tfhe argument '%s'", argv[i]);
+    }
+  }
+  return 1;
+}
+
 static int parse_options(int argc, char **argv, Options *opt, Diag *diag) {
   memset(opt, 0, sizeof *opt);
   if (argc < 3 || !find_command(argv[1], &opt->command)) {
@@ -105,6 +144,8 @@ static int parse_options(int argc, char **argv, Options *opt, Diag *diag) {
     case CMD_REPORT:
     case CMD_NOIR:
       return argc == 3 ? 1 : diag_fail(diag, "USAGE", NULL, "too many arguments");
+    case CMD_TFHE:
+      return parse_tfhe_options(argc, argv, opt, diag);
     case CMD_ABI:
       /* The JSON ABI is the default; --text gives the C-K4-16 lines (C-c7-1). */
       opt->json = argc == 3;
@@ -197,6 +238,7 @@ static int run_target(const Options *opt, Machine *machine, Diag *diag) {
     case CMD_BUILD:
     case CMD_REPORT:
     case CMD_NOIR:
+    case CMD_TFHE:
     case CMD_FMT:
       break;
   }
@@ -272,6 +314,35 @@ static int run_noir(const Options *opt, Arena *arena, Diag *diag) {
   return 0;
 }
 
+/* langc [--kit] tfhe PROG [--amt A] [--ht H]: checks PROG and writes the T3
+   TFHE circuit JSON Lines to stdout; exit 1 on a check refusal or
+   REFUSE_DEPTH, exit 2 on usage, IO or OOM. */
+static int run_tfhe(const Options *opt, Arena *arena, Diag *diag) {
+  char *text = NULL;
+  size_t len = 0;
+  DeclList decls;
+  Machine machine;
+  int ok;
+  if (!read_source(arena, opt->prog_path, &text, &len, diag)) return 2;
+  ok = front_load(arena, opt->prog_path, text, len, &decls, diag)
+    && check_program(arena, &decls, &machine, diag, opt->mode);
+  if (!ok) {
+    if (diag->set && (strncmp(diag->code, "IO", 2) == 0 || strcmp(diag->code, "OOM") == 0)) return 2;
+    return 1;
+  }
+#ifdef SIGPIPE
+  /* Report a closed pipe as an I/O error from the stream. */
+  if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) {
+    return diag_fail(diag, "IO", "tfhe", "cannot ignore SIGPIPE") + 2;
+  }
+#endif
+  if (!report_tfhe(&machine, opt->tfhe_amt, opt->tfhe_ht, stdout, diag)) {
+    if (diag->set && (strncmp(diag->code, "IO", 2) == 0 || strcmp(diag->code, "OOM") == 0)) return 2;
+    return 1;
+  }
+  return 0;
+}
+
 /* The line of the first byte where TEXT and the canonical text CANON
    differ (1 + the newlines in the common prefix), or 0 when they are equal. */
 static size_t first_diff_line(const char *text, size_t len, const FmtText *canon) {
@@ -314,6 +385,7 @@ static int run(const Options *opt, Arena *arena, Diag *diag) {
   if (opt->command == CMD_CHECK && opt->json) return check_json(opt, arena, diag);
   if (opt->command == CMD_REPORT) return run_report(opt, arena, diag);
   if (opt->command == CMD_NOIR) return run_noir(opt, arena, diag);
+  if (opt->command == CMD_TFHE) return run_tfhe(opt, arena, diag);
   char *text = NULL;
   size_t len = 0;
   if (!read_source(arena, opt->prog_path, &text, &len, diag)) return 2;
@@ -334,6 +406,7 @@ static int run(const Options *opt, Arena *arena, Diag *diag) {
     case CMD_BUILD:
     case CMD_REPORT:
     case CMD_NOIR:
+    case CMD_TFHE:
     case CMD_FMT:
       break;
   }

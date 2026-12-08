@@ -1125,6 +1125,106 @@ fi
 [ "$ng" -eq 3 ] || { echo "FAIL noir guest parity: $ng rows, want 3"; fail=$((fail + 1)); }
 echo "noir guest parity: $ng checked"
 
+# T3 TFHE export and simulator:
+# `tfhe rows`: test/tfhe/NAME.jsonl matches `langc tfhe test/tfhe/NAME.lang`
+# (small uses --amt 4 --ht 3).
+# `tfhe refusals`: test/tfhe/refuse/*.lang exits 1 with 0 stdout bytes and
+# REFUSE_DEPTH.
+# `tfhe io`: closed stdout exits 2 with IO.
+# `tfhe sim`: `build/tfhetool sim` checks each test/tfhe/*.jsonl file and
+# prints the exact gate, depth, bound, and vector line.
+# `tfhe guest parity`: `build/langc --kit eval test/tfhe/parity.lang` matches
+# `build/tfhetool guest` on small.jsonl and gov.jsonl across all 10 vectors.
+trows=0
+for want in $(printf '%s\n' test/tfhe/*.jsonl | LC_ALL=C sort); do
+  trows=$((trows + 1))
+  name=$(basename "$want" .jsonl)
+  status=0
+  if [ "$name" = small ]; then
+    build/langc tfhe "test/tfhe/$name.lang" --amt 4 --ht 3 >"$tmp/tf.out" 2>"$tmp/tf.err" || status=$?
+  else
+    build/langc tfhe "test/tfhe/$name.lang" >"$tmp/tf.out" 2>"$tmp/tf.err" || status=$?
+  fi
+  if [ "$status" -ne 0 ] || [ -s "$tmp/tf.err" ]; then
+    echo "FAIL tfhe row $name: exit $status $(head -n 1 "$tmp/tf.err" | cut -c1-120)"
+    fail=$((fail + 1))
+  elif ! cmp -s "$want" "$tmp/tf.out"; then
+    echo "FAIL tfhe row $name: the text is not $want: $(cmp "$want" "$tmp/tf.out" 2>&1 | cut -c1-120)"
+    fail=$((fail + 1))
+  fi
+done
+[ "$trows" -eq 3 ] || { echo "FAIL tfhe rows: $trows rows, want 3"; fail=$((fail + 1)); }
+echo "tfhe rows: $trows checked"
+trefs=0
+for src in $(printf '%s\n' test/tfhe/refuse/*.lang | LC_ALL=C sort); do
+  trefs=$((trefs + 1))
+  name=$(basename "$src" .lang)
+  status=0
+  build/langc tfhe "$src" >"$tmp/trf.out" 2>"$tmp/trf.err" || status=$?
+  first=$(head -n 1 "$tmp/trf.err")
+  case "$status:$(test -s "$tmp/trf.out" && echo nonempty || echo empty):$first" in
+    '1:empty:langc: REFUSE_DEPTH: '*) ;;
+    *) echo "FAIL tfhe refusal $name: exit $status $(wc -c <"$tmp/trf.out") bytes: $first"; fail=$((fail + 1)) ;;
+  esac
+done
+[ "$trefs" -eq 1 ] || { echo "FAIL tfhe refusals: $trefs rows, want 1"; fail=$((fail + 1)); }
+echo "tfhe refusals: $trefs checked"
+status=0
+build/langc tfhe test/tfhe/small.lang --amt 4 --ht 3 >&- 2>"$tmp/tio.err" || status=$?
+first=$(head -n 1 "$tmp/tio.err")
+case "$status:$first" in
+  '2:langc: IO: '*) ;;
+  *) echo "FAIL tfhe io: exit $status: $first"; fail=$((fail + 1)) ;;
+esac
+echo "tfhe io: 1 checked"
+tsims=0
+for want in $(printf '%s\n' test/tfhe/*.jsonl | LC_ALL=C sort); do
+  tsims=$((tsims + 1))
+  name=$(basename "$want" .jsonl)
+  if [ "$name" = small ]; then
+    expect='sim cross: amt 4 ht 3 gates 434 depth 22 bound 23 vectors 2097152 all'
+  else
+    expect='sim cross: amt 64 ht 32 gates 74041 depth 206 bound 207 vectors 1099 fixed'
+  fi
+  status=0
+  build/tfhetool sim "$want" >"$tmp/tsim.out" 2>"$tmp/tsim.err" || status=$?
+  got=$(cat "$tmp/tsim.out")
+  n1=$(wc -l <"$tmp/tsim.out" | tr -d ' ')
+  if [ "$status" -ne 0 ] || [ -s "$tmp/tsim.err" ] || [ "$n1" -ne 1 ] || [ "$got" != "$expect" ]; then
+    echo "FAIL tfhe sim $name: exit $status ($n1 lines) want [$expect] got [$got] $(head -n 1 "$tmp/tsim.err" | cut -c1-120)"
+    fail=$((fail + 1))
+  fi
+done
+[ "$tsims" -eq 3 ] || { echo "FAIL tfhe sim: $tsims rows, want 3"; fail=$((fail + 1)); }
+echo "tfhe sim: $tsims checked"
+: >"$tmp/tg-got.txt"
+tg=0
+for name in parLt parGt parTie parGtOne parLtOne parSwapYes parSwapNo parHcNo parSNo parSYes; do
+  tg=$((tg + 1))
+  status=0
+  build/langc --kit eval test/tfhe/parity.lang "$name" >"$tmp/tg-one.out" 2>"$tmp/tg-eval.err" || status=$?
+  cat "$tmp/tg-one.out" >>"$tmp/tg-got.txt"
+  n1=$(wc -l <"$tmp/tg-one.out" | tr -d ' ')
+  if [ "$status" -ne 0 ] || [ -s "$tmp/tg-eval.err" ] || [ "$n1" -ne 1 ]; then
+    echo "FAIL tfhe guest parity $name: exit $status ($n1 lines) $(head -n 1 "$tmp/tg-eval.err" | cut -c1-120)"
+    fail=$((fail + 1))
+  fi
+done
+for name in small gov; do
+  status=0
+  build/tfhetool guest "test/tfhe/$name.jsonl" >"$tmp/tg-want.txt" 2>"$tmp/tg-tool.err" || status=$?
+  tglines=$(wc -l <"$tmp/tg-want.txt" | tr -d ' ')
+  if [ "$status" -ne 0 ] || [ -s "$tmp/tg-tool.err" ] || [ "$tglines" -ne 10 ]; then
+    echo "FAIL tfhe guest parity $name: tfhetool exit $status ($tglines lines) $(head -n 1 "$tmp/tg-tool.err" | cut -c1-120)"
+    fail=$((fail + 1))
+  elif ! cmp -s "$tmp/tg-want.txt" "$tmp/tg-got.txt"; then
+    echo "FAIL tfhe guest parity $name: the output is not build/tfhetool guest test/tfhe/$name.jsonl"
+    fail=$((fail + 1))
+  fi
+done
+[ "$tg" -eq 10 ] || { echo "FAIL tfhe guest parity: $tg rows, want 10"; fail=$((fail + 1)); }
+echo "tfhe guest parity: $tg checked"
+
 status=0
 build/langc 2>/dev/null || status=$?
 [ "$status" -eq 2 ] || { echo "FAIL usage: want exit 2, got $status"; fail=$((fail + 1)); }
@@ -1134,6 +1234,24 @@ build/langc --kit 2>/dev/null || status=$?
 status=0
 build/langc noir 2>/dev/null || status=$?
 [ "$status" -eq 2 ] || { echo "FAIL usage noir: want exit 2, got $status"; fail=$((fail + 1)); }
+status=0
+build/langc tfhe >/dev/null 2>&1 || status=$?
+[ "$status" -eq 2 ] || { echo "FAIL usage tfhe: want exit 2, got $status"; fail=$((fail + 1)); }
+status=0
+build/langc tfhe test/tfhe/small.lang --amt 0 >/dev/null 2>&1 || status=$?
+[ "$status" -eq 2 ] || { echo "FAIL usage tfhe --amt 0: want exit 2, got $status"; fail=$((fail + 1)); }
+status=0
+build/langc tfhe test/tfhe/small.lang --amt 65 >/dev/null 2>&1 || status=$?
+[ "$status" -eq 2 ] || { echo "FAIL usage tfhe --amt 65: want exit 2, got $status"; fail=$((fail + 1)); }
+status=0
+build/langc tfhe test/tfhe/small.lang --ht 0 >/dev/null 2>&1 || status=$?
+[ "$status" -eq 2 ] || { echo "FAIL usage tfhe --ht 0: want exit 2, got $status"; fail=$((fail + 1)); }
+status=0
+build/langc tfhe test/tfhe/small.lang --ht 33 >/dev/null 2>&1 || status=$?
+[ "$status" -eq 2 ] || { echo "FAIL usage tfhe --ht 33: want exit 2, got $status"; fail=$((fail + 1)); }
+status=0
+build/langc tfhe test/tfhe/small.lang --unknown >/dev/null 2>&1 || status=$?
+[ "$status" -eq 2 ] || { echo "FAIL usage tfhe unknown: want exit 2, got $status"; fail=$((fail + 1)); }
 status=0
 build/langc check "$tmp/missing.lang" 2>/dev/null || status=$?
 [ "$status" -eq 2 ] || { echo "FAIL missing file: want exit 2, got $status"; fail=$((fail + 1)); }

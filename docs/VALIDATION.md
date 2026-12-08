@@ -934,3 +934,64 @@ Mutants under the 4 GiB physical RSS cap in isolated scratch copies:
   `N = 65537`), 0 unexpected survivors. `a19` (`eb.assert_max_bit_size::<65>()`)
   is uniquely killed by `share::noise_hi`, and `n3` (`+ 1` removed from `wl`)
   is killed by `cross::no_below_floor`.
+
+## T3 TFHE Boolean circuit export
+
+`langc [--kit] tfhe PROG [--amt A] [--ht H]` (`src/front/tfhe.{h,c}`,
+`REFUSE_DEPTH` in `src/front/codes.c`, documented in `docs/TFHE-CIRCUIT.md`)
+exports the `"cross"` Boolean gate list (`decayTest`:
+`wl * so + hc * m + s * so <= wl * o + hc * so + s * m`) as RFC 8785 JSON
+Lines with zero external FHE tools and zero edits to `domain/domain.lang`,
+`t1.wasm`, `src/barterd/`, or `src/wasmop.h`.
+
+Measured sizes and static depth bound `B(amt, ht) = 2 * (amt + ht + 2) + 2 * clog2(ht) + 1`
+under depth rule F1 (two-sealed-input gate costs 1; public-input gate and
+`NOT` cost 0):
+
+| Widths (`amt / ht`) | Inputs | Gates | `NOT` gates | Depth | Bound | Oracle check (`build/tfhetool sim`) |
+|---|---|---|---|---|---|---|
+| `4 / 3` | 21 | 434 | 9 | 22 | 23 | `2,097,152` vectors (exhaustive, 0 errors, 0.21 s) |
+| `64 / 32` | 288 | 74041 | 98 | 206 | 207 | `1099` fixed vectors (0 errors) |
+
+An exhaustive sweep across all 2048 width pairs `(amt, ht)` in
+`1..64 x 1..32` confirmed zero overflows, zero dead gates, and
+`depth <= B(amt, ht)` everywhere (tight equality at `2 / 2` with `15 == 15`
+and at `64 / 2` with `139 == 139`).
+
+Gate rows in `test/gate.sh` (with independent C simulator `build/tfhetool`
+from `test/tfhetool.c`, compiled with TinyCC and checked by `make check-clang`):
+
+- `tfhe rows: 3 checked` (`test/tfhe/{gov,none,small}.jsonl`)
+- `tfhe refusals: 1 checked` (`test/tfhe/refuse/big.lang`, 1025 members,
+  exit 1, 0 stdout bytes, `langc: REFUSE_DEPTH: `)
+- `tfhe io: 1 checked` (closed stdout, exit 2, `langc: IO: `)
+- `tfhe sim: 3 checked` (`build/tfhetool sim` pinned output on `gov`, `none`,
+  and `small`)
+- `tfhe guest parity: 10 checked` (10 `langc --kit eval test/tfhe/parity.lang`
+  calls compared against `build/tfhetool guest` on `small.jsonl` and
+  `gov.jsonl`)
+
+The usage block adds 6 exit-2 checks (`langc tfhe`, `--amt 0`, `--amt 65`,
+`--ht 0`, `--ht 33`, and `--unknown`).
+
+Mutants against the T3 gate block in an isolated scratch copy (sampled peaks
+at or below 1549.5 MiB physical RSS):
+
+- Clean control `m0`: PASS (0 failures, wall 20.37 s, peak 1548.1 MiB phys).
+- Result: 11 killed + 1 equivalent (`t1`, where `NOT` costs 1 in
+  `measure_depth`). Eight of nine emitter mutants (`t2` public-input gate
+  cost, `t3` `<` compare, `t4` swapped `o`/`m` wires, `t5` dropped partial
+  product row, `t6` dropped `n > 1024` refusal, `t7` early header write
+  before committee checks, `t8` dropped IO check, `t9` `--amt 65` allowed)
+  and all three `tfhetool` simulator mutants (oracle `<` compare, wire-class
+  OR, depth minimum recount) were killed on their named rows.
+- Equivalent mutant `t1`: mutant `langc` and clean `langc` gave identical
+  exit code, stdout, and stderr across all 2048 `(amt, ht)` pairs in
+  `1..64 x 1..32` (0 differing pairs). The "NOT costs 0" clause has no effect
+  on the depth of `cross`, because `NOT` gates appear only in the comparator
+  where the parallel equality path is never shallower than the `NOT` path.
+- Extra depth-rule mutant `t1b` (two-sealed-input `OR` costs 0) stands in for
+  `t1` and is killed by `tfhe rows` and by the depth recount in
+  `build/tfhetool sim` (wall 18.29 s, peak 1548.1 MiB phys). Extra simulator
+  mutant `s3n` (recount charges `NOT` 1) is equivalent on the three goldens
+  for the same reason (wall 15.43 s, peak 1549.0 MiB phys).

@@ -10,21 +10,21 @@ program that can have a runtime error. See `README.md` for when to use it.
 
 ## Status
 
-Through S12: the kernel, crypto prelude, T1 Wasm target (`domain/t1.lang`
+In place: the kernel, crypto prelude, T1 Wasm target (`domain/t1.lang`
 with `govStepT1`), the C99 replay host `build/barterd`, the T5 JSON
-reports (`langc [--kit] report PROG` and `barterd replay --json`) and the
+reports (`langc [--kit] report PROG` and `barterd replay --json`), the
 T2 Noir relation export (`langc [--kit] noir PROG`, `noir/barter` and the
-four packages `noir/{intent,cross,elig,share}`) are in place. Read
-`docs/PLAN.md` section 12 for the slice table (S13 T3 FHE circuit and
-share bind is next).
+four packages `noir/{intent,cross,elig,share}`), and the T3 TFHE Boolean
+circuit export (`langc [--kit] tfhe PROG [--amt A] [--ht H]` and
+`build/tfhetool`). Read `docs/PLAN.md` section 12 for the slice table.
 
 ## Build and test
 
 - Build: `make build` builds `build/langc`, `build/barterd` and the C
   test tools (`build/fronttool`, `build/pathtool`, `build/notraptool`,
   `build/barterdtool`, `build/pricetool`, `build/reporttool`,
-  `build/cryptotool`, `build/poseidongen`, `build/pairinggen`) with
-  TinyCC.
+  `build/cryptotool`, `build/tfhetool`, `build/poseidongen`,
+  `build/pairinggen`) with TinyCC.
 - Static check: `make check-clang` syntax-checks all C sources with
   `cc -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only`.
 - Gate: `make check` in the repo root runs `test/gate.sh`,
@@ -78,6 +78,22 @@ share bind is next).
   `CRS=DIR`; 39 `#[test]` cases across the 4 packages). See
   `docs/NOIR-RELATIONS.md`.
 
+## TFHE circuit export (T3)
+
+- `src/front/tfhe.{h,c}`: T3 TFHE Boolean circuit exporter for
+  `langc [--kit] tfhe PROG [--amt A] [--ht H]` (RFC 8785 JSON Lines for
+  `"cross"` / `decayTest`, depth rule F1 with static bound
+  `2 * (amt + ht + 2) + 2 * clog2(ht) + 1`, `REFUSE_DEPTH` above 1024
+  committee shares or 131072 gates).
+- `test/tfhetool.c` -> `build/tfhetool`: independent C simulator (`sim`:
+  shape, wire class, F1 depth recount, bound, 2,097,152 exhaustive vectors
+  at `4 / 3`, 1099 fixed vectors at `64 / 32`; `guest`: 10 parity vectors).
+- `test/tfhe/`: goldens (`{gov,none,small}.{lang,jsonl}`), refusal fixture
+  (`refuse/big.lang`), and guest parity inputs (`parity.lang`).
+- Gate: `test/gate.sh` checks 5 TFHE rows (`rows` 3, `refusals` 1, `io` 1,
+  `sim` 3, `guest parity` 10) plus 6 usage checks with zero external FHE
+  tools. See `docs/TFHE-CIRCUIT.md`.
+
 ### `test/barterd/expect.txt` grammar
 
 ASCII text with LF line endings:
@@ -116,6 +132,7 @@ ASCII text with LF line endings:
 - `langc [--kit] report`: static T5 JSON report (S11).
 - `barterd replay --json`: replay T5 JSON report (S11).
 - `langc [--kit] noir`: T2 Noir library export (S12).
+- `langc [--kit] tfhe`: T3 TFHE Boolean circuit export.
 - `langc mcp`: an MCP server over stdio for authoring (S15).
 - `langc serve`: the same tools over HTTP behind x402 (S16).
 - `SKILL.md`: graded examples (S15).

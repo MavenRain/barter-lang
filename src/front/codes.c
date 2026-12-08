@@ -44,6 +44,7 @@ static const struct {
   {"REFUSE_CKKS", "Use an integer word such as Amount. A program has no real numbers."},
   {"REFUSE_CLOCK", "Use the block height. A program cannot read a clock."},
   {"REFUSE_DATA", "Remove the law def. Only domain/domain.lang can declare a law def."},
+  {"REFUSE_DEPTH", "Make the committee or the TFHE circuit smaller so it stays in the depth and gate limits."},
   {"REFUSE_DIV", "Use the operations of the domain on this word. Do not read its value."},
   {"REFUSE_FLOOR", "Make the term agree with the floor rule of the domain."},
   {"REFUSE_FORMER", "Use a type former that a program can use."},

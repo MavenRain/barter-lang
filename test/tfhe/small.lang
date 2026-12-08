@@ -1,0 +1,7 @@
+-- TFHE export row at --amt 4 --ht 3: one closed Params def (n = 4, t = 3, q = 2).
+def amt1 : Amount := amSucc amZero
+def ht2 : Height := htSucc (htSucc htZero)
+def ht3 : Height := htSucc (htSucc (htSucc htZero))
+def m4 : Members := mbCons (key fxKey1) (mbCons (key fxKey2) (mbCons (key fxKey3) (mbCons (key fxKey4) mbNil)))
+def basePrices : Prices := prices amt1 amt1 amt1
+def smallGov : Params := params m4 ht3 ht2 paNil basePrices refl refl
