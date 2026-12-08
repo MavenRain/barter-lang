@@ -2942,11 +2942,22 @@ static void hk_rows(void) {
          " => 1");
   hk_row("zkShareRow"
          " => reject Fe badShare");
+  hk_row("zkShareFaOneRow"
+         " => reject Fe badShare");
+  hk_row("zkCheckOkRow"
+         " => accept Fe (fe 0xb5f30fd4w 0x935555e8w 0x044942ebw 0xadd5bb93w"
+         " 0x34e1bc8cw 0x6df53924w 0x58ac92f7w 0x12b3a398w)");
   hk_row("zkCheckRow"
-         " => accept Fe (fe 0x022d4560w 0xfe4db26ew 0xe42ec006w 0x5d01d869w"
-         " 0x407ec949w 0xf4e88b6ew 0xf2601038w 0x22133ba5w)");
+         " => reject Fe badProof");
   hk_row("zkCheckBadRow"
          " => reject Fe badProof");
+  printf("test/crypto/share zkShareOkRow"
+         " => accept Fe (fe 0x6549064aw 0xc2fda5e0w 0x0080af10w 0xe95a9b1ew"
+         " 0x42ef1a59w 0xe69da907w 0x9627c7bcw 0x2c628e16w)\n");
+  printf("test/crypto/share zkShareBadItRow => reject Fe badShare\n");
+  printf("test/crypto/share zkShareOnePubRow => reject Fe badShare\n");
+  printf("test/crypto/share zkShareThreePubRow => reject Fe badShare\n");
+  printf("test/crypto/share zkCheckShareTwoRow => reject Fe badProof\n");
 }
 
 /* The ChaCha20 rows (S8d, RFC 8439). This section is written from the RFC
@@ -3361,17 +3372,6 @@ static int nk_field_arr_toml(FILE *f, const char *name, const Fe *xs, size_t n) 
   return ok && fputs("]\n", f) != EOF;
 }
 
-static int nk_u64_arr_toml(FILE *f, const char *name, const uint64_t *xs, size_t n) {
-  size_t i;
-  int ok = fprintf(f, "%s = [", name) >= 0;
-  for (i = 0u; ok && i < n; i++) {
-    if (i > 0u)
-      ok = fputs(", ", f) != EOF;
-    ok = ok && fprintf(f, "%llu", (unsigned long long)xs[i]) >= 0;
-  }
-  return ok && fputs("]\n", f) != EOF;
-}
-
 static void nk_intent_msg(Fe *out, const PoseidonParams *p) {
   uint64_t v[7] = {NK_NF, NK_TIN, NK_TOUT, NK_SO, (uint64_t)NK_WS, (uint64_t)NK_WLP, (uint64_t)NK_DL};
   sc_msg_intent(out, p, v);
@@ -3720,21 +3720,34 @@ static int nk_write_elig(const PoseidonParams *p, const char *dir, const Fe *sm)
   return nk_close(f, ok, "elig/src/kat.nr");
 }
 
+/* Mirror of chain1: h0 = hash2(tag, n). Each group of 3 words (zero tail) is
+   one value w0 + w1 * 2^64 + w2 * 2^128 (below 2^192, so below Fr) and one
+   hash2 step. */
 static void nk_chain(Fe *out, const PoseidonParams *p, uint64_t tag, const uint64_t *xs,
                      size_t n) {
   Fe h;
   Fe x;
+  Fe t;
+  U256 w;
+  size_t g;
   size_t j;
-  fe_from_u64(&h, 0u);
-  for (j = 0u; j < n; j++) {
-    fe_from_u64(&x, xs[j]);
-    sc_msg_word(&h, p, tag, &h, &x);
+  fe_from_u64(&h, tag);
+  fe_from_u64(&x, (uint64_t)n);
+  sc_p2(&t, p, &h, &x);
+  h = t;
+  for (g = 0u; g < n; g += 3u) {
+    for (j = 0u; j < 4u; j++)
+      w.limb[j] = (j < 3u && g + j < n) ? xs[g + j] : 0u;
+    (void)fe_from_u256(&x, &w, &BN254_FR);
+    sc_p2(&t, p, &h, &x);
+    h = t;
   }
   *out = h;
 }
 
 static void nk_share_d(Fe *out, const PoseidonParams *p, const Fe *it, const Fe *idx,
-                       const uint64_t *a, uint64_t b, const uint64_t *s, uint64_t dsh) {
+                       const uint64_t *a, uint64_t b, const uint64_t *s, uint64_t dsh,
+                       size_t n) {
   Fe key_cm;
   Fe a_cm;
   Fe fb;
@@ -3743,8 +3756,8 @@ static void nk_share_d(Fe *out, const PoseidonParams *p, const Fe *it, const Fe 
   Fe fdsh;
   Fe r1;
   Fe right;
-  nk_chain(&key_cm, p, NK_TAG_KEY, s, 8u);
-  nk_chain(&a_cm, p, NK_TAG_CT, a, 8u);
+  nk_chain(&key_cm, p, NK_TAG_KEY, s, n);
+  nk_chain(&a_cm, p, NK_TAG_CT, a, n);
   fe_from_u64(&fb, b);
   sc_msg_word(&ct_cm, p, NK_TAG_CT, &a_cm, &fb);
   sc_msg_word(&left, p, NK_TAG_SHARE, it, idx);
@@ -3754,7 +3767,96 @@ static void nk_share_d(Fe *out, const PoseidonParams *p, const Fe *it, const Fe 
   sc_msg_word(out, p, NK_TAG_SHARE, &left, &right);
 }
 
-/* Port of the gavel-lang share KAT rows with barter-lang tags and names. */
+/* splitmix64: the fixed word generator of the share/Prover.toml witness. */
+static uint64_t nk_mix(uint64_t *st) {
+  uint64_t z = (*st += 0x9e3779b97f4a7c15ULL);
+  z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+  z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+  return z ^ (z >> 31);
+}
+
+static int nk_u64s_toml(FILE *f, const char *name, uint64_t v) {
+  return fprintf(f, "%s = \"%llu\"\n", name, (unsigned long long)v) >= 0;
+}
+
+static int nk_u64s_arr_toml(FILE *f, const char *name, const uint64_t *xs, size_t n) {
+  size_t i;
+  int ok = fprintf(f, "%s = [", name) >= 0;
+  for (i = 0u; ok && i < n; i++) {
+    if (i > 0u)
+      ok = fputs(", ", f) != EOF;
+    ok = ok && fprintf(f, "\"%llu\"", (unsigned long long)xs[i]) >= 0;
+  }
+  return ok && fputs("]\n", f) != EOF;
+}
+
+enum { NK_LWE_N = 918 };
+
+/* share/Prover.toml: one honest witness at the fixed OI-14 profile (N = 918,
+   q = 2^64, bnd = 2^46). The words are quoted: they can be above the TOML
+   integer range. it is the intentA message of examples/spend.lang (stmtA),
+   so the public inputs of the prove of record are [stmtA, d]. With
+   <a, s> + e + q = dsh + k q and q = 2^64, dsh is the low word of the sum
+   and k is the rest. The sum is a U256 (no 128-bit C type). */
+static int nk_write_share_prover(const PoseidonParams *p, const char *dir) {
+  static uint64_t a[NK_LWE_N];
+  static uint64_t s[NK_LWE_N];
+  uint64_t st = 0x6261727465723133ULL;
+  uint64_t b;
+  uint64_t e_u;
+  uint64_t dsh;
+  U256 acc;
+  U256 t;
+  U256 ku;
+  Fe it;
+  Fe idx;
+  Fe e;
+  Fe k;
+  Fe d;
+  size_t j;
+  FILE *f;
+  int ok;
+  u256_from_u64(&acc, 0u);
+  for (j = 0u; j < (size_t)NK_LWE_N; j++) {
+    a[j] = nk_mix(&st);
+    s[j] = nk_mix(&st);
+    nk_mul_add(&acc, a[j], s[j]);
+  }
+  b = nk_mix(&st);
+  e_u = nk_mix(&st) >> 19; /* 0 <= e < 2^45, inside bnd = 2^46 */
+  u256_from_u64(&t, e_u);
+  u256_add(&acc, &acc, &t);
+  u256_from_u64(&t, 0u);
+  t.limb[1] = 1u; /* q = 2^64 */
+  u256_add(&acc, &acc, &t);
+  dsh = acc.limb[0];
+  ku.limb[0] = acc.limb[1];
+  ku.limb[1] = acc.limb[2];
+  ku.limb[2] = acc.limb[3];
+  ku.limb[3] = 0u;
+  (void)fe_from_u256(&k, &ku, &BN254_FR);
+  fe_from_u64(&e, e_u);
+  fe_from_u64(&idx, 2u);
+  sc_msg_intent(&it, p, SC_INTENT);
+  nk_share_d(&d, p, &it, &idx, a, b, s, dsh, (size_t)NK_LWE_N);
+  f = nk_open(dir, "share/Prover.toml");
+  if (f == NULL)
+    return 0;
+  ok = fputs(NK_HEAD_TOML, f) != EOF &&
+       nk_field_toml(f, "it", &it) &&
+       nk_field_toml(f, "d", &d) &&
+       nk_field_toml(f, "idx", &idx) &&
+       nk_u64s_arr_toml(f, "a", a, (size_t)NK_LWE_N) &&
+       nk_u64s_toml(f, "b", b) &&
+       nk_u64s_arr_toml(f, "s", s, (size_t)NK_LWE_N) &&
+       nk_field_toml(f, "e", &e) &&
+       nk_field_toml(f, "k", &k) &&
+       nk_u64s_toml(f, "dsh", dsh);
+  return nk_close(f, ok, "share/Prover.toml");
+}
+
+/* Port of the gavel-lang share KAT rows with barter-lang tags and names. The
+   rows are at the test profile (N = 8, q = 2^32, bnd = 2^10). */
 static int nk_write_share(const PoseidonParams *p, const char *dir, const Fe *it) {
   static const uint64_t LWE_Q = 4294967296ULL;
   static const uint64_t LWE_B = 1024ULL;
@@ -3841,14 +3943,14 @@ static int nk_write_share(const PoseidonParams *p, const char *dir, const Fe *it
   dsh_pos = tot % LWE_Q;
   fe_from_u64(&e_pos, 17u);
   fe_from_u64(&k_pos, k_pos_u);
-  nk_share_d(&d_pos, p, it, &idx, A_POS, B_POS, S_POS, dsh_pos);
+  nk_share_d(&d_pos, p, it, &idx, A_POS, B_POS, S_POS, dsh_pos, 8u);
 
   /* Honest negative noise e = -20 with <a, s> = 5 < 20 (k = 0 wrap path). */
   dsh_neg = LWE_Q - 15ULL;
   fe_from_u64(&tmp, 20u);
   fe_neg(&e_neg, &tmp, &BN254_FR);
   fe_from_u64(&k_neg, 0u);
-  nk_share_d(&d_neg, p, it, &idx, A_NEG, B_NEG, S_NEG, dsh_neg);
+  nk_share_d(&d_neg, p, it, &idx, A_NEG, B_NEG, S_NEG, dsh_neg, 8u);
 
   /* Honest noise edges: e = -bnd and e = +bnd. */
   tot = acc + LWE_Q - LWE_B;
@@ -3857,26 +3959,26 @@ static int nk_write_share(const PoseidonParams *p, const char *dir, const Fe *it
   fe_from_u64(&tmp, LWE_B);
   fe_neg(&e_em, &tmp, &BN254_FR);
   fe_from_u64(&k_em, k_em_u);
-  nk_share_d(&d_em, p, it, &idx, A_POS, B_POS, S_POS, dsh_em);
+  nk_share_d(&d_em, p, it, &idx, A_POS, B_POS, S_POS, dsh_em, 8u);
 
   tot = acc + LWE_Q + LWE_B;
   k_ep_u = tot / LWE_Q;
   dsh_ep = tot % LWE_Q;
   fe_from_u64(&e_ep, LWE_B);
   fe_from_u64(&k_ep, k_ep_u);
-  nk_share_d(&d_ep, p, it, &idx, A_POS, B_POS, S_POS, dsh_ep);
+  nk_share_d(&d_ep, p, it, &idx, A_POS, B_POS, S_POS, dsh_ep, 8u);
 
   /* Zero vector for q_1, q_big and bnd_q. */
-  nk_share_d(&d_zero, p, it, &idx, ZERO8, 0u, ZERO8, 0u);
+  nk_share_d(&d_zero, p, it, &idx, ZERO8, 0u, ZERO8, 0u, 8u);
 
   /* Range bad rows: a_range, s_range, b_range and d_range. */
   fe_from_u64(&k_ar, k_pos_u + S_POS[0]);
-  nk_share_d(&d_ar, p, it, &idx, a_bad, B_POS, S_POS, dsh_pos);
+  nk_share_d(&d_ar, p, it, &idx, a_bad, B_POS, S_POS, dsh_pos, 8u);
   fe_from_u64(&k_sr, k_pos_u + A_POS[0]);
-  nk_share_d(&d_sr, p, it, &idx, A_POS, B_POS, s_bad, dsh_pos);
-  nk_share_d(&d_br, p, it, &idx, A_POS, B_POS + LWE_Q, S_POS, dsh_pos);
+  nk_share_d(&d_sr, p, it, &idx, A_POS, B_POS, s_bad, dsh_pos, 8u);
+  nk_share_d(&d_br, p, it, &idx, A_POS, B_POS + LWE_Q, S_POS, dsh_pos, 8u);
   fe_from_u64(&k_dr, k_pos_u - 1ULL);
-  nk_share_d(&d_dr, p, it, &idx, A_POS, B_POS, S_POS, dsh_pos + LWE_Q);
+  nk_share_d(&d_dr, p, it, &idx, A_POS, B_POS, S_POS, dsh_pos + LWE_Q, 8u);
 
   /* Noise bad rows: e = -bnd - 1, e = bnd + 1 and e = 2^128 - bnd. */
   tot = acc + LWE_Q - (LWE_B + 1ULL);
@@ -3885,14 +3987,14 @@ static int nk_write_share(const PoseidonParams *p, const char *dir, const Fe *it
   fe_from_u64(&tmp, LWE_B + 1ULL);
   fe_neg(&e_nn, &tmp, &BN254_FR);
   fe_from_u64(&k_nn, k_nn_u);
-  nk_share_d(&d_nn, p, it, &idx, A_POS, B_POS, S_POS, dsh_nn);
+  nk_share_d(&d_nn, p, it, &idx, A_POS, B_POS, S_POS, dsh_nn, 8u);
 
   tot = acc + LWE_Q + (LWE_B + 1ULL);
   k_np_u = tot / LWE_Q;
   dsh_np = tot % LWE_Q;
   fe_from_u64(&e_np, LWE_B + 1ULL);
   fe_from_u64(&k_np, k_np_u);
-  nk_share_d(&d_np, p, it, &idx, A_POS, B_POS, S_POS, dsh_np);
+  nk_share_d(&d_np, p, it, &idx, A_POS, B_POS, S_POS, dsh_np, 8u);
 
   fe_mul(&two64, &fq, &fq, &BN254_FR);
   fe_mul(&two96, &two64, &fq, &BN254_FR);
@@ -3900,27 +4002,14 @@ static int nk_write_share(const PoseidonParams *p, const char *dir, const Fe *it
   fe_from_u64(&tmp, LWE_B);
   fe_sub(&e_nh, &two128, &tmp, &BN254_FR);
   dsh_nh = LWE_Q - LWE_B;
-  nk_share_d(&d_nh, p, it, &idx, ZERO8, 0u, ZERO8, dsh_nh);
+  nk_share_d(&d_nh, p, it, &idx, ZERO8, 0u, ZERO8, dsh_nh, 8u);
 
   /* k_wrap and eq_bad: dsh' = dsh_pos + 1, k_wrap = (acc + e + q - dsh') / q. */
-  nk_share_d(&d_dp1, p, it, &idx, A_POS, B_POS, S_POS, dsh_pos + 1ULL);
+  nk_share_d(&d_dp1, p, it, &idx, A_POS, B_POS, S_POS, dsh_pos + 1ULL, 8u);
   fe_from_u64(&num, acc + LWE_Q + 17ULL - (dsh_pos + 1ULL));
   fe_mul(&k_wrap, &num, &qinv, &BN254_FR);
 
-  f = nk_open(dir, "share/Prover.toml");
-  if (f == NULL)
-    return 0;
-  ok = fputs(NK_HEAD_TOML, f) != EOF &&
-       nk_field_toml(f, "d", &d_pos) &&
-       nk_field_toml(f, "it", it) &&
-       nk_field_toml(f, "idx", &idx) &&
-       nk_u64_arr_toml(f, "a", A_POS, 8u) &&
-       nk_u64_toml(f, "b", B_POS) &&
-       nk_u64_arr_toml(f, "s", S_POS, 8u) &&
-       nk_field_toml(f, "e", &e_pos) &&
-       nk_field_toml(f, "k", &k_pos) &&
-       nk_u64_toml(f, "dsh", dsh_pos);
-  if (!nk_close(f, ok, "share/Prover.toml"))
+  if (!nk_write_share_prover(p, dir))
     return 0;
 
   f = nk_open(dir, "share/src/kat.nr");
@@ -3998,11 +4087,13 @@ static int noirkat_data(const char *dir) {
   return 0;
 }
 
-/* Print the 3 guest parity values (katMsg, katCrossYes, katCrossNo) in the
-   exact eval print form of langc. */
+/* Print the 4 guest parity values (katMsg, katCrossYes, katCrossNo,
+   katShareIt) in the exact eval print form of langc. katShareIt is the it
+   word of noir/share/Prover.toml. */
 static int noirguest_data(void) {
   static PoseidonParams p;
   Fe msg;
+  Fe sit;
   uint64_t b_yes;
   uint64_t b_no;
   poseidon_params(&p, &BN254_FR);
@@ -4014,6 +4105,10 @@ static int noirguest_data(void) {
   putchar('\n');
   puts(b_yes ? "inr unit" : "inl unit");
   puts(b_no ? "inr unit" : "inl unit");
+  sc_msg_intent(&sit, &p, SC_INTENT);
+  fputs("fe", stdout);
+  put_fe(&sit);
+  putchar('\n');
   return ferror(stdout) ? 1 : 0;
 }
 

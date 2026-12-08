@@ -73,10 +73,17 @@ circuit export (`langc [--kit] tfhe PROG [--amt A] [--ht H]` and
   (`refuse/clash.lang`) and guest parity inputs (`kat.lang`).
 - Gate: `test/gate.sh` checks bytes only (8 Noir rows plus `langc noir`
   usage; no `nargo` and no `bb`).
-- Offline Noir checks: `sh noir/make.sh test|info|prove OUT` (pinned
-  `nargo 1.0.0` and `bb 6.0.0`, optional `NARGO`, `BB` and local
-  `CRS=DIR`; 39 `#[test]` cases across the 4 packages). See
-  `docs/NOIR-RELATIONS.md`.
+- Offline Noir checks: `sh noir/make.sh test|info|prove OUT|lists OUT`
+  (pinned `nargo 1.0.0` and `bb 6.0.0`, optional `NARGO`, `BB` and local
+  `CRS=DIR`; 43 `#[test]` cases across the 4 packages). `lists OUT` prints
+  the `shareVk`, `sharePubA` and `sharePrfA` Word lists and runs no tool.
+  See `docs/NOIR-RELATIONS.md`.
+- Share relation bind: `noir/share` is `r_share` at the fixed profile
+  (`N = 918`, `q = 2^64`, `bnd = 2^46`, `n = 20`, two public inputs
+  `[it, d]`). `shareVk` in `domain/domain.lang` is its real key, and
+  `settleShare` verifies the share proof with `zkShare` and `itStmt i`.
+  `test/crypto/share.lang` holds the `n = 20` oracle rows (5 of the 1001
+  `crypto oracle` rows). `noir guest parity` has 4 rows.
 
 ## TFHE circuit export (T3)
 

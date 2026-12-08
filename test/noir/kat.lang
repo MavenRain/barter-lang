@@ -20,3 +20,11 @@ def katIntent : Intent := intent (token 1) (token 2) (seal Amount amt9) (seal Am
 def katMsg : Fe := itMsg katIntent
 def katCrossYes : Sum Unit Unit := decayAt katIntent ht8 amt8 amt7
 def katCrossNo : Sum Unit Unit := decayAt katIntent ht7 amt7 amt7
+-- katShareIntent holds the intentA fields of examples/spend.lang: nf = 1,
+-- tin = 1, tout = 2, so = 4, ws = 1, wlp = 1 and dl = 5. katShareIt is the
+-- it word of noir/share/Prover.toml.
+def ht5 : Height := htSucc ht4
+def amt2 : Amount := amSucc amt1
+def amt3 : Amount := amSucc amt2
+def katShareIntent : Intent := intent (token 1) (token 2) (seal Amount amt3) (seal Amount amt2) (seal Height htZero) amt4 (window ht1 ht1) ht5 (nullifier 1) (key fxKey7) (sig fxIntent7R fxIntent7S)
+def katShareIt : Fe := itMsg katShareIntent

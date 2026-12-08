@@ -50,7 +50,10 @@ S20 makes this table final.
   `test/noir/`: the T2 Noir library exporter (`langc [--kit] noir`), the
   `barter` Noir library, the four relation packages (`intent`, `cross`,
   `elig`, `share`), the offline runner (`noir/make.sh`) and the byte
-  compare and guest-parity fixtures.
+  compare and guest-parity fixtures. The `share` package is the packed
+  share relation at the fixed TFHE profile (`N = 918`, `n = 20`). Its real
+  key and proof of record are bound in `settleShare`, and
+  `test/crypto/share.lang` holds the oracle rows.
 - `docs/TFHE-CIRCUIT.md`, `src/front/tfhe.{h,c}`, `test/tfhe/` and
   `test/tfhetool.c`: the T3 TFHE Boolean circuit exporter
   (`langc [--kit] tfhe`), the RFC 8785 JSON Lines fixtures, the

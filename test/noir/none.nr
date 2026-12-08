@@ -15,10 +15,11 @@ pub global TAG_KEY: Field = 13;
 pub global TAG_CT: Field = 14;
 pub global DEPTH: u32 = 8;
 
-// Test defaults for r_share (LWE_N = 8, LWE_Q = 2^32, LWE_B = 2^10).
-pub global LWE_N: u32 = 8;
-pub global LWE_Q: u128 = 4294967296;
-pub global LWE_B: u64 = 1024;
+// Fixed OI-14 TFHE profile for r_share (LWE_N = 918, LWE_Q = 2^64,
+// LWE_B = 2^46).
+pub global LWE_N: u32 = 918;
+pub global LWE_Q: u128 = 18446744073709551616;
+pub global LWE_B: u64 = 70368744177664;
 
 // @PSCONST@ begin
 global PS_M: [[Field; 3]; 3] = [
@@ -164,11 +165,29 @@ pub fn merkle_root(leaf: Field, path: [Field; DEPTH], bits: [Field; DEPTH]) -> F
     cur
 }
 
-// Hash chain of xs under the tag t, from 0.
-pub fn chain<let N: u32>(t: Field, xs: [u64; N]) -> Field {
-    let mut h: Field = 0;
+// Packs 3 words below 2^64 into one field element below 2^192.
+pub fn pack3(w0: u64, w1: u64, w2: u64) -> Field {
+    (w0 as Field) + (w1 as Field) * 18446744073709551616 + (w2 as Field) * 340282366920938463463374607431768211456
+}
+
+// Packed hash chain of xs under the tag t. The start value binds t and N.
+// Each group of 3 words (zero tail) is one pack3 value and one hash2 step.
+pub fn chain1<let N: u32>(t: Field, xs: [u64; N]) -> Field {
+    let mut h = hash2(t, N as Field);
+    let mut x: Field = 0;
+    let mut m: Field = 1;
     for j in 0..N {
-        h = ms_word(t, h, xs[j] as Field);
+        x += (xs[j] as Field) * m;
+        if j % 3 == 2 {
+            h = hash2(h, x);
+            x = 0;
+            m = 1;
+        } else {
+            m *= 18446744073709551616;
+        }
+    }
+    if N % 3 != 0 {
+        h = hash2(h, x);
     }
     h
 }
@@ -209,9 +228,9 @@ pub fn r_elig(d: Field, root: Field, hu: Field, sm: Field, rho: Field, key_id: F
 // r_share: dsh is the TFHE LWE partial decryption of the ciphertext (a, b)
 // under the key share s with the centered noise e, |e| <= bnd: dsh = <a, s>
 // + e mod q, 0 <= dsh < q. k is the wrap count plus 1, so k >= 0 for every
-// honest e. d folds it, idx, the key commitment chain (13, s), the
-// ciphertext commitment and dsh. q, bnd and N are parameters; the test
-// defaults are LWE_*.
+// honest e. d folds it, idx, the key commitment chain1(13, s), the
+// ciphertext commitment (chain1(14, a), then b) and dsh. q, bnd and N are
+// parameters; LWE_* is the fixed OI-14 profile.
 pub fn r_share<let N: u32>(q: u128, bnd: u64, it: Field, idx: Field, d: Field, a: [u64; N], b: u64, s: [u64; N], e: Field, k: Field, dsh: u64) {
     assert(N <= 65536);
     assert(q >= 2);
@@ -230,8 +249,8 @@ pub fn r_share<let N: u32>(q: u128, bnd: u64, it: Field, idx: Field, d: Field, a
     assert((eb as u128) <= 2 * (bnd as u128));
     k.assert_max_bit_size::<144>();
     assert(acc + e + (q as Field) == (dsh as Field) + k * (q as Field));
-    let key_cm = chain(TAG_KEY, s);
-    let ct_cm = ms_word(TAG_CT, chain(TAG_CT, a), b as Field);
+    let key_cm = chain1(TAG_KEY, s);
+    let ct_cm = ms_word(TAG_CT, chain1(TAG_CT, a), b as Field);
     let left = ms_word(TAG_SHARE, it, idx);
     let right = ms_word(TAG_SHARE, key_cm, ms_word(TAG_SHARE, ct_cm, dsh as Field));
     assert(ms_word(TAG_SHARE, left, right) == d);

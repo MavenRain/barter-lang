@@ -317,6 +317,9 @@ part 2, second commit).
 | 2026-12-07 | Q-S13-9 "(a) Real key and one proof from the fixed profile under 4 GiB cap (Recommended)": build `shareVk` and one proof of record offline at the fixed OI-14 profile under the 4 GiB physical RSS cap; stop and ask if any step exceeds the cap. | USER, S13 |
 | 2026-12-07 | Q-S13-10 "(a) Record 11 killed + 1 equivalent (`t1`) and name `t1b` (Recommended)": record the measured S13a mutant result as 11 killed plus 1 equivalent (`t1`, NOT costs 1 in `measure_depth`), name killed depth-rule mutant `t1b` (two-sealed OR costs 0) as the stand-in, and state that the "NOT costs 0" clause has no effect on the depth of `cross`. | USER, S13a |
 | 2026-12-07 | Q-S13-11 "(a) Grant cap off for `sh test/gate.sh` only at S13a close (Recommended)": keep the 4 GiB physical RSS cap off for the `sh test/gate.sh` step only (covering the 11 pre-S9d over-cap `examples/spend.lang` rows, matching Q-S12-8 (a) and Q-S11-U6-1 (a)) and keep the 4 GiB cap enforced on every other close step. | USER, S13a |
+| 2026-12-08 | Q-S13-12 "(a) Grant 8 GiB physical RSS cap (sampler stays on and logs peaks)": grant an 8 GiB physical RSS cap for the D-6 fuel and arena preview and the U5 `langc eval` verifier rows (Honk and spend); keep the 4 GiB cap on every other step and Q-S13-11 (a) for `sh test/gate.sh`. | USER, S13b |
+| 2026-12-08 | Q-S13-13 "(a) Grant 8 GiB physical RSS cap (sampler stays on and logs peaks)": grant an 8 GiB physical RSS cap for the U6 `langc eval` verifier rows of `m0`, `d1`, `d1b`, `d2`, `d3`, and `d5` only (U5 peaks of these rows: 5.7 to 6.5 GiB physical); keep the 4 GiB cap on every other U6 step. | USER, S13b |
+| 2026-12-08 | Q-S13-14 "(a) 8 GiB, gate only (Recommended)": grant an 8 GiB physical RSS cap (sampler on, peaks logged) for the `sh test/gate.sh` step of the S13b close only (U5 gate peak: 7527.8 MiB physical); keep the 4 GiB cap on every other close step. | USER, S13b |
 
 The seed is `bin/new-lang.sh barter-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -1953,8 +1956,15 @@ the kit row "a trap is equal to a trap". The host crypto ABI and
   relation has one public `Field` input `d` (`public_inputs` = 32 bytes,
   key header count 9; Q-S12-3 (a)). The Noir verifier in the module
   checks each proof (Z1), and the host carries the statement word to
-  `settle` (H1); binding `shareVk`, `shPub`, `itStmt` and `zkCheck`
-  `d`-to-`pub` equality moves to S13 (Q-S12-2 (a), OI-14, OI-24, OI-27).
+  `settle` (H1). The module binds the public inputs: `zkCheck` accepts
+  only when `pub` is the one field element `d` (`pubOne`), and `zkShare`
+  accepts only when `pub` is `[it, d]` (`pubShare`). `settleShare` calls
+  `zkShare` with the real `shareVk` and `itStmt i` through `vdThen`, and
+  the laws `s1Accept`, `s1Unfilled`, `s1BadShare`, and `s1BelowFloor` hold
+  for this form (Q-S12-2 (a), OI-14, OI-24, OI-27, OI-28). `r_share` has
+  two public inputs `[it, d]` (`public_inputs` = 64 bytes, key header
+  count 10). `sh noir/make.sh lists OUT` prints the `shareVk`,
+  `sharePubA`, and `sharePrfA` Word lists from the proof of record.
 - T3: a TFHE Boolean circuit export with a static depth bound
   (Q-S0-15 (a)): `langc [--kit] tfhe PROG [--amt A] [--ht H]`
   (`src/front/tfhe.{h,c}`, `REFUSE_DEPTH`, `docs/TFHE-CIRCUIT.md`) emits
@@ -1965,9 +1975,9 @@ the kit row "a trap is equal to a trap". The host crypto ABI and
   (434 gates, depth 22, bound 23 at `4 / 3`; 74041 gates, depth 206,
   bound 207 at `64 / 32`), checked by `build/tfhetool` (`test/tfhetool.c`)
   for exhaustive/sampled oracle equivalence and guest parity. The module
-  checks each decryption share by its Noir proof (Q-S1-1 (a)); packing
-  `r_share` at the fixed TFHE profile and binding `shareVk`, `shPub`, and
-  `zkCheck` follow in the next slice.
+  checks each decryption share by its Noir proof (Q-S1-1 (a)): the packed
+  `r_share` at the fixed TFHE profile (`n = 20`), with the real `shareVk`
+  bound in `settleShare`.
 - T4: Bristol Fashion circuits for intent matching and the amendment
   tally, for the WRK protocol (Q-S0-16 (a), M1). The module runs the
   rounds of one member (Q-S1-2 (a)): base OT, OT extension, the
@@ -2160,10 +2170,10 @@ gate; logs that are kept come from a serial run.
   stdout), `noir package` (`noir/barter/src/lib.nr`), `noir constants`
   (`@PSCONST@` block matching `build/poseidongen nr`), `noir io` (closed
   stdout exit 2 with `IO`), `noir kat` (8 files matching
-  `build/cryptotool noirkat`), `noir guest parity` (3 rows of
+  `build/cryptotool noirkat`), `noir guest parity` (4 rows of
   `test/noir/kat.lang` matching `build/cryptotool noirguest`), and
   `langc noir` usage exit 2. Offline checks run through
-  `sh noir/make.sh test|info|prove OUT` with pinned `nargo 1.0.0`
+  `sh noir/make.sh test|info|prove OUT|lists OUT` with pinned `nargo 1.0.0`
   (`NARGO`), pinned `bb 6.0.0` (`BB`), and optional local `CRS=DIR`
   (Q-S12-U5-1 (a)): 39 `#[test]` cases across `intent` (6), `cross` (10),
   `elig` (7), and `share` (16), zero warnings (`--deny-warnings`).
@@ -2219,8 +2229,8 @@ gate; logs that are kept come from a serial run.
 | S11 | T5 JSON report (Q-S11-1 to Q-S11-9 (a), Q-S11-U6-1 (a)): two single-line buffered JSON producers (`langc [--kit] report PROG` in `src/front/report.{h,c}`, schema `barter-t5-static-v1`, and `barterd replay --json MODULE.wasm LOG` in `src/barterd/report.{h,c}`, schema `barter-t5-replay-v1`), guest words as decimal strings and host counts as numbers, fixed OI-12 `liveness` object in both reports (`"protocol":"WRK"` in static only), `--json --dump` refused (exit 2), empty stdout on IO/usage/bad-module/ABI failures; `test/barterdtool.c` (71/71 pass, +15 JSON report rows), `test/reporttool.c` (Mode R 22/22 on 7 replay goldens in `test/barterd/json/`, Mode S 11/11 on 5 static goldens and `report-expect.txt` in `test/json/`), expanded no-crypto isolation (5 paths, `BARTERD_*`/`PRICE_*`/`REPORT_*` Makefile lists, `#include` checks in `src/barterd` and `test/reporttool.c`), zero edits to `src/wasmop.h`, `src/wasm.c` and existing `src/front/*` (`gate: 0 failures`); all 20 mutants (`m1`..`m13`, `m14a`, `m14b`, `m15a`, `m15b`, `m16`, `m16h`, `m17`) killed (`m0` PASS) | DONE (2026-12-07) |
 | S12 | T2 Noir relation export and TFHE share relation (Q-S0-6 (a), Q-S0-14 (a), Q-S1-1 (a), Q-S12-1 to Q-S12-8 (a), Q-S12-U5-1 (a), Q-S12-U5-2 (a)): `langc [--kit] noir PROG` (`src/front/noir.{h,c}`, `src/front/poseidon_nr.h`, `REFUSE_NOIR`, `gen/poseidon.c` `nrh`), `barter` library (`noir/barter/src/lib.nr`: circomlib Poseidon, `Params` globals, `r_intent`, `r_cross`, `r_elig`, generic `r_share` ported from gavel-lang), four packages `noir/{intent,cross,elig,share}` (one public `Field` `d`, 39 offline `#[test]` cases), offline runner `noir/make.sh` (`NARGO`, `BB`, `CRS=DIR`), `test/cryptotool.c` (`noirkat`, `noirguest`), `test/noir/` fixtures, 8 bytes-only Noir gate rows plus usage in `test/gate.sh`, zero edits to `domain/domain.lang` code / `t1.wasm` / `src/barterd/` / `src/wasmop.h`, 11/11 C mutants and 26/27 Noir mutants killed (`a11` NOT TESTABLE), test-profile `bb prove -t evm --write_vk --verify` run of record (`intent` 13944 / n=14, `cross` 19677 / n=15, `elig` 24094 / n=15, `share` 42104 / n=16), candidate TFHE `r_share` ladder (`N = 16, 64, 128, 256` at `q = 2^64`, `bnd = 2^46`) and extrapolated fit at `N = 918` (`circuit_size = 3443229`, `n = 22`), `docs/NOIR-RELATIONS.md`, `docs/VALIDATION.md` | DONE (2026-12-07) |
 | S13a | T3 TFHE Boolean circuit export (pure addition; Q-S0-15 (a), Q-S13-1 to Q-S13-5 (a), Q-S13-10 (a), Q-S13-11 (a)): `langc [--kit] tfhe PROG [--amt A] [--ht H]` (`src/front/tfhe.{h,c}`, `REFUSE_DEPTH` in `src/front/codes.c`), RFC 8785 JSON Lines (`program`, `circuit` `"cross"` for `decayTest`, `committee`), fixed OI-14 TFHE profile (`LWE_N = 918`, `q = 2^64`, share noise `2^46`, cap 1024, keygen EXTERNAL), F1 depth rule and static bound `2 * (amt + ht + 2) + 2 * clog2(ht) + 1` (434 gates / depth 22 / bound 23 at `4 / 3`; 74041 gates / depth 206 / bound 207 at `64 / 32`; 2048 width pairs swept), independent C simulator `build/tfhetool` (`test/tfhetool.c`: `sim` exhaustive 2,097,152 vectors at `4 / 3` and 1099 fixed vectors at `64 / 32`; `guest` 10 parity vectors), `test/tfhe/` fixtures, 5 T3 gate rows (`rows` 3, `refusals` 1, `io` 1, `sim` 3, `guest parity` 10) plus 6 usage checks in `test/gate.sh`, zero edits to `domain/domain.lang` / `t1.wasm` / `src/barterd/` / `src/wasmop.h`, mutants `m0` PASS with 11 killed + 1 equivalent (`t1`, NOT costs 1; extra depth-rule mutant `t1b` killed), `docs/TFHE-CIRCUIT.md`, `docs/VALIDATION.md` | DONE (2026-12-07) |
-| S13b | Packed `r_share` at fixed OI-14 profile (words mod `q`, lever 1 plus one-permutation chain step; lever 2 not applicable), real `shareVk` and offline proof of record under 4 GiB cap, two public inputs `[it, d]`, `zkCheck` `pubOne` and `settleShare` `it` bind (`itStmt` stays `itMsg`, no layout change; Q-S1-1 (a), Q-S12-2 (a), Q-S13-1 (a), Q-S13-5 to Q-S13-9 (a), OI-14, OI-24, OI-27, OI-28) | NEXT |
-| S14 | T4 Bristol circuits for WRK (Q-S0-16 (a)) | |
+| S13b | Packed `r_share` at fixed OI-14 profile (words mod `q`, lever 1 plus one-permutation chain step; lever 2 not applicable), real `shareVk` and offline proof of record under 4 GiB cap, two public inputs `[it, d]`, `zkCheck` `pubOne` and `settleShare` `it` bind (`itStmt` stays `itMsg`, no layout change; Q-S1-1 (a), Q-S12-2 (a), Q-S13-1 (a), Q-S13-5 to Q-S13-9 (a), Q-S13-12 to Q-S13-14 (a), OI-14, OI-24, OI-27, OI-28): `noir/share` at `N = 918` has 210016 ACIR opcodes, `circuit_size = 615790`, `n = 20` (compile peak 2122.4 MiB); proof of record `verified=1/1` (`vk` 1888 bytes with header `[20, 10, 5]`, `public_inputs` 64 bytes, proof 10304 bytes); `sh noir/make.sh lists OUT`; domain bind `pubOne`, `zkCheck`, `pubShare`, `zkShare`, and `settleShare` (`vdThen`, `itStmt i`) with `s1Accept`, `s1Unfilled`, `s1BadShare`, and `s1BelowFloor` restated and checked; `test/crypto/share.lang` (5 rows), `crypto oracle` 1001 rows, `noir guest parity` 4 rows, `test/ir/t1-rows.txt` regenerated (`L|settleT1|9670`, `L|govStepT1|9673`), `stepFresh.log` and `stepReused.log` regenerated; 43 offline Noir tests, 6 of 6 offline Noir mutants and 10 of 10 bind mutants killed; `docs/NOIR-RELATIONS.md`, `docs/VALIDATION.md` | DONE (2026-12-08) |
+| S14 | T4 Bristol circuits for WRK (Q-S0-16 (a)) | NEXT |
 | S14b | T4 part 2: the WRK party program in the module (Q-S1-2 (a)): base OT, OT extension, preprocessing, garbling, evaluation (OI-13) | |
 | S14c | `barterd` member mode: the TCP links (Q-S1-3 (a)), the OS seed (Q-S1-4 (a)), the WRK rows (OI-16) | |
 | S15 | `langc mcp` and `SKILL.md` | |
@@ -2277,8 +2287,8 @@ and S14b. S9 needs S8b to S8d.
   The dimension-918 LWE decryption claim is carried from gavel-lang as an
   external assumption and is not checked against an FHE library here. S13a
   exports this profile in `langc tfhe` and enforces the 1024-share limit
-  with `REFUSE_DEPTH`; S13b packs `r_share` and builds `shareVk` at this
-  profile.
+  with `REFUSE_DEPTH`; S13b packed `r_share` and built the real `shareVk`
+  at this profile (`n = 20`, DONE).
 - OI-15 The run time of the Noir verifier in the prelude under the C99
   interpreter is not known. S8c2 measures it (Q-S8c-1 (a)). S8c measured
   the pairing (Q-S8c-17 (a)): a `pairingCheckC` row of n pairs uses
@@ -2346,11 +2356,13 @@ and S14b. S9 needs S8b to S8d.
   steps), and (2) for a binary key, pack 248 bits into one field element
   (key chain drops from 918 steps to 4). Per Q-S13-6 (a), threshold key
   shares are words mod `q` (not binary), so lever 2 is recorded as not
-  applicable; S13b uses lever 1 plus a one-permutation chain step and
-  measures `r_share` at the fixed OI-14 profile under the 4 GiB cap
-  (Q-S13-5 (a), Q-S13-9 (a)). Per Q-S12-2 (a) and Q-S13-1 (a), binding
-  `shPub` to the intent and replacing the FA stand-in `shareVk`
-  (Q-S8d-u1-1 (a), Q-S8d-u1-2 (a)) move to S13b.
+  applicable; S13b used lever 1 plus a one-permutation chain step and
+  measured `r_share` at the fixed OI-14 profile under the 4 GiB cap
+  (Q-S13-5 (a), Q-S13-9 (a)): 210016 ACIR opcodes, `circuit_size` 615790,
+  `n = 20`, compile peak 2122.4 MiB, proof of record `verified=1/1`. Per
+  Q-S12-2 (a) and Q-S13-1 (a), S13b also bound `shPub` to the intent and
+  replaced the FA stand-in `shareVk` (Q-S8d-u1-1 (a), Q-S8d-u1-2 (a)).
+  DONE at S13b; the remaining share bind is OI-28.
 - OI-25 The consumer of `sdExpand` (the ChaCha20 seed expander on
   `Seed`) does not exist at S8d (Q-S8d-3 (b)). S9a adds the fixed `Seed`
   slot at byte 192 and the kit entry `sdExpandT1` (Q-S9-4 (a)). This
@@ -2363,7 +2375,8 @@ and S14b. S9 needs S8b to S8d.
   (Q-S12-2 (a), Q-S12-5 (a)). First, `domain/domain.lang` has no public
   form yet for the sealed-amount commitments of `r_intent` and `r_cross`
   and no member Merkle tree for `r_elig`, so `itStmt` stays `itMsg` until
-  S13. Second, in `domain/domain.lang`, `zkCheck n vk pub prf d` (and
+  the layout break of OI-28. Second, before the S13b bind, in
+  `domain/domain.lang`, `zkCheck n vk pub prf d` (and
   `zkShare n vk pub prf d`) calls `zkVrf n vk pub prf` and returns
   `accept Fe d` on `inr unit` without comparing `d` to `pub`: `zkVrf`
   decodes `pub : WLL` via `wllFes` into canonical (non-Montgomery) 256-bit
@@ -2372,15 +2385,15 @@ and S14b. S9 needs S8b to S8d.
   never inspects that decoded list against its `d` argument. Each S12
   relation has one public field `d` (`public_inputs` = 32 bytes,
   big-endian, key header count 9), and the S12 prove run confirmed
-  `public_inputs` equals the `d` of each `Prover.toml`. For the S13b bind
-  (Q-S13-7 (a), Q-S13-8 (a)), `zkCheck` decodes `pub` via `wllFes` and
+  `public_inputs` equals the `d` of each `Prover.toml`. The S13b bind
+  (Q-S13-7 (a), Q-S13-8 (a)) is DONE: `zkCheck` decodes `pub` via `wllFes` and
   checks one canonical `Fe` equal to `d`, `r_share` takes two public inputs
   `[it, d]`, and `settleShare` checks `it` against `itStmt i` without a
   layout break; `itStmt` stays `itMsg` at S13b, and moving `itStmt` to the
   real commitment statement word moves with OI-28 to one later layout break.
 - OI-28 Full threshold share bind and real `itStmt` statement word
-  (Q-S13-7 (a), Q-S13-8 (a)). S13b binds each share proof to `it`
-  (`itStmt i`) without changing slot layout, leaving member index,
+  (Q-S13-7 (a), Q-S13-8 (a)). S13b bound each share proof to `it`
+  (`itStmt i`) without changing slot layout (DONE), leaving member index,
   registered member key commitments, ciphertext commitment, share value,
   and a share list unbound inside `d'`, and keeping `itStmt` equal to
   `itMsg`. Closing both requires new slot fields (public commitment words

@@ -935,6 +935,195 @@ Mutants under the 4 GiB physical RSS cap in isolated scratch copies:
   is uniquely killed by `share::noise_hi`, and `n3` (`+ 1` removed from `wl`)
   is killed by `cross::no_below_floor`.
 
+## Packed share relation at the fixed TFHE profile and guest bind
+
+The `share` package is `r_share` in the packed form at the fixed TFHE
+profile (`N = 918`, `q = 2^64`, `bnd = 2^46`, OI-14, OI-24). The guest
+verifies its proof in `settleShare` with the real `shareVk`. All offline
+runs use `nargo 1.0.0` and `bb 6.0.0` with the network denied and a local
+CRS. Each offline step has a limit of 4 GiB of physical memory.
+
+### Packed form ladder and direct `N = 918` counts
+
+The ladder runs on a scratch copy with `q = 2^64`, `bnd = 2^46`, and the
+public inputs `[it, d]`. The run has 54 rows, a wall time of 25.7 s, and a
+peak of 701.4 MiB of physical memory.
+
+| `N` | ACIR opcodes | Permutations | `circuit_size` | `n` | Proof bytes |
+|---:|---:|---:|---:|---:|---:|
+| 8 | 5174 | 18 | 18083 | 15 | 8384 |
+| 18 | 7216 | 24 | 24040 | 15 | 8384 |
+| 66 | 18032 | 56 | 55600 | 16 | 8768 |
+| 129 | 32228 | 98 | 97022 | 17 | 9152 |
+| 258 | 61296 | 184 | 181840 | 18 | 9536 |
+
+The proof length is `384 * n + 2624` bytes in each row. The linear fit from
+`N = 18` and `N = 258` is `ACIR = 225.333 N + 3160` and
+`circuit_size = 657.5 N + 12205`. At `N = 918` the fit gives 210016 ACIR
+opcodes, `circuit_size = 615790`, and `n = 20`. The `u64` type of each input
+word gives a 64-bit range opcode (38 at `N = 18`, which is `2 * 18 + 2`), so
+`pack3` adds no range check.
+
+Direct run at `N = 918` on the scratch copy (total wall time 36.0 s):
+
+| Step | Result | Wall | Peak physical memory |
+|---|---|---:|---:|
+| `nargo info` | 210016 ACIR opcodes, 8 Brillig opcodes, 624 permutations | 24.2 s | 2122.4 MiB |
+| `nargo compile` | JSON of 18472140 bytes | 0.6 s | 300.8 MiB |
+| `bb gates` | `circuit_size = 615790`, `n = 20` | 1.0 s | 759.4 MiB |
+| `bb write_vk` | `vk` of 1888 bytes | 2.3 s | 1111.4 MiB |
+| `nargo execute` | witness solved | 1.8 s | 305.0 MiB |
+| `bb prove` | `verified=1/1`, proof of 10304 bytes | 5.4 s | 1204.8 MiB |
+
+The direct counts are equal to the fit values.
+
+### Offline package checks and Noir mutants
+
+`sh noir/make.sh test` (with `--deny-warnings`) runs 43 tests in the 4
+packages: `intent` 6, `cross` 10, `elig` 7, and `share` 20. The `share`
+tests are 3 positive known-answer rows, 13 `should_fail` rows, and 4 rows
+for the packed chain (`pack3_order`, `chain1_tail`, `chain1_full`,
+`chain1_start`). The wall time is 4.6 s and the peak is 159.8 MiB.
+
+On `noir/share` in the repository, `nargo info` gives 210016 ACIR opcodes
+and 8 Brillig opcodes (50.7 s, 1887.0 MiB), `bb gates -t evm` gives
+`circuit_size = 615790` and `n = 20`, and `nargo execute` solves the
+witness.
+
+The `share` tests kill 6 of 6 offline mutants on a scratch copy. The clean
+control passes 20 of 20 tests.
+
+| Mutant | Change | Killer tests |
+|---|---|---|
+| 1 | Swap of the `s` groups 0 and 1 in `r_share` | `share_edge`, `share_neg`, `share_pos` |
+| 2 | No tail hash in `chain1` when `N % 3 != 0` | `chain1_start`, `chain1_tail`, `share_neg`, `share_edge`, `share_pos` |
+| 3 | Start value `hash2(0, N)` in `chain1` | 6 tests |
+| 4 | Noise bound `2 * bnd + 1` in `r_share` | `noise_pos` |
+| 5 | Start value `hash2(t, 0)` in `chain1` | 6 tests |
+| 6 | Swapped `w1` and `w2` weights in `pack3` | `chain1_full`, `chain1_tail`, `pack3_order` |
+
+### Proof of record and `lists OUT` check
+
+The proof of record is one offline run (exit 0, wall time 136.3 s, peak
+1071.7 MiB of physical memory):
+
+| Step | Result | Wall | Peak physical memory |
+|---|---|---:|---:|
+| `nargo compile` | `share.json` of 18478702 bytes | 12.0 s | 240.6 MiB |
+| `bb gates -t evm` | 210016 ACIR opcodes, `circuit_size = 615790`, `n = 20` | 8.1 s | 755.3 MiB |
+| `bb write_vk` | `vk` of 1888 bytes | 38.6 s | 987.7 MiB |
+| `nargo execute` | `share.gz` of 7298639 bytes | 12.5 s | 294.5 MiB |
+| `bb prove --write_vk --verify` | `verified=1/1` | 61.9 s | 1071.7 MiB |
+| `bb verify` (independent) | `Proof verified successfully` | 0.1 s | |
+| `sh noir/make.sh lists OUT` | 67045 bytes, 386 lines | 0.4 s | |
+
+| File | Bytes | Words | sha256 |
+|---|---:|---:|---|
+| `vk` | 1888 | 472 | `29af5b783085edca197c2cda110eb4f5ab882f8d8c9207e70a18499d812f335c` |
+| `public_inputs` | 64 | 16 | `943a459b3d80a32985c5d19c6aade391edbb19ad8de84d814946e2e1b5ee42e7` |
+| `proof` | 10304 | 2576 | `adac7dbce8e84ea3cea21e7d38125e71f0b0a82a890a4e9cd99322632270b905` |
+| `vk_hash` | 32 | 8 | `199084f79911a3f72de67f2785d3116f4ace89ea3d958e07be46cdc9bb19deca` |
+
+The `vk` header is `[20, 10, 5]`. For `vk_hash` the last column is the
+file content, not a digest of the file. `bb verify` exits 1 on each of 4
+negative controls with one flipped bit: the low bit of the public `d`, the
+low bit of the public `it`, a bit in the middle of the proof, and the last
+bit of the `vk`.
+
+`sh noir/make.sh lists OUT` passes 52 check rows. The text is the same
+under `/bin/sh` and `/bin/dash`, and 22 negative rows (a missing file, an
+empty file, or a length that is not a multiple of 32 bytes) exit 1. With
+`NARGO` and `BB` set to a path that does not exist, the command prints
+67045 bytes. This text is equal, byte for byte, to the `shareVk` list in
+`domain/domain.lang` (472 Words) and the `sharePubA` (16 Words) and
+`sharePrfA` (2576 Words) lists in `examples/spend.lang`.
+
+### Guest bind checks
+
+`zkCheck n vk pub prf d` accepts only when `zkVrf` accepts and `pubOne`
+finds that `pub` is the one field element `d`. `zkShare n vk pub prf it`
+accepts only when `pubShare` finds that `pub` is `[it, d]` and `zkVrf`
+accepts, and its result is `d`. `settleShare` calls `zkShare` with
+`shareVk`, the share public inputs, the share proof, and `itStmt i`, and
+gives the result to the floor check through `vdThen`. The laws `s1Accept`,
+`s1Unfilled`, `s1BadShare`, and `s1BelowFloor` are stated again for this
+form and checked. The domain has 24 law definitions, as before.
+
+- The `t1` ABI does not change: `sdExpandT1 slot 10 out 16 err 0`,
+  `gsAmendT1 slot 7597 out 1 err 1`, `settleT1 slot 29253 out 1 err 1`, and
+  `govStepT1 slot 31558 out 2 err 1`.
+- `t1.wasm` has 3828409 bytes. The largest function bodies are `govStepT1`
+  (1384611 bytes) and `settleT1` (1363584 bytes); the limit is 7654321
+  bytes. `barterd check` gives
+  `funcs=84 exports=5 globals=1 pages=1539 max_ctrl=79`.
+- The `L` rows of `test/ir/t1-rows.txt` are `L|settleT1|9670` and
+  `L|govStepT1|9673` (limit 50000). The 74 rows of the file pass on Node in
+  3.27 s with 0 mismatches. One `settleT1` call on Node with the real
+  `n = 20` proof takes 1.70 s and 3080.4 MiB of physical memory.
+- `barterd` step counts (default limit 50000000000): `settleT1` settles in
+  1182486387 steps (7.86 s), the `negW` row fails the pairing check after
+  1182478229 steps, the `sharePubBad` row rejects after 143824692 steps, and
+  `govStepT1` pays in 1199988758 steps (7.93 s). The replay of
+  `stepFresh.log` takes 1200505857 steps and all 193 dump cells match. The
+  replay of `stepReused.log` takes 1200880339 steps and exits 1 at step 4
+  with `reject reused`.
+- `govStepT1` keeps the bound `shN <= 22` through `govStepOut`.
+- `test/eval/expect.txt` (193 rows) and `test/json/report-spend.json` do not
+  change. `langc fmt` is idempotent on the edited files.
+- The crypto oracle has 1001 rows (994 before the bind). 5 of the 7 new rows
+  are in `test/crypto/share.lang`: `zkShareOkRow`, `zkShareBadItRow`,
+  `zkShareOnePubRow`, `zkShareThreePubRow`, and `zkCheckShareTwoRow`.
+  `noir guest parity` has 4 rows (`katShareIt` is new).
+
+Fuel and arena use of the largest `langc --kit eval` rows:
+
+| Row | Fuel used / limit | Arena bytes used / limit |
+|---|---:|---:|
+| `examples/spend.lang` `freshRow` | 103926364 / 160000000 | 3985561312 / 5368709120 |
+| `test/crypto/share.lang` `zkShareOkRow` | 100332029 / 160000000 | 3980350992 / 5368709120 |
+| `test/crypto/honk.lang` `zkFbV 0w` | 125088145 / 160000000 | 5271992976 / 5368709120 |
+
+The fuel limit and the arena limit do not change. The `honk.lang` row has
+96.7 MB of arena left. Thus the `n = 20` `zkShare` rows are in the separate
+kit file `test/crypto/share.lang`. The eval of `freshRow` has a peak of
+5686.8 MiB of physical memory, and the eval of `zkShareOkRow` has a peak of
+5681.7 MiB.
+
+### Bind mutants
+
+The control `m0` (no change) passes the full gate. Each mutant below is
+KILLED: 9 of 9 design mutants and 1 of 1 extra mutant (`d1b`).
+
+| Mutant | Change | Killer |
+|---|---|---|
+| `n1` | `pack3` in `src/front/noir.c`: `w0` and `w1` swapped | `noir row gov`, `noir row none`, `noir package` |
+| `n2` | `chain1` in `src/front/noir.c`: start `hash2(t, N as Field)` changed to `hash2(t, 0)` | `noir row gov`, `noir row none`, `noir package` |
+| `n3` | `r_share` signature in `src/front/noir.c`: `it` and `d` swapped | `noir row gov`, `noir row none`, `noir package` |
+| `n4` | `nk_chain` in `test/cryptotool.c` put back to the unpacked chain | `noir kat share/Prover.toml`, `noir kat share/src/kat.nr` |
+| `d1` | `pubOne`: list arm changed to `inr unit` | `honk zkCheckRow`, `share zkCheckShareTwoRow` |
+| `d1b` | `pubOne`: arm for 2 or more `Fe` changed to `inr unit` | `share zkCheckShareTwoRow` |
+| `d2` | `pubShare`: no `feEq x it` compare | `share zkShareBadItRow` (accept in place of `reject Fe badShare`) |
+| `d3` | `pubShare`: result `accept Fe x` | `share zkShareOkRow` |
+| `d4` | `settleShare`: `(itStmt i)` changed to `feZero` | `langc check` (`TYPE_MISMATCH: s1Accept`) |
+| `d5` | `shareVk` put back to the old FA key | 14 host rows (7 of 22 on Node, 7 of 22 on `barterd`) and `spend freshRow` (`reject Outcome badShare`) |
+
+Notes:
+
+- `n1` to `n3`: the in-gate `noir kat` rows compare the host writer
+  (`build/cryptotool noirkat`) and do not run `src/front/noir.c`. Thus the
+  in-gate killers are the byte compare rows, and the known-answer killers
+  are the offline `nargo` tests (the 6 offline mutants above).
+- `n3`: `src/front/noir.c` does not write `fn main`. The entry point in
+  `noir/share/src/main.nr` is hand-written.
+- `d4`: `domain/domain.lang` has no `Intent` constant, so the mutant uses
+  the fixed statement word `feZero`.
+- `d1b` found a test gap. Before the fix, no `zkCheck` row used a valid
+  proof with 2 public inputs, and the mutant passed the 3 `zkCheck` rows of
+  `test/crypto/honk.lang`. The row `zkCheckShareTwoRow`
+  (`zkCheck 20w shareVk sharePubA sharePrfA shareIt`, expected
+  `reject Fe badProof`) closes the gap. It is in `test/crypto/share.lang`,
+  `test/cryptotool.c`, and the row count of `test/gate.sh`.
+
 ## T3 TFHE Boolean circuit export
 
 `langc [--kit] tfhe PROG [--amt A] [--ht H]` (`src/front/tfhe.{h,c}`,

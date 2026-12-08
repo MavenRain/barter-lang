@@ -210,8 +210,8 @@ while IFS= read -r line; do
   esac
 done <"$tmp/crypto.txt"
 echo "crypto oracle: $crypto rows, $cryptobad mismatches"
-# The crypto row count (S8c2 u10, S8d + 34 ChaCha20 rows + 9 MPC output check rows): a lost row or a new row is a FAIL.
-[ "$crypto" = "994" ] || { echo "FAIL crypto rows: want 994, got $crypto"; fail=$((fail + 1)); }
+# The crypto row count (S8c2 u10, S8d + 34 ChaCha20 + 9 MPC + 7 S13b bind rows): a lost row or a new row is a FAIL.
+[ "$crypto" = "1001" ] || { echo "FAIL crypto rows: want 1001, got $crypto"; fail=$((fail + 1)); }
 
 # The fuel row of the pairing rows (S8c u4): prPccFuel has 57 pairs. In the
 # 160000000 steps of `langc eval` (S8c2 u6), the check of pairing.lang uses
@@ -1012,7 +1012,7 @@ fi
 # @PSCONST@ block matches `build/poseidongen nr`, closed stdout exits 2
 # with IO, `build/cryptotool noirkat` writes the same 8 Noir KAT files, and
 # `build/cryptotool noirguest` matches `langc --kit eval test/noir/kat.lang`
-# on katMsg, katCrossYes and katCrossNo.
+# on katMsg, katCrossYes, katCrossNo and katShareIt.
 status=0
 build/poseidongen nrh >"$tmp/ps-nrh.txt" 2>"$tmp/err" || status=$?
 if [ "$status" -eq 0 ] && [ -s "$tmp/ps-nrh.txt" ] && cmp -s "$tmp/ps-nrh.txt" src/front/poseidon_nr.h; then
@@ -1099,13 +1099,13 @@ echo "noir kat: $nkats checked"
 status=0
 build/cryptotool noirguest >"$tmp/ng-want.txt" 2>"$tmp/ng.err" || status=$?
 nglines=$(wc -l <"$tmp/ng-want.txt" | tr -d ' ')
-if [ "$status" -ne 0 ] || [ -s "$tmp/ng.err" ] || [ "$nglines" -ne 3 ]; then
+if [ "$status" -ne 0 ] || [ -s "$tmp/ng.err" ] || [ "$nglines" -ne 4 ]; then
   echo "FAIL noir guest parity: cryptotool exit $status ($nglines lines) $(head -n 1 "$tmp/ng.err" | cut -c1-120)"
   fail=$((fail + 1))
 fi
 : >"$tmp/ng-got.txt"
 ng=0
-for name in katMsg katCrossYes katCrossNo; do
+for name in katMsg katCrossYes katCrossNo katShareIt; do
   ng=$((ng + 1))
   want=$(awk -v n="$ng" 'NR == n { print; exit }' "$tmp/ng-want.txt")
   status=0
@@ -1122,7 +1122,7 @@ if ! cmp -s "$tmp/ng-want.txt" "$tmp/ng-got.txt"; then
   echo "FAIL noir guest parity: the output is not build/cryptotool noirguest"
   fail=$((fail + 1))
 fi
-[ "$ng" -eq 3 ] || { echo "FAIL noir guest parity: $ng rows, want 3"; fail=$((fail + 1)); }
+[ "$ng" -eq 4 ] || { echo "FAIL noir guest parity: $ng rows, want 4"; fail=$((fail + 1)); }
 echo "noir guest parity: $ng checked"
 
 # T3 TFHE export and simulator:

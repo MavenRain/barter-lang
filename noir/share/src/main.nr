@@ -2,9 +2,14 @@ mod kat;
 
 use barter::{LWE_B, LWE_N, LWE_Q, r_share};
 
+// Test profile of the kat rows: N = 8, q = 2^32, bnd = 2^10.
+global TEST_Q: u128 = 4294967296;
+global TEST_B: u64 = 1024;
+
+// The share relation at the fixed OI-14 profile. Public inputs: it, then d.
 fn main(
+    it: pub Field,
     d: pub Field,
-    it: Field,
     idx: Field,
     a: [u64; LWE_N],
     b: u64,
@@ -16,9 +21,24 @@ fn main(
     r_share(LWE_Q, LWE_B, it, idx, d, a, b, s, e, k, dsh);
 }
 
+// r_share at the test profile, with the argument order of the kat rows.
+fn t8(
+    d: Field,
+    it: Field,
+    idx: Field,
+    a: [u64; 8],
+    b: u64,
+    s: [u64; 8],
+    e: Field,
+    k: Field,
+    dsh: u64,
+) {
+    r_share(TEST_Q, TEST_B, it, idx, d, a, b, s, e, k, dsh);
+}
+
 #[test]
 fn share_pos() {
-    main(
+    t8(
         kat::SH_D_POS,
         kat::SH_IT,
         kat::SH_IDX,
@@ -33,7 +53,7 @@ fn share_pos() {
 
 #[test]
 fn share_neg() {
-    main(
+    t8(
         kat::SH_D_NEG,
         kat::SH_IT,
         kat::SH_IDX,
@@ -48,7 +68,7 @@ fn share_neg() {
 
 #[test]
 fn share_edge() {
-    main(
+    t8(
         kat::SH_D_EM,
         kat::SH_IT,
         kat::SH_IDX,
@@ -59,7 +79,7 @@ fn share_edge() {
         kat::SH_K_EM,
         kat::SH_DSH_EM,
     );
-    main(
+    t8(
         kat::SH_D_EP,
         kat::SH_IT,
         kat::SH_IDX,
@@ -80,9 +100,9 @@ fn q_1() {
         kat::SH_IT,
         kat::SH_IDX,
         kat::SH_D_ZERO,
-        [0; LWE_N],
+        [0; 8],
         0,
-        [0; LWE_N],
+        [0; 8],
         0,
         1,
         0,
@@ -93,13 +113,13 @@ fn q_1() {
 fn q_big() {
     r_share(
         18446744073709551617,
-        LWE_B,
+        TEST_B,
         kat::SH_IT,
         kat::SH_IDX,
         kat::SH_D_ZERO,
-        [0; LWE_N],
+        [0; 8],
         0,
-        [0; LWE_N],
+        [0; 8],
         0,
         1,
         0,
@@ -109,14 +129,14 @@ fn q_big() {
 #[test(should_fail)]
 fn bnd_q() {
     r_share(
-        LWE_Q,
+        TEST_Q,
         4294967296,
         kat::SH_IT,
         kat::SH_IDX,
         kat::SH_D_ZERO,
-        [0; LWE_N],
+        [0; 8],
         0,
-        [0; LWE_N],
+        [0; 8],
         0,
         1,
         0,
@@ -125,7 +145,7 @@ fn bnd_q() {
 
 #[test(should_fail)]
 fn a_range() {
-    main(
+    t8(
         kat::SH_D_AR,
         kat::SH_IT,
         kat::SH_IDX,
@@ -140,7 +160,7 @@ fn a_range() {
 
 #[test(should_fail)]
 fn s_range() {
-    main(
+    t8(
         kat::SH_D_SR,
         kat::SH_IT,
         kat::SH_IDX,
@@ -155,7 +175,7 @@ fn s_range() {
 
 #[test(should_fail)]
 fn b_range() {
-    main(
+    t8(
         kat::SH_D_BR,
         kat::SH_IT,
         kat::SH_IDX,
@@ -170,7 +190,7 @@ fn b_range() {
 
 #[test(should_fail)]
 fn d_range() {
-    main(
+    t8(
         kat::SH_D_DR,
         kat::SH_IT,
         kat::SH_IDX,
@@ -185,7 +205,7 @@ fn d_range() {
 
 #[test(should_fail)]
 fn noise_neg() {
-    main(
+    t8(
         kat::SH_D_NN,
         kat::SH_IT,
         kat::SH_IDX,
@@ -200,13 +220,13 @@ fn noise_neg() {
 
 #[test(should_fail)]
 fn noise_hi() {
-    main(
+    t8(
         kat::SH_D_NH,
         kat::SH_IT,
         kat::SH_IDX,
-        [0; LWE_N],
+        [0; 8],
         0,
-        [0; LWE_N],
+        [0; 8],
         kat::SH_E_NH,
         kat::SH_K_NH,
         kat::SH_DSH_NH,
@@ -215,7 +235,7 @@ fn noise_hi() {
 
 #[test(should_fail)]
 fn noise_pos() {
-    main(
+    t8(
         kat::SH_D_NP,
         kat::SH_IT,
         kat::SH_IDX,
@@ -230,7 +250,7 @@ fn noise_pos() {
 
 #[test(should_fail)]
 fn k_wrap() {
-    main(
+    t8(
         kat::SH_D_DP1,
         kat::SH_IT,
         kat::SH_IDX,
@@ -245,7 +265,7 @@ fn k_wrap() {
 
 #[test(should_fail)]
 fn eq_bad() {
-    main(
+    t8(
         kat::SH_D_DP1,
         kat::SH_IT,
         kat::SH_IDX,
@@ -260,7 +280,7 @@ fn eq_bad() {
 
 #[test(should_fail)]
 fn idx_bad() {
-    main(
+    t8(
         kat::SH_D_POS,
         kat::SH_IT,
         kat::SH_IDX + 1,
@@ -271,4 +291,37 @@ fn idx_bad() {
         kat::SH_K_POS,
         kat::SH_DSH_POS,
     );
+}
+
+#[test]
+fn pack3_order() {
+    let want: Field = 1 + 2 * 18446744073709551616 + 3 * 340282366920938463463374607431768211456;
+    assert(barter::pack3(1, 2, 3) == want);
+}
+
+// N = 8: 2 full groups and a tail of 2 words with a zero pad.
+#[test]
+fn chain1_tail() {
+    let h0 = barter::hash2(13, 8);
+    let h1 = barter::hash2(h0, barter::pack3(11, 12, 13));
+    let h2 = barter::hash2(h1, barter::pack3(14, 15, 16));
+    let h3 = barter::hash2(h2, barter::pack3(17, 18, 0));
+    assert(barter::chain1(13, [11, 12, 13, 14, 15, 16, 17, 18]) == h3);
+}
+
+// N = 6: 2 full groups and no tail step.
+#[test]
+fn chain1_full() {
+    let h0 = barter::hash2(14, 6);
+    let h1 = barter::hash2(h0, barter::pack3(21, 22, 23));
+    let h2 = barter::hash2(h1, barter::pack3(24, 25, 26));
+    assert(barter::chain1(14, [21, 22, 23, 24, 25, 26]) == h2);
+}
+
+// The start value binds the tag and the length.
+#[test]
+fn chain1_start() {
+    assert(barter::chain1(13, [7]) == barter::hash2(barter::hash2(13, 1), 7));
+    assert(barter::chain1(13, [7]) != barter::chain1(14, [7]));
+    assert(barter::chain1(13, [7]) != barter::chain1(13, [7, 0]));
 }

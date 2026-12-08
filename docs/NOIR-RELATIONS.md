@@ -6,10 +6,12 @@ over the BN254 scalar field with circomlib Poseidon (width 3, 8 full rounds and
 Q-S12-8 (a)): `langc` writes one file to stdout, creates no directories, and
 uses zero external Noir git dependencies.
 
-S12 is a pure addition (Q-S12-2 (a)). `domain/domain.lang` code, `t1.wasm`, the
-replay goldens, and the host rows do not change. `shareVk` stays the stand-in
-FA key, `itStmt` stays `itMsg`, and `shPub` stays unbound until S13 fixes the
-TFHE parameters and performs the guest bind (OI-14, OI-24, OI-27).
+The emitter is a pure addition (Q-S12-2 (a)): it does not change
+`domain/domain.lang`, `t1.wasm`, the replay goldens, or the host rows. The
+guest verifies the `share` relation: `shareVk` in `domain/domain.lang` is the
+real key of `r_share` at the fixed TFHE profile, and `zkShare` binds the
+public inputs `[it, d]` of each share proof. `itStmt` is equal to `itMsg`
+until the layout change of OI-28 (OI-14, OI-24, OI-27, OI-28).
 
 ## Emitter: `langc [--kit] noir PROG`
 
@@ -63,17 +65,20 @@ Per Q-S12-8 (a), `test/gate.sh` checks bytes only and runs neither `nargo` nor
 | `noir constants: 1 checked` | the emitted `// @PSCONST@` block equals `build/poseidongen nr` |
 | `noir io: 1 checked` | closed stdout exits 2 with `langc: IO: ` |
 | `noir kat: 8 checked` | `build/cryptotool noirkat DIR` equals `Prover.toml` and `src/kat.nr` of the 4 packages |
-| `noir guest parity: 3 checked` | `langc --kit eval test/noir/kat.lang` on `katMsg`, `katCrossYes` and `katCrossNo` equals `build/cryptotool noirguest` |
+| `noir guest parity: 4 checked` | `langc --kit eval test/noir/kat.lang` on `katMsg`, `katCrossYes`, `katCrossNo` and `katShareIt` equals `build/cryptotool noirguest` |
 
 The usage block also checks that `langc noir` with no program exits 2.
 
 ## The `barter` library and the four relations
 
-Each relation has one public input `d: pub Field` (Q-S12-3 (a)): the statement
-word folded into a single BN254 scalar field element. The `public_inputs` file
-is 32 bytes (big-endian), and the verification key header count is 9 (`8 + 1`),
-matching the H1 single-word form. Sealed amounts enter as blinded Poseidon
-commitments `cm(v, rho) = hash2(v, rho)` folded into `d`.
+`r_intent`, `r_cross`, and `r_elig` each have one public input `d: pub Field`
+(Q-S12-3 (a)): the statement word folded into a single BN254 scalar field
+element. The `public_inputs` file is 32 bytes (big-endian), and the
+verification key header count is 9 (`8 + 1`), matching the H1 single-word
+form. `r_share` has two public inputs `[it, d]`: the intent statement word
+`it` and the share statement word `d`. Its `public_inputs` file is 64 bytes,
+and its verification key header count is 10 (`8 + 2`). Sealed amounts enter
+as blinded Poseidon commitments `cm(v, rho) = hash2(v, rho)` folded into `d`.
 
 Shared helpers in `noir/barter/src/lib.nr`:
 
@@ -85,8 +90,14 @@ Shared helpers in `noir/barter/src/lib.nr`:
 - `stmt(msg, cm_a, cm_m)`: `ms_word(TAG_STMT, msg, hash2(cm_a, cm_m))`.
 - `merkle_root(leaf, path, bits)`: depth-8 binary Merkle root (`TAG_NODE`),
   asserting each direction bit satisfies `b * (1 - b) == 0`.
-- `chain<let N: u32>(t, xs)`: tagged Poseidon hash chain of `N` `u64` words
-  starting from `0`.
+- `pack3(w0, w1, w2)`: packs 3 `u64` words into one field element,
+  `w0 + w1 * 2^64 + w2 * 2^128`. The `u64` type of each word is its range
+  check, so `pack3` adds no range check.
+- `chain1<let N: u32>(t, xs)`: packed Poseidon hash chain of `N` `u64` words.
+  The start value is `hash2(t, N as Field)`, so it binds the tag and the
+  length. Each group of 3 words is one `pack3` value and one `hash2` step
+  (one permutation). When `N % 3 != 0`, the last group has zero in the
+  missing words.
 
 Relations:
 
@@ -112,8 +123,10 @@ Relations:
    Checks `N <= 65536`, `2 <= q <= 2^64`, `bnd < q`, word bounds `< q` on `a`,
    `s`, `b`, and `dsh`, centered noise `eb = e + bnd` (max 65 bits and
    `eb <= 2 * bnd`), `k` max 144 bits, `acc + e + q == dsh + k * q`, and
-   statement fold `d` over `it`, `idx`, `key_cm = chain(TAG_KEY, s)`,
-   `ct_cm = ms_word(TAG_CT, chain(TAG_CT, a), b)`, and `dsh` under `TAG_SHARE`.
+   statement fold `d` over `it`, `idx`, `key_cm = chain1(TAG_KEY, s)`,
+   `ct_cm = ms_word(TAG_CT, chain1(TAG_CT, a), b)`, and `dsh` under
+   `TAG_SHARE`. The key share `s` is `N` words mod `q` (not bits). The
+   `share` package makes `it` and `d` public, in this order.
 
 ## Package layout
 
@@ -126,15 +139,18 @@ noir/
   intent/                # bin package calling barter::r_intent (6 tests)
   cross/                 # bin package calling barter::r_cross (10 tests)
   elig/                  # bin package calling barter::r_elig (7 tests)
-  share/                 # bin package calling barter::r_share (16 tests)
+  share/                 # bin package calling barter::r_share (20 tests)
 ```
 
 Each binary package has:
 
 - `Nargo.toml`: local path dependency `barter = { path = "../barter" }` only.
-- `src/main.nr`: hand-written entry point `fn main(d: pub Field, ...)` and
-  `#[test]` / `#[test(should_fail)]` rows (39 tests total across the 4
-  packages).
+- `src/main.nr`: hand-written entry point `fn main(d: pub Field, ...)`
+  (`fn main(it: pub Field, d: pub Field, ...)` in `share`) and
+  `#[test]` / `#[test(should_fail)]` rows (43 tests total across the 4
+  packages). The `share` tests use a small profile (`N = 8`, `q = 2^32`,
+  `bnd = 2^10`) through the test helper `t8`, and 4 of them test `pack3` and
+  `chain1` directly.
 - `Prover.toml` and `src/kat.nr`: generated by `build/cryptotool noirkat` and
   compared byte for byte in `test/gate.sh`.
 
@@ -149,6 +165,7 @@ Compiled build products in `noir/*/target/` are ignored by `.gitignore`.
 sh noir/make.sh test
 sh noir/make.sh info
 sh noir/make.sh prove OUT
+sh noir/make.sh lists OUT
 ```
 
 - `test`: runs `nargo test --program-dir noir/P --test-threads 2 --deny-warnings`
@@ -156,6 +173,14 @@ sh noir/make.sh prove OUT
 - `info`: runs `nargo info --program-dir noir/P` for each package.
 - `prove OUT`: compiles and executes each package with its `Prover.toml`, then
   runs `bb prove -b noir/P/target/P.json -w noir/P/target/P.gz -o OUT/P -t evm --write_vk --verify`.
+- `lists OUT`: prints the 3 Word lists `shareVk`, `sharePubA`, and
+  `sharePrfA` from `OUT/share/vk`, `OUT/share/public_inputs`, and
+  `OUT/share/proof`. It does not run `nargo` or `bb` and makes no version
+  check. It exits 1 with a `make.sh:` message when a file is missing, is
+  empty, or has a length that is not a multiple of 32 bytes.
+
+Any other argument form exits 2 with the usage line
+`usage: sh noir/make.sh test|info|prove OUT|lists OUT`.
 
 Environment variables:
 
@@ -170,35 +195,66 @@ Environment variables:
 `prove` writes `OUT/P/proof`, `OUT/P/vk`, `OUT/P/vk_hash`, and
 `OUT/P/public_inputs`. These generated artifacts are not checked into the
 repository. A new `prove` run can produce different `proof` bytes because zero
-knowledge uses fresh randomness; `vk` and `public_inputs` stay fixed.
+knowledge uses fresh randomness; `vk` and `public_inputs` stay fixed. The
+checked-in `shareVk`, `sharePubA`, and `sharePrfA` lists come from one proof
+of record (see the profile section).
 
-## Test profile vs candidate TFHE profile
+## Fixed TFHE profile of `r_share`
 
-`r_share` is generic over `N`, `q`, and `bnd`. S12 fixes no TFHE parameters
-(OI-14).
+`r_share` is generic over `N`, `q`, and `bnd`. The checked-in `noir/share`
+package uses one fixed TFHE profile (OI-14, OI-24):
 
-- **Test profile** (`LWE_N = 8`, `LWE_Q = 2^32`, `LWE_B = 2^10`): used by the
-  checked-in `noir/share` package. Measured with `nargo 1.0.0` and `bb 6.0.0`:
-  `intent` 13944 gates (`n = 14`), `cross` 19677 gates (`n = 15`), `elig` 24094
-  gates (`n = 15`), and `share` 42104 gates (`n = 16`). All four packages prove
-  and verify in `bb prove -t evm --write_vk --verify`.
-- **Candidate TFHE profile** (`N = 918`, `q = 2^64`, `bnd = 2^46`, OI-24):
-  measured in an external scratch copy across the ladder `N = 16, 64, 128, 256`
-  (`circuit_size` 72004, 251404, 490604, 969004). The exact linear fit from
-  `N = 16` and `N = 64` is `ACIR = 1272 N + 3160` and
-  `circuit_size = 3737.5 N + 12204` (zero residual at `N = 128` and `256`).
-  Direct compilation at `N = 918` exceeds 4 GiB of memory with `nargo 1.0.0`,
-  so the fit is the S12 measure and no direct `N = 918` compile or prove run is
-  performed. Extrapolated at `N = 918`: `ACIR = 1170856`, `Brillig = 8`,
-  `circuit_size = 3443229`, `n = 22` (`2^22 = 4194304`, about 18 percent
-  headroom inside the `L = 22` limit).
+- `LWE_N = 918`, `LWE_Q = 2^64`, and `LWE_B = 2^46` (globals in
+  `noir/barter/src/lib.nr`).
+- The committee cap is 1024 members.
+- Key generation is external to this repository.
 
-Two packing levers are recorded for S13 to cut `r_share` gates further:
+Key shares are words mod `q`. Thus the 3-word packing (`pack3`) and the
+one-permutation chain step (`chain1`) apply to the key chain and to the
+ciphertext chain. The second packing lever (248 bits of a binary key share
+in one field element) is not applicable, because the shares are not bits.
 
-1. Pack 3 words of 64 bits into one BN254 field element (about one-third of the
-   hash-chain steps).
-2. For a binary key share, pack 248 bits into one field element (reduces the
-   key chain from 918 steps to 4).
+Measured with `nargo 1.0.0` and `bb 6.0.0`:
+
+- `intent` 13944 gates (`n = 14`), `cross` 19677 gates (`n = 15`), and `elig`
+  24094 gates (`n = 15`). These 3 relations do not use the hash chain.
+- `share` at `N = 918`: 210016 ACIR opcodes, 8 Brillig opcodes, 624 Poseidon
+  permutations, `circuit_size = 615790`, and `n = 20` (`2^20 = 1048576`).
+  `n = 20` is in the `shN <= 22` bound of the guest verifier entries.
+- `nargo info` on `noir/share` has a peak of 1887.0 MiB of physical memory.
+- A ladder at `N = 18, 66, 129, 258` gives `circuit_size` 24040, 55600,
+  97022, and 181840. The linear fit from `N = 18` and `N = 258` is
+  `ACIR = 225.333 N + 3160` and `circuit_size = 657.5 N + 12205`. The fit
+  gives the measured `N = 918` values exactly.
+
+The proof of record of `share` is one offline run (network denied, local
+CRS): `nargo compile`, `nargo execute`, and
+`bb prove -t evm --write_vk --verify` give `verified=1/1`, and an independent
+`bb verify` accepts the proof. The peak of the run is 1071.7 MiB of physical
+memory.
+
+| File | Bytes | Words | sha256 |
+|---|---:|---:|---|
+| `vk` | 1888 | 472 | `29af5b783085edca197c2cda110eb4f5ab882f8d8c9207e70a18499d812f335c` |
+| `public_inputs` | 64 | 16 | `943a459b3d80a32985c5d19c6aade391edbb19ad8de84d814946e2e1b5ee42e7` |
+| `proof` | 10304 | 2576 | `adac7dbce8e84ea3cea21e7d38125e71f0b0a82a890a4e9cd99322632270b905` |
+
+The `vk` header is `[20, 10, 5]`. The `proof` length is `384 * 20 + 2624`
+bytes. `public_inputs` is `it` then `d`, where `it` is the statement word of
+`intentA` in `examples/spend.lang`. `sh noir/make.sh lists OUT` on these 3
+files prints 67045 bytes of text. This text is the same, byte for byte, as
+the `shareVk` list in `domain/domain.lang` and the `sharePubA` and
+`sharePrfA` lists in `examples/spend.lang`.
+
+The `share` package tests kill 6 offline mutants of the packed form on a
+scratch copy:
+
+1. Swap of the `s` groups 0 and 1 in `r_share`.
+2. No tail hash in `chain1` when `N % 3 != 0`.
+3. Tag `0` in the start value of `chain1` (`hash2(0, N)`).
+4. Noise bound `2 * bnd + 1` in `r_share`.
+5. Length `0` in the start value of `chain1` (`hash2(t, 0)`).
+6. Swapped `w1` and `w2` weights in `pack3`.
 
 Full gate counts, prove hashes, and mutant kill tables are in
 `docs/VALIDATION.md`.
@@ -209,12 +265,17 @@ Full gate counts, prove hashes, and mutant kill tables are in
   proofs run offline through `noir/make.sh`.
 - The decoy field (`itDecoy`) is in no relation (OI-6).
 - `domain/domain.lang` has no public form yet for sealed-amount commitments or
-  the `r_elig` member tree, and `zkCheck` / `zkShare` do not yet bind their `d`
-  argument to `pub` (OI-27).
-- `shareVk` remains the stand-in FA key and `shPub` remains unbound until S13
-  fixes TFHE parameters (OI-14, OI-24).
+  the `r_elig` member tree (OI-27). Thus the guest cannot compute the
+  `r_intent` statement word, and `itStmt` is equal to `itMsg` until the
+  layout change of OI-28.
+- The guest binds the public inputs. `zkCheck n vk pub prf d` accepts only
+  when `pub` is the one field element `d`. `zkShare n vk pub prf it` accepts
+  only when `pub` is `[it, d]`, and its result is `d`. `settleShare` calls
+  `zkShare` with the real `shareVk` and `itStmt i`.
 - `assert(N <= 65536)` in `r_share` is not exercised by the test suite (no test
   runs at `N = 65537`; known gavel-lang NOT TESTABLE survivor), and the `u32`
   upper-bound refusal in `langc noir` cannot be reached from unary `Params`
   values in source.
-- Compiling `r_share` at `N = 918` with `nargo 1.0.0` exceeds 4 GiB of memory.
+- The unpacked form of `r_share` (one hash step for each word) exceeded 4 GiB
+  of memory in a direct `N = 918` compile with `nargo 1.0.0`. The packed form
+  compiles below this limit (see the profile section).

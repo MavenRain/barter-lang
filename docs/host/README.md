@@ -535,7 +535,7 @@ fill|amend|deposit|withdraw [OFF:W,W,... ...]
 | `fmt not canonical: 1 checked` | `fmt --check` refuses `test/fmt/check.lang` at line 3 |
 | `fmt usage: 1 checked` | an unknown `fmt` argument is a usage error (exit 2) |
 | `evals: 193 checked` | `langc eval` gives each result in `test/eval/expect.txt` (including 9 S9d lockstep rows) |
-| `crypto oracle: 994 rows, 0 mismatches` | `build/cryptotool` (`test/cryptotool.c`) prints one row for each oracle value: a kit file, a def, its arguments and the result. `langc --kit eval` gives the result of each row |
+| `crypto oracle: 1001 rows, 0 mismatches` | `build/cryptotool` (`test/cryptotool.c`) prints one row for each oracle value: a kit file, a def, its arguments and the result. `langc --kit eval` gives the result of each row |
 | `pairing fuel: prPccFuel exit 1, EVAL_FUEL` | on the arguments of the first `prPcc0` row, `langc --kit eval test/crypto/pairing.lang prPccFuel` (57 pairs) exits 1 with `EVAL_FUEL`: the check of the file uses 2169939 of the 160000000 steps, thus one call of `pairingCheckC` can then do 55 pairs at most |
 | `pairing fuel: prF3And exit 1, EVAL_FUEL` | on the same arguments, `langc --kit eval test/crypto/pairing.lang prF3And` exits 1 with `EVAL_FUEL`: `prF3And` is `sAnd (inl unit) X` (X is the 57 pair call of `prPccFuel`) and an `sAnd` argument is a value at the call, thus the eval does X |
 | `pairing fuel: prF3All exit 0, value 0` | on the same arguments, `langc --kit eval test/crypto/pairing.lang prF3All` exits 0 and prints 0: `prF3All` is `feAll (inl unit) (fun (u : Unit) => X)` and the `feAll` tail is a function, thus the eval does not do X |
@@ -586,7 +586,7 @@ fill|amend|deposit|withdraw [OFF:W,W,... ...]
 | `noir constants: 1 checked` | the emitted `// @PSCONST@` block of `build/langc noir test/noir/gov.lang` equals `build/poseidongen nr` |
 | `noir io: 1 checked` | `build/langc noir test/noir/gov.lang` with closed stdout exits 2 with `langc: IO: ` |
 | `noir kat: 8 checked` | `build/cryptotool noirkat DIR` equals `Prover.toml` and `src/kat.nr` of `noir/{intent,cross,elig,share}` |
-| `noir guest parity: 3 checked` | `build/langc --kit eval test/noir/kat.lang` on `katMsg`, `katCrossYes` and `katCrossNo` equals `build/cryptotool noirguest` |
+| `noir guest parity: 4 checked` | `build/langc --kit eval test/noir/kat.lang` on `katMsg`, `katCrossYes`, `katCrossNo` and `katShareIt` equals `build/cryptotool noirguest` |
 | `tfhe rows: 3 checked` | `build/langc tfhe` equals `test/tfhe/{gov,none,small}.jsonl` (`small` with `--amt 4 --ht 3`) |
 | `tfhe refusals: 1 checked` | `build/langc tfhe test/tfhe/refuse/big.lang` exits 1 with 0 stdout bytes and `langc: REFUSE_DEPTH: ` |
 | `tfhe io: 1 checked` | `build/langc tfhe test/tfhe/small.lang --amt 4 --ht 3` with closed stdout exits 2 with `langc: IO: ` |
@@ -611,7 +611,9 @@ problems.
 checks run through `sh noir/make.sh test`, `sh noir/make.sh info`, and
 `sh noir/make.sh prove OUT` with pinned `nargo 1.0.0` (`NARGO`), pinned
 `bb 6.0.0` (`BB`), and optional local `CRS=DIR` (see
-`docs/NOIR-RELATIONS.md`).
+`docs/NOIR-RELATIONS.md`). `sh noir/make.sh lists OUT` prints the `shareVk`,
+`sharePubA` and `sharePrfA` Word lists from the `OUT/share` files of a
+`prove` run. It does not run `nargo` or `bb`.
 
 The differential grid runs at S3. `test/grid.awk` makes cases from each
 module's IR; node and `langc eval` must agree on every result.
