@@ -14,17 +14,19 @@ In place: the kernel, crypto prelude, T1 Wasm target (`domain/t1.lang`
 with `govStepT1`), the C99 replay host `build/barterd`, the T5 JSON
 reports (`langc [--kit] report PROG` and `barterd replay --json`), the
 T2 Noir relation export (`langc [--kit] noir PROG`, `noir/barter` and the
-four packages `noir/{intent,cross,elig,share}`), and the T3 TFHE Boolean
+four packages `noir/{intent,cross,elig,share}`), the T3 TFHE Boolean
 circuit export (`langc [--kit] tfhe PROG [--amt A] [--ht H]` and
-`build/tfhetool`). Read `docs/PLAN.md` section 12 for the slice table.
+`build/tfhetool`), and the T4 Bristol Fashion circuit export
+(`langc [--kit] bristol PROG [--amt A] [--ht H]` and `build/bristoltool`).
+Read `docs/PLAN.md` section 12 for the slice table.
 
 ## Build and test
 
 - Build: `make build` builds `build/langc`, `build/barterd` and the C
   test tools (`build/fronttool`, `build/pathtool`, `build/notraptool`,
   `build/barterdtool`, `build/pricetool`, `build/reporttool`,
-  `build/cryptotool`, `build/tfhetool`, `build/poseidongen`,
-  `build/pairinggen`) with TinyCC.
+  `build/cryptotool`, `build/tfhetool`, `build/bristoltool`,
+  `build/poseidongen`, `build/pairinggen`) with TinyCC.
 - Static check: `make check-clang` syntax-checks all C sources with
   `cc -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only`.
 - Gate: `make check` in the repo root runs `test/gate.sh`,
@@ -101,6 +103,27 @@ circuit export (`langc [--kit] tfhe PROG [--amt A] [--ht H]` and
   `sim` 3, `guest parity` 10) plus 6 usage checks with zero external FHE
   tools. See `docs/TFHE-CIRCUIT.md`.
 
+## Bristol circuit export (T4)
+
+- `src/front/bristol.{h,c}`: T4 Bristol Fashion circuit exporter for
+  `langc [--kit] bristol PROG [--amt A] [--ht H]` (strict Bristol Fashion
+  text for `cross` / `decayTest`, operations `XOR`, `AND` and `INV` only,
+  full adders with 1 AND, static AND bound `12*A*H - A + 5*H + 4`, output
+  on the last wire). The text does not depend on the content of `PROG`.
+- `test/bristoltool.c` -> `build/bristoltool`: independent C simulator
+  (`sim`: strict parse, dead-wire check, AND recount, bound, 64 exhaustive
+  vectors at `1 / 1`, 2,097,152 exhaustive vectors at `4 / 3`, 1099 fixed
+  vectors at `64 / 32`; `guest`: 10 parity vectors).
+- `test/bristol/`: goldens (`{tiny,small,full}.txt`), refusal fixture
+  (`refuse/read-amount.lang`), and 5 malformed circuit files (`bad/`). The
+  programs and the parity inputs are the files of `test/tfhe/`.
+- Gate: `test/gate.sh` checks 6 Bristol rows (`rows` 4, `refusals` 1,
+  `io` 1, `sim` 3, `tool rejects` 5, `guest parity` 10) plus 6 usage
+  checks with zero external MPC tools. See `docs/BRISTOL-CIRCUIT.md`.
+- Boundary: the T4 export is a pure addition. Do not edit
+  `domain/domain.lang`, `src/barterd/`, `noir/`, `src/front/tfhe.{h,c}`,
+  `test/tfhetool.c`, `test/tfhe/` or `src/front/codes.c` for a T4 change.
+
 ### `test/barterd/expect.txt` grammar
 
 ASCII text with LF line endings:
@@ -140,6 +163,7 @@ ASCII text with LF line endings:
 - `barterd replay --json`: replay T5 JSON report (S11).
 - `langc [--kit] noir`: T2 Noir library export (S12).
 - `langc [--kit] tfhe`: T3 TFHE Boolean circuit export.
+- `langc [--kit] bristol`: T4 Bristol Fashion circuit export.
 - `langc mcp`: an MCP server over stdio for authoring (S15).
 - `langc serve`: the same tools over HTTP behind x402 (S16).
 - `SKILL.md`: graded examples (S15).

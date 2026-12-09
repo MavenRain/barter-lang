@@ -5,7 +5,7 @@ TCC ?= tcc
 CC ?= cc
 CFLAGS = -std=c99 -Wall -Werror -Isrc
 CLANG_FLAGS = -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only -Isrc
-FRONT = src/front/base.c src/front/lexer.c src/front/parser.c src/front/front.c src/front/eval.c src/front/check.c src/front/lower.c src/front/json.c src/front/codes.c src/front/fmt.c src/front/report.c src/front/noir.c src/front/tfhe.c
+FRONT = src/front/base.c src/front/lexer.c src/front/parser.c src/front/front.c src/front/eval.c src/front/check.c src/front/lower.c src/front/json.c src/front/codes.c src/front/fmt.c src/front/report.c src/front/noir.c src/front/tfhe.c src/front/bristol.c
 TARGET = src/wasm.c
 SRC = src/main.c $(FRONT) $(TARGET)
 FRONT_TOOL = test/fronttool.c $(filter-out src/front/front.c src/front/lower.c,$(FRONT))
@@ -18,6 +18,9 @@ REPORT_TOOL = test/reporttool.c
 # The T3 simulator: test/tfhetool.c has no code of the emitter and no
 # crypto code. test/gate.sh runs it on the goldens of test/tfhe.
 TFHE_TOOL = test/tfhetool.c
+# The T4 checker: test/bristoltool.c has no code of the emitter. It reads
+# the circuit text of `langc bristol` and runs it against an exact oracle.
+BRISTOL_TOOL = test/bristoltool.c
 BARTERD_HDR = src/wasmop.h $(wildcard src/barterd/*.h)
 # The crypto layer (S8b): the C oracle of test/cryptotool.c. langc does not
 # link it; only build/cryptotool does. test/eip197.h holds the EIP-197
@@ -29,7 +32,7 @@ HEADERS = $(wildcard src/*.h src/front/*.h src/crypto/*.h src/barterd/*.h)
 
 .PHONY: build check check-clang clean
 
-build: build/langc build/fronttool build/pathtool build/notraptool build/barterd build/barterdtool build/pricetool build/reporttool build/tfhetool build/cryptotool build/poseidongen build/pairinggen
+build: build/langc build/fronttool build/pathtool build/notraptool build/barterd build/barterdtool build/pricetool build/reporttool build/tfhetool build/bristoltool build/cryptotool build/poseidongen build/pairinggen
 
 build/domain.c: domain/domain.lang gen/embed.c
 	mkdir -p build
@@ -70,6 +73,10 @@ build/tfhetool: $(TFHE_TOOL)
 	@mkdir -p build
 	$(TCC) $(CFLAGS) -o build/tfhetool $(TFHE_TOOL)
 
+build/bristoltool: $(BRISTOL_TOOL)
+	@mkdir -p build
+	$(TCC) $(CFLAGS) -o build/bristoltool $(BRISTOL_TOOL)
+
 build/cryptotool: $(CRYPTO_TOOL) $(CRYPTO_DATA) $(HEADERS)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o build/cryptotool $(CRYPTO_TOOL)
@@ -96,9 +103,10 @@ check-clang: build/domain.c
 	$(CC) $(CLANG_FLAGS) $(PRICE_TOOL)
 	$(CC) $(CLANG_FLAGS) $(REPORT_TOOL)
 	$(CC) $(CLANG_FLAGS) $(TFHE_TOOL)
+	$(CC) $(CLANG_FLAGS) $(BRISTOL_TOOL)
 	$(CC) $(CLANG_FLAGS) $(CRYPTO_TOOL)
 
-check: build/langc build/fronttool build/pathtool build/notraptool build/barterd build/barterdtool build/pricetool build/reporttool build/tfhetool build/cryptotool build/poseidongen build/pairinggen check-clang
+check: build/langc build/fronttool build/pathtool build/notraptool build/barterd build/barterdtool build/pricetool build/reporttool build/tfhetool build/bristoltool build/cryptotool build/poseidongen build/pairinggen check-clang
 	sh test/gate.sh
 	sh test/review.sh
 	build/fronttool

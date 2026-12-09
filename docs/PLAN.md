@@ -320,6 +320,13 @@ part 2, second commit).
 | 2026-12-08 | Q-S13-12 "(a) Grant 8 GiB physical RSS cap (sampler stays on and logs peaks)": grant an 8 GiB physical RSS cap for the D-6 fuel and arena preview and the U5 `langc eval` verifier rows (Honk and spend); keep the 4 GiB cap on every other step and Q-S13-11 (a) for `sh test/gate.sh`. | USER, S13b |
 | 2026-12-08 | Q-S13-13 "(a) Grant 8 GiB physical RSS cap (sampler stays on and logs peaks)": grant an 8 GiB physical RSS cap for the U6 `langc eval` verifier rows of `m0`, `d1`, `d1b`, `d2`, `d3`, and `d5` only (U5 peaks of these rows: 5.7 to 6.5 GiB physical); keep the 4 GiB cap on every other U6 step. | USER, S13b |
 | 2026-12-08 | Q-S13-14 "(a) 8 GiB, gate only (Recommended)": grant an 8 GiB physical RSS cap (sampler on, peaks logged) for the `sh test/gate.sh` step of the S13b close only (U5 gate peak: 7527.8 MiB physical); keep the 4 GiB cap on every other close step. | USER, S13b |
+| 2026-12-08 | Q-S14-1 "(a) bristol PROG (Recommended)": the T4 export CLI is `langc [--kit] bristol PROG [--amt A] [--ht H]`; `PROG` is checked and one strict Bristol Fashion circuit (`cross`) goes to stdout. Edits: sections 8.2, 10, 12. |
+| 2026-12-08 | Q-S14-2 "(a) cross only (Recommended)": S14 exports `cross` (`decayTest`) only and OI-29 is extended to name T4; pure addition with zero edits to `domain/domain.lang`, `t1.wasm` and the goldens. Edits: section 13. |
+| 2026-12-08 | Q-S14-3 "(a) Six values, T3 order (Recommended)": header `6 A A H H H A` (`o`, `m`, `wl`, `s`, `hc`, `so`, least significant bit first); public values are input wires too; S14b fixes which member feeds each value. |
+| 2026-12-08 | Q-S14-4 "(a) New 1-AND adder builder (Recommended)": new `src/front/bristol.{h,c}` with one AND for each full-adder bit (24676 AND gates and 73535 gates at `64 / 32`); `src/front/tfhe.{h,c}` stays frozen. |
+| 2026-12-08 | Q-S14-5 "(a) No new code (Recommended)": no new refusal code; a gate cap overflow, a wrong output wire and an AND count above the bound are `INTERNAL`; `src/front/codes.c` has zero edits and section 7 stays at fifteen codes. |
+| 2026-12-08 | Q-S14-6 "(a) Commit full.txt (Recommended)": commit `test/bristol/full.txt` (1830391 bytes) and compare bytes in the gate. |
+| 2026-12-08 | Q-S14-7 "(a) 8 GiB at the close only (Recommended)": grant an 8 GiB physical RSS cap (sampler on, peaks logged) for the `sh test/gate.sh` step of the S14 close only; all other runs stay at 4 GiB. |
 
 The seed is `bin/new-lang.sh barter-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -1354,6 +1361,43 @@ RULED (a) (Recommended): run full sequential `make check` (`test/gate.sh`
 with all 193 `test/eval/expect.txt` rows, one process at a time, bounded by
 the 5 GiB eval arena), matching S9d close practice Q-S9d-U5-2.
 
+### 1.16 Questions for the USER (S14)
+
+S14 builds the T4 Bristol Fashion circuit export (section 12): a pure
+addition with zero edits to `domain/domain.lang`, `t1.wasm`, `src/barterd/`,
+`noir/` and the T3 files. All seven S14 questions were ruled (a) on
+2026-12-08.
+
+Q-S14-1 CLI. RULED (a) (Recommended):
+`langc [--kit] bristol PROG [--amt A] [--ht H]` checks `PROG` and writes one
+strict Bristol Fashion circuit (`cross`) to stdout. The text does not depend
+on the content of `PROG`; a refused program gets no export.
+
+Q-S14-2 Amendment tally. RULED (a) (Recommended): S14 exports `cross`
+(`decayTest`) only. The amendment check counts public signatures and has no
+secret input, so OI-29 is extended to name T4.
+
+Q-S14-3 Input layout. RULED (a) (Recommended): header `6 A A H H H A` with
+the values `o`, `m`, `wl`, `s`, `hc`, `so` in the T3 order, least
+significant bit first. Public values are input wires too. S14b fixes which
+member feeds each value.
+
+Q-S14-4 Builder. RULED (a) (Recommended): new fixed C code in
+`src/front/bristol.{h,c}` with one AND for each full-adder bit (24676 AND
+gates and 73535 gates at `64 / 32`). `src/front/tfhe.{h,c}` stays frozen.
+
+Q-S14-5 Refusal code. RULED (a) (Recommended): no new code. A gate cap
+overflow, an output that is not the last wire and an AND count above the
+static bound are `INTERNAL`. Section 7 stays at fifteen codes and
+`src/front/codes.c` has zero edits.
+
+Q-S14-6 Full-width golden. RULED (a) (Recommended): commit
+`test/bristol/full.txt` (1830391 bytes) and compare bytes in the gate.
+
+Q-S14-7 Memory cap. RULED (a) (Recommended): an 8 GiB physical RSS cap
+(sampler on, peaks logged) for the `sh test/gate.sh` step of the S14 close
+only. All other runs stay at 4 GiB.
+
 ## 2. The reading of R0: no runtime error
 
 R0 says that langc accepts no program that can lead to a runtime error.
@@ -1982,6 +2026,15 @@ the kit row "a trap is equal to a trap". The host crypto ABI and
   tally, for the WRK protocol (Q-S0-16 (a), M1). The module runs the
   rounds of one member (Q-S1-2 (a)): base OT, OT extension, the
   authenticated preprocessing, the garbling and the evaluation (OI-13).
+  `langc [--kit] bristol PROG [--amt A] [--ht H]`
+  (`src/front/bristol.{h,c}`) checks `PROG` and writes the `cross` circuit
+  (`decayTest`) as strict Bristol Fashion text: header `6 A A H H H A`
+  (`o`, `m`, `wl`, `s`, `hc`, `so`, least significant bit first), `XOR`,
+  `AND` and `INV` only, full adders with 1 AND (24676 AND gates and 73535
+  gates at `64 / 32`), output on the last wire. `build/bristoltool`
+  (`test/bristoltool.c`) is the independent simulator and guest-parity
+  tool. The amendment tally circuit waits for a domain tally word (OI-29).
+  See `docs/BRISTOL-CIRCUIT.md`.
 - T5: a JSON report with two single-line buffered producers (Q-S11-1 to
   Q-S11-9 (a)): `langc [--kit] report PROG` (`src/front/report.{h,c}`,
   schema `barter-t5-static-v1`) reports check diagnostics, progress
@@ -2188,6 +2241,20 @@ gate; logs that are kept come from a serial run.
   rows matching `build/tfhetool guest` on `small.jsonl` and `gov.jsonl`),
   and 6 `langc tfhe` usage checks (bare, `--amt 0`, `--amt 65`, `--ht 0`,
   `--ht 33`, `--unknown`, each exit 2).
+- Bristol rows: `test/gate.sh` checks `langc bristol` and
+  `build/bristoltool` with zero external MPC tools: `bristol rows` (4:
+  `test/bristol/{tiny,small,full}.txt`, with `full.txt` for two programs),
+  `bristol refusals` (1: `test/bristol/refuse/read-amount.lang` giving
+  `REFUSE_DIV` and empty stdout), `bristol io` (1: closed stdout exit 2
+  with `IO`), `bristol sim` (3 pinned `build/bristoltool sim` summaries: 64
+  and 2,097,152 exhaustive vectors at `1 / 1` and `4 / 3`, 1099 fixed
+  vectors at `64 / 32`, plus the dead-wire check and the AND recount),
+  `bristol tool rejects` (5 files of `test/bristol/bad/`, each with its
+  exact reason line), `bristol guest parity` (10
+  `langc --kit eval test/tfhe/parity.lang` rows matching
+  `build/bristoltool guest` on `small.txt` and `full.txt`), and 6
+  `langc bristol` usage checks (bare, `--amt 0`, `--amt 65`, `--ht 0`,
+  `--ht 33`, `--unknown`, each exit 2).
 
 ## 11. Port sources
 
@@ -2230,8 +2297,8 @@ gate; logs that are kept come from a serial run.
 | S12 | T2 Noir relation export and TFHE share relation (Q-S0-6 (a), Q-S0-14 (a), Q-S1-1 (a), Q-S12-1 to Q-S12-8 (a), Q-S12-U5-1 (a), Q-S12-U5-2 (a)): `langc [--kit] noir PROG` (`src/front/noir.{h,c}`, `src/front/poseidon_nr.h`, `REFUSE_NOIR`, `gen/poseidon.c` `nrh`), `barter` library (`noir/barter/src/lib.nr`: circomlib Poseidon, `Params` globals, `r_intent`, `r_cross`, `r_elig`, generic `r_share` ported from gavel-lang), four packages `noir/{intent,cross,elig,share}` (one public `Field` `d`, 39 offline `#[test]` cases), offline runner `noir/make.sh` (`NARGO`, `BB`, `CRS=DIR`), `test/cryptotool.c` (`noirkat`, `noirguest`), `test/noir/` fixtures, 8 bytes-only Noir gate rows plus usage in `test/gate.sh`, zero edits to `domain/domain.lang` code / `t1.wasm` / `src/barterd/` / `src/wasmop.h`, 11/11 C mutants and 26/27 Noir mutants killed (`a11` NOT TESTABLE), test-profile `bb prove -t evm --write_vk --verify` run of record (`intent` 13944 / n=14, `cross` 19677 / n=15, `elig` 24094 / n=15, `share` 42104 / n=16), candidate TFHE `r_share` ladder (`N = 16, 64, 128, 256` at `q = 2^64`, `bnd = 2^46`) and extrapolated fit at `N = 918` (`circuit_size = 3443229`, `n = 22`), `docs/NOIR-RELATIONS.md`, `docs/VALIDATION.md` | DONE (2026-12-07) |
 | S13a | T3 TFHE Boolean circuit export (pure addition; Q-S0-15 (a), Q-S13-1 to Q-S13-5 (a), Q-S13-10 (a), Q-S13-11 (a)): `langc [--kit] tfhe PROG [--amt A] [--ht H]` (`src/front/tfhe.{h,c}`, `REFUSE_DEPTH` in `src/front/codes.c`), RFC 8785 JSON Lines (`program`, `circuit` `"cross"` for `decayTest`, `committee`), fixed OI-14 TFHE profile (`LWE_N = 918`, `q = 2^64`, share noise `2^46`, cap 1024, keygen EXTERNAL), F1 depth rule and static bound `2 * (amt + ht + 2) + 2 * clog2(ht) + 1` (434 gates / depth 22 / bound 23 at `4 / 3`; 74041 gates / depth 206 / bound 207 at `64 / 32`; 2048 width pairs swept), independent C simulator `build/tfhetool` (`test/tfhetool.c`: `sim` exhaustive 2,097,152 vectors at `4 / 3` and 1099 fixed vectors at `64 / 32`; `guest` 10 parity vectors), `test/tfhe/` fixtures, 5 T3 gate rows (`rows` 3, `refusals` 1, `io` 1, `sim` 3, `guest parity` 10) plus 6 usage checks in `test/gate.sh`, zero edits to `domain/domain.lang` / `t1.wasm` / `src/barterd/` / `src/wasmop.h`, mutants `m0` PASS with 11 killed + 1 equivalent (`t1`, NOT costs 1; extra depth-rule mutant `t1b` killed), `docs/TFHE-CIRCUIT.md`, `docs/VALIDATION.md` | DONE (2026-12-07) |
 | S13b | Packed `r_share` at fixed OI-14 profile (words mod `q`, lever 1 plus one-permutation chain step; lever 2 not applicable), real `shareVk` and offline proof of record under 4 GiB cap, two public inputs `[it, d]`, `zkCheck` `pubOne` and `settleShare` `it` bind (`itStmt` stays `itMsg`, no layout change; Q-S1-1 (a), Q-S12-2 (a), Q-S13-1 (a), Q-S13-5 to Q-S13-9 (a), Q-S13-12 to Q-S13-14 (a), OI-14, OI-24, OI-27, OI-28): `noir/share` at `N = 918` has 210016 ACIR opcodes, `circuit_size = 615790`, `n = 20` (compile peak 2122.4 MiB); proof of record `verified=1/1` (`vk` 1888 bytes with header `[20, 10, 5]`, `public_inputs` 64 bytes, proof 10304 bytes); `sh noir/make.sh lists OUT`; domain bind `pubOne`, `zkCheck`, `pubShare`, `zkShare`, and `settleShare` (`vdThen`, `itStmt i`) with `s1Accept`, `s1Unfilled`, `s1BadShare`, and `s1BelowFloor` restated and checked; `test/crypto/share.lang` (5 rows), `crypto oracle` 1001 rows, `noir guest parity` 4 rows, `test/ir/t1-rows.txt` regenerated (`L|settleT1|9670`, `L|govStepT1|9673`), `stepFresh.log` and `stepReused.log` regenerated; 43 offline Noir tests, 6 of 6 offline Noir mutants and 10 of 10 bind mutants killed; `docs/NOIR-RELATIONS.md`, `docs/VALIDATION.md` | DONE (2026-12-08) |
-| S14 | T4 Bristol circuits for WRK (Q-S0-16 (a)) | NEXT |
-| S14b | T4 part 2: the WRK party program in the module (Q-S1-2 (a)): base OT, OT extension, preprocessing, garbling, evaluation (OI-13) | |
+| S14 | T4 Bristol Fashion circuit export for WRK (pure addition; Q-S0-16 (a), Q-S14-1 to Q-S14-7 (a)): `langc [--kit] bristol PROG [--amt A] [--ht H]` writes the `cross` circuit as strict Bristol Fashion text (full adders with 1 AND; 24676 AND gates and 73535 gates at `64 / 32`); independent `build/bristoltool`; 6 gate rows and 6 usage checks; 16 of 16 mutants killed | DONE |
+| S14b | T4 part 2: the WRK party program in the module (Q-S1-2 (a)): base OT, OT extension, preprocessing, garbling, evaluation (OI-13) | NEXT |
 | S14c | `barterd` member mode: the TCP links (Q-S1-3 (a)), the OS seed (Q-S1-4 (a)), the WRK rows (OI-16) | |
 | S15 | `langc mcp` and `SKILL.md` | |
 | S16 | `langc serve` and x402 with the C stub facilitator; the price from a local `barterd` at the log head (Q-S1-7 (a), OI-18) | |
@@ -2399,7 +2466,8 @@ and S14b. S9 needs S8b to S8d.
   `itMsg`. Closing both requires new slot fields (public commitment words
   in `Intent` and `Quote`, plus threshold share-set fields in `Share`) and
   moves together to one later layout break.
-- OI-29 T3 amendment tally circuit (Q-S13-4 (a)). S13a exports the `cross`
-  circuit (`decayTest`) only; `domain/domain.lang` has no amendment tally
-  definition yet, so the T3 tally circuit waits until a tally word exists
-  in the domain.
+- OI-29 T3 and T4 amendment tally circuits (Q-S13-4 (a), Q-S14-2 (a)). S13a
+  and S14 export the `cross` circuit (`decayTest`) only; `domain/domain.lang`
+  has no amendment tally definition yet (the amendment check counts public
+  signatures and has no secret input), so the T3 and T4 tally circuits wait
+  until a tally word exists in the domain.

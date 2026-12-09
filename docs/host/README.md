@@ -19,16 +19,17 @@ These files make the language and its Wasm target:
 - the examples: `examples/`
 - the tests: `test/parse/`, `test/check/`, `test/eval/`, `test/ir/`,
   `test/notrap/`, `test/barterd/`, `test/json/`, `test/noir/`, `test/tfhe/`,
-  `test/review.sh`, `test/fronttool.c`, `test/pathtool.c`,
+  `test/bristol/`, `test/review.sh`, `test/fronttool.c`, `test/pathtool.c`,
   `test/notraptool.c`, `test/barterdtool.c`, `test/pricetool.c`,
-  `test/reporttool.c` and `test/tfhetool.c`
+  `test/reporttool.c`, `test/tfhetool.c` and `test/bristoltool.c`
 - the Noir packages and offline runner: `noir/barter/`, `noir/intent/`,
   `noir/cross/`, `noir/elig/`, `noir/share/` and `noir/make.sh`
 - the differential files: `test/grid.awk` and `test/run-wasm.mjs`. They
   run in the S3 gate (see "Gate").
 - the build and gate files: `Makefile`, `test/gate.sh` and `PIN`
 - the host docs: `docs/host/README.md`, `docs/host/CAPABILITY.md`,
-  `docs/NOIR-RELATIONS.md`, `docs/TFHE-CIRCUIT.md` and `formers/tcc-wasm.md`
+  `docs/NOIR-RELATIONS.md`, `docs/TFHE-CIRCUIT.md`,
+  `docs/BRISTOL-CIRCUIT.md` and `formers/tcc-wasm.md`
 
 ## Build
 
@@ -44,8 +45,8 @@ make check-clang
 `build/domain.c`. Then it builds `build/langc`, `build/barterd` and the
 test tools (`build/fronttool`, `build/pathtool`, `build/notraptool`,
 `build/barterdtool`, `build/pricetool`, `build/reporttool`,
-`build/cryptotool`, `build/tfhetool`, `build/poseidongen` and
-`build/pairinggen`) with
+`build/cryptotool`, `build/tfhetool`, `build/bristoltool`,
+`build/poseidongen` and `build/pairinggen`) with
 `tcc -std=c99 -Wall -Werror`. The domain is part of `build/langc`.
 `build/barterd`, `build/barterdtool` and `build/pricetool` link no file
 of `src/crypto/` or `src/front/`.
@@ -94,6 +95,7 @@ build/langc build PROG -o OUT [--runtime]
 build/langc [--kit] report PROG
 build/langc [--kit] noir PROG
 build/langc [--kit] tfhe PROG [--amt A] [--ht H]
+build/langc [--kit] bristol PROG [--amt A] [--ht H]
 ```
 
 - `check` prints `ok`, or refuses the program.
@@ -145,6 +147,14 @@ build/langc [--kit] tfhe PROG [--amt A] [--ht H]
   size above 1024 shares or gate count above 131072), and 2 on a usage
   error, an unreadable file, or a stdout write or flush failure (`IO`).
   See `docs/TFHE-CIRCUIT.md`.
+- `bristol` (`src/front/bristol.{h,c}`) checks `PROG` in guest mode (or kit
+  mode with `--kit`) and writes the T4 circuit export (`cross` for
+  `decayTest`) as strict Bristol Fashion text on stdout. The text does not
+  depend on the content of `PROG`. Optional `--amt A` (default 64, range 1
+  to 64) and `--ht H` (default 32, range 1 to 32) set the bit widths. Exit
+  status is 0 on success, 1 with empty stdout when the checker refuses
+  `PROG`, and 2 on a usage error, an unreadable file, or a stdout write or
+  flush failure (`IO`). See `docs/BRISTOL-CIRCUIT.md`.
 
 The exit status is 0 for success, 1 for a refused program and 2 for a
 usage or IO error. A diagnostic on stderr has the form
@@ -592,13 +602,20 @@ fill|amend|deposit|withdraw [OFF:W,W,... ...]
 | `tfhe io: 1 checked` | `build/langc tfhe test/tfhe/small.lang --amt 4 --ht 3` with closed stdout exits 2 with `langc: IO: ` |
 | `tfhe sim: 3 checked` | `build/tfhetool sim` verifies shape, wire class, F1 depth recount, bound, and oracle equivalence on `test/tfhe/{gov,none,small}.jsonl` (2,097,152 exhaustive vectors at `4 / 3`; 1099 fixed vectors at `64 / 32`) |
 | `tfhe guest parity: 10 checked` | `build/langc --kit eval test/tfhe/parity.lang` on 10 fixed vectors equals `build/tfhetool guest` on `small.jsonl` and `gov.jsonl` |
+| `bristol rows: 4 checked` | `build/langc bristol` equals `test/bristol/{tiny,small,full}.txt` (`test/tfhe/small.lang` with `--amt 1 --ht 1` and `--amt 4 --ht 3`; `test/tfhe/gov.lang` and `test/tfhe/none.lang` at the defaults) |
+| `bristol refusals: 1 checked` | `build/langc bristol test/bristol/refuse/read-amount.lang` exits 1 with 0 stdout bytes and `langc: REFUSE_DIV` |
+| `bristol io: 1 checked` | `build/langc bristol` with closed stdout exits 2 with `langc: IO: ` |
+| `bristol sim: 3 checked` | `build/bristoltool sim` prints the exact summary line on `test/bristol/{tiny,small,full}.txt` (64 and 2,097,152 exhaustive vectors at `1 / 1` and `4 / 3`; 1099 fixed vectors at `64 / 32`) |
+| `bristol tool rejects: 5 checked` | `build/bristoltool sim` exits 1 with the exact reason line on each file of `test/bristol/bad/` |
+| `bristol guest parity: 10 checked` | `build/langc --kit eval test/tfhe/parity.lang` on 10 fixed vectors equals `build/bristoltool guest` on `small.txt` and `full.txt` |
 | `gate: 0 failures` | the sum of all failures of `test/gate.sh` |
 | `review regressions: passed` | `test/review.sh` passes (including source-only replay host no-crypto, Makefile isolation and ASCII checks) |
 | `domain regressions: passed` | `build/fronttool` (the domain declaration rows) passes |
 | `path regressions: passed` | `build/pathtool` (the path rows) passes |
 
 The gate also checks the usage and IO exit codes (including `langc noir`
-with no program and 6 `langc tfhe` usage cases exiting 2), five `eval`
+with no program, 6 `langc tfhe` usage cases and 6 `langc bristol` usage
+cases exiting 2), five `eval`
 refusals and the absence of
 em-dashes and en-dashes outside `design/DESIGN.md`. It checks memory 0 of
 the modules of `test/ir/natops.lang` and `examples/functions.lang` (0 heap

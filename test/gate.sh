@@ -1225,6 +1225,141 @@ done
 [ "$tg" -eq 10 ] || { echo "FAIL tfhe guest parity: $tg rows, want 10"; fail=$((fail + 1)); }
 echo "tfhe guest parity: $tg checked"
 
+# T4 Bristol Fashion circuit export and checker:
+# `bristol rows`: `langc bristol test/tfhe/small.lang` matches
+# test/bristol/tiny.txt with --amt 1 --ht 1 and test/bristol/small.txt with
+# --amt 4 --ht 3. `langc bristol` on test/tfhe/gov.lang and on
+# test/tfhe/none.lang matches test/bristol/full.txt, because the circuit does
+# not change with the program.
+# `bristol refusals`: test/bristol/refuse/*.lang exits 1 with 0 stdout bytes
+# and REFUSE_DIV.
+# `bristol io`: closed stdout exits 2 with IO.
+# `bristol sim`: `build/bristoltool sim` checks each test/bristol/*.txt file
+# and prints the exact wire, gate, and vector line.
+# `bristol tool rejects`: `build/bristoltool sim` exits 1 with 0 stdout bytes
+# and the exact reason line on each test/bristol/bad/*.txt file.
+# `bristol guest parity`: `build/langc --kit eval test/tfhe/parity.lang` matches
+# `build/bristoltool guest` on small.txt and full.txt across all 10 vectors.
+brows=0
+for name in tiny small gov none; do
+  brows=$((brows + 1))
+  status=0
+  case "$name" in
+    tiny)
+      want=test/bristol/tiny.txt
+      build/langc bristol test/tfhe/small.lang --amt 1 --ht 1 >"$tmp/br.out" 2>"$tmp/br.err" || status=$?
+      ;;
+    small)
+      want=test/bristol/small.txt
+      build/langc bristol test/tfhe/small.lang --amt 4 --ht 3 >"$tmp/br.out" 2>"$tmp/br.err" || status=$?
+      ;;
+    *)
+      want=test/bristol/full.txt
+      build/langc bristol "test/tfhe/$name.lang" >"$tmp/br.out" 2>"$tmp/br.err" || status=$?
+      ;;
+  esac
+  if [ "$status" -ne 0 ] || [ -s "$tmp/br.err" ]; then
+    echo "FAIL bristol row $name: exit $status $(head -n 1 "$tmp/br.err" | cut -c1-120)"
+    fail=$((fail + 1))
+  elif ! cmp -s "$want" "$tmp/br.out"; then
+    echo "FAIL bristol row $name: the text is not $want: $(cmp "$want" "$tmp/br.out" 2>&1 | cut -c1-120)"
+    fail=$((fail + 1))
+  fi
+done
+[ "$brows" -eq 4 ] || { echo "FAIL bristol rows: $brows rows, want 4"; fail=$((fail + 1)); }
+echo "bristol rows: $brows checked"
+brefs=0
+for src in $(printf '%s\n' test/bristol/refuse/*.lang | LC_ALL=C sort); do
+  brefs=$((brefs + 1))
+  name=$(basename "$src" .lang)
+  status=0
+  build/langc bristol "$src" >"$tmp/brf.out" 2>"$tmp/brf.err" || status=$?
+  first=$(head -n 1 "$tmp/brf.err")
+  case "$status:$(test -s "$tmp/brf.out" && echo nonempty || echo empty):$first" in
+    '1:empty:langc: REFUSE_DIV: '*) ;;
+    *) echo "FAIL bristol refusal $name: exit $status $(wc -c <"$tmp/brf.out") bytes: $first"; fail=$((fail + 1)) ;;
+  esac
+done
+[ "$brefs" -eq 1 ] || { echo "FAIL bristol refusals: $brefs rows, want 1"; fail=$((fail + 1)); }
+echo "bristol refusals: $brefs checked"
+status=0
+build/langc bristol test/tfhe/small.lang --amt 4 --ht 3 >&- 2>"$tmp/bio.err" || status=$?
+first=$(head -n 1 "$tmp/bio.err")
+case "$status:$first" in
+  '2:langc: IO: '*) ;;
+  *) echo "FAIL bristol io: exit $status: $first"; fail=$((fail + 1)) ;;
+esac
+echo "bristol io: 1 checked"
+bsims=0
+for want in $(printf '%s\n' test/bristol/*.txt | LC_ALL=C sort); do
+  bsims=$((bsims + 1))
+  name=$(basename "$want" .txt)
+  case "$name" in
+    tiny) expect='sim cross: amt 1 ht 1 wires 35 gates 29 and 15 xor 12 inv 2 vectors 64 all' ;;
+    small) expect='sim cross: amt 4 ht 3 wires 446 gates 425 and 159 xor 264 inv 2 vectors 2097152 all' ;;
+    *) expect='sim cross: amt 64 ht 32 wires 73823 gates 73535 and 24676 xor 48857 inv 2 vectors 1099 fixed' ;;
+  esac
+  status=0
+  build/bristoltool sim "$want" >"$tmp/bsim.out" 2>"$tmp/bsim.err" || status=$?
+  got=$(cat "$tmp/bsim.out")
+  n1=$(wc -l <"$tmp/bsim.out" | tr -d ' ')
+  if [ "$status" -ne 0 ] || [ -s "$tmp/bsim.err" ] || [ "$n1" -ne 1 ] || [ "$got" != "$expect" ]; then
+    echo "FAIL bristol sim $name: exit $status ($n1 lines) want [$expect] got [$got] $(head -n 1 "$tmp/bsim.err" | cut -c1-120)"
+    fail=$((fail + 1))
+  fi
+done
+[ "$bsims" -eq 3 ] || { echo "FAIL bristol sim: $bsims rows, want 3"; fail=$((fail + 1)); }
+echo "bristol sim: $bsims checked"
+bbad=0
+for src in $(printf '%s\n' test/bristol/bad/*.txt | LC_ALL=C sort); do
+  bbad=$((bbad + 1))
+  name=$(basename "$src" .txt)
+  case "$name" in
+    eqw-op) expect='line 34: the operation is not XOR or AND with 2 inputs, or INV with 1 input' ;;
+    forward-wire) expect='line 13: an input of a gate is not below its output wire' ;;
+    gate-count) expect='line 2: the wire count of line 1 is not the input count plus the gate count' ;;
+    output-not-last) expect='wire 31 is not read' ;;
+    trailing-space) expect='line 2: the line does not end after its last field' ;;
+    *) expect='the gate has no reason line for this file' ;;
+  esac
+  status=0
+  build/bristoltool sim "$src" >"$tmp/bbad.out" 2>"$tmp/bbad.err" || status=$?
+  first=$(head -n 1 "$tmp/bbad.err")
+  case "$status:$(test -s "$tmp/bbad.out" && echo nonempty || echo empty):$first" in
+    "1:empty:bristoltool: $src: $expect") ;;
+    *) echo "FAIL bristol tool reject $name: exit $status $(wc -c <"$tmp/bbad.out") bytes: want [$expect] got [$first]"; fail=$((fail + 1)) ;;
+  esac
+done
+[ "$bbad" -eq 5 ] || { echo "FAIL bristol tool rejects: $bbad rows, want 5"; fail=$((fail + 1)); }
+echo "bristol tool rejects: $bbad checked"
+: >"$tmp/bg-got.txt"
+bg=0
+for name in parLt parGt parTie parGtOne parLtOne parSwapYes parSwapNo parHcNo parSNo parSYes; do
+  bg=$((bg + 1))
+  status=0
+  build/langc --kit eval test/tfhe/parity.lang "$name" >"$tmp/bg-one.out" 2>"$tmp/bg-eval.err" || status=$?
+  cat "$tmp/bg-one.out" >>"$tmp/bg-got.txt"
+  n1=$(wc -l <"$tmp/bg-one.out" | tr -d ' ')
+  if [ "$status" -ne 0 ] || [ -s "$tmp/bg-eval.err" ] || [ "$n1" -ne 1 ]; then
+    echo "FAIL bristol guest parity $name: exit $status ($n1 lines) $(head -n 1 "$tmp/bg-eval.err" | cut -c1-120)"
+    fail=$((fail + 1))
+  fi
+done
+for name in small full; do
+  status=0
+  build/bristoltool guest "test/bristol/$name.txt" >"$tmp/bg-want.txt" 2>"$tmp/bg-tool.err" || status=$?
+  bglines=$(wc -l <"$tmp/bg-want.txt" | tr -d ' ')
+  if [ "$status" -ne 0 ] || [ -s "$tmp/bg-tool.err" ] || [ "$bglines" -ne 10 ]; then
+    echo "FAIL bristol guest parity $name: bristoltool exit $status ($bglines lines) $(head -n 1 "$tmp/bg-tool.err" | cut -c1-120)"
+    fail=$((fail + 1))
+  elif ! cmp -s "$tmp/bg-want.txt" "$tmp/bg-got.txt"; then
+    echo "FAIL bristol guest parity $name: the output is not build/bristoltool guest test/bristol/$name.txt"
+    fail=$((fail + 1))
+  fi
+done
+[ "$bg" -eq 10 ] || { echo "FAIL bristol guest parity: $bg rows, want 10"; fail=$((fail + 1)); }
+echo "bristol guest parity: $bg checked"
+
 status=0
 build/langc 2>/dev/null || status=$?
 [ "$status" -eq 2 ] || { echo "FAIL usage: want exit 2, got $status"; fail=$((fail + 1)); }
@@ -1252,6 +1387,24 @@ build/langc tfhe test/tfhe/small.lang --ht 33 >/dev/null 2>&1 || status=$?
 status=0
 build/langc tfhe test/tfhe/small.lang --unknown >/dev/null 2>&1 || status=$?
 [ "$status" -eq 2 ] || { echo "FAIL usage tfhe unknown: want exit 2, got $status"; fail=$((fail + 1)); }
+status=0
+build/langc bristol >/dev/null 2>&1 || status=$?
+[ "$status" -eq 2 ] || { echo "FAIL usage bristol: want exit 2, got $status"; fail=$((fail + 1)); }
+status=0
+build/langc bristol test/tfhe/small.lang --amt 0 >/dev/null 2>&1 || status=$?
+[ "$status" -eq 2 ] || { echo "FAIL usage bristol --amt 0: want exit 2, got $status"; fail=$((fail + 1)); }
+status=0
+build/langc bristol test/tfhe/small.lang --amt 65 >/dev/null 2>&1 || status=$?
+[ "$status" -eq 2 ] || { echo "FAIL usage bristol --amt 65: want exit 2, got $status"; fail=$((fail + 1)); }
+status=0
+build/langc bristol test/tfhe/small.lang --ht 0 >/dev/null 2>&1 || status=$?
+[ "$status" -eq 2 ] || { echo "FAIL usage bristol --ht 0: want exit 2, got $status"; fail=$((fail + 1)); }
+status=0
+build/langc bristol test/tfhe/small.lang --ht 33 >/dev/null 2>&1 || status=$?
+[ "$status" -eq 2 ] || { echo "FAIL usage bristol --ht 33: want exit 2, got $status"; fail=$((fail + 1)); }
+status=0
+build/langc bristol test/tfhe/small.lang --unknown >/dev/null 2>&1 || status=$?
+[ "$status" -eq 2 ] || { echo "FAIL usage bristol unknown: want exit 2, got $status"; fail=$((fail + 1)); }
 status=0
 build/langc check "$tmp/missing.lang" 2>/dev/null || status=$?
 [ "$status" -eq 2 ] || { echo "FAIL missing file: want exit 2, got $status"; fail=$((fail + 1)); }

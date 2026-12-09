@@ -10,9 +10,10 @@ host.
 Status: kernel, crypto prelude, T1 Wasm target (`domain/t1.lang`),
 replay host (`build/barterd`), T5 JSON reports (`langc [--kit] report`
 and `barterd replay --json`), T2 Noir relation export
-(`langc [--kit] noir` and `noir/`), and T3 TFHE Boolean circuit export
-(`langc [--kit] tfhe` and `build/tfhetool`) are in place. The plan is
-`docs/PLAN.md`.
+(`langc [--kit] noir` and `noir/`), T3 TFHE Boolean circuit export
+(`langc [--kit] tfhe` and `build/tfhetool`), and T4 Bristol Fashion
+circuit export (`langc [--kit] bristol` and `build/bristoltool`) are in
+place. The plan is `docs/PLAN.md`.
 
 ## When to reach for barter-lang (DRAFT)
 
@@ -59,6 +60,11 @@ S20 makes this table final.
   (`langc [--kit] tfhe`), the RFC 8785 JSON Lines fixtures, the
   `REFUSE_DEPTH` refusal fixture, and the independent C simulator and
   guest-parity tool (`build/tfhetool`).
+- `docs/BRISTOL-CIRCUIT.md`, `src/front/bristol.{h,c}`, `test/bristol/`
+  and `test/bristoltool.c`: the T4 Bristol Fashion circuit exporter
+  (`langc [--kit] bristol`), the strict Bristol Fashion goldens, the
+  refusal fixture, the 5 malformed circuit files, and the independent C
+  simulator and guest-parity tool (`build/bristoltool`).
 
 ## License
 

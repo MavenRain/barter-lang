@@ -1184,3 +1184,54 @@ at or below 1549.5 MiB physical RSS):
   `build/tfhetool sim` (wall 18.29 s, peak 1548.1 MiB phys). Extra simulator
   mutant `s3n` (recount charges `NOT` 1) is equivalent on the three goldens
   for the same reason (wall 15.43 s, peak 1549.0 MiB phys).
+
+## T4 Bristol Fashion circuit export
+
+`langc [--kit] bristol PROG [--amt A] [--ht H]` (`src/front/bristol.{h,c}`,
+documented in `docs/BRISTOL-CIRCUIT.md`) exports the `cross` circuit
+(`decayTest`: `wl * so + hc * m + s * so <= wl * o + hc * so + s * m`) as
+strict Bristol Fashion text with zero external MPC tools, no new refusal
+code, and zero edits to `domain/domain.lang`, `t1.wasm`, `src/barterd/`,
+`noir/`, `src/front/tfhe.{h,c}`, `test/tfhetool.c`, `test/tfhe/`, or
+`src/front/codes.c`.
+
+Measured counts, equal to the formulas derived before the build (AND bound
+`Band(A, H) = 12 * A * H - A + 5 * H + 4`):
+
+| `A / H` | Wires | Gates | AND | XOR | INV | Bytes |
+|---|---|---|---|---|---|---|
+| `1 / 1` | 35 | 29 | 15 | 12 | 2 | 488 |
+| `4 / 3` | 446 | 425 | 159 | 264 | 2 | 8110 |
+| `64 / 32` | 73823 | 73535 | 24676 | 48857 | 2 | 1830391 |
+
+- Exporter checks: the usage text had zero test pins before the edit;
+  `make check-clang` is clean with the new command in all three exhaustive
+  switches; two builds give the same bytes at `64 / 32`; `gov.lang` and
+  `none.lang` give the same bytes as `small.lang` at the defaults (program
+  independence); a check-refused program exits 1 with 0 stdout bytes;
+  closed stdout exits 2 with
+  `langc: IO: -: cannot write the Bristol circuit`; 6 usage cases exit 2.
+- Width sweep (one time, not a gate row): all 2048 `(A, H)` pairs in
+  `1..64 x 1..32` pass `build/bristoltool sim` (`2048 / 2048`): AND equal
+  to the bound at the 1953 interior pairs and at or below the bound at the
+  95 edge pairs, zero dead wires, 21 pairs exhaustive and 2027 pairs with
+  the fixed vector set. Wall 38.09 s, peak 7.1 MiB phys.
+- Tool independence: `test/bristoltool.c` includes 4 C library headers
+  only, uses no `__int128`, and its Makefile rule lists no `src/` file.
+- Fixtures: 9 files in `test/bristol/`: 3 goldens (`tiny.txt`,
+  `small.txt`, `full.txt`), 1 refusal program (`refuse/read-amount.lang`,
+  `REFUSE_DIV` with kernel code `REFUSE_READ`), and 5 files in `bad/`, each
+  `tiny.txt` with one defect and one exact reason pin.
+- Gate rows: 6 summary lines (`bristol rows: 4 checked`,
+  `bristol refusals: 1 checked`, `bristol io: 1 checked`,
+  `bristol sim: 3 checked`, `bristol tool rejects: 5 checked`,
+  `bristol guest parity: 10 checked`) and 6 usage rows.
+- Mutation campaign on a scratch copy: the clean control had 0 failures and
+  16 of 16 mutants were killed (7 exporter circuit mutants, 3 driver and
+  limit mutants, 6 tool mutants), peak 1567.4 MiB phys. The 7 exporter
+  circuit mutants fail `bristol rows`; in addition the unchanged
+  `build/bristoltool sim` exits 1 on the output of each of them at `4 / 3`
+  and `64 / 32` (and at `1 / 1` for 5 of them), and the unchanged
+  `build/bristoltool guest` exits 1 for 3 of them.
+- Size and cost at `64 / 32`: 1830391 bytes, about 1.1 s wall and a peak of
+  about 1566 MiB physical memory.
