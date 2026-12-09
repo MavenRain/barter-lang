@@ -23,12 +23,25 @@ const readWords = (dv, byteOff, count) => {
 // - `out:N` reads N u64 words at byte 0 on status 0.
 // - `err:E` reads E u64 words at byte 0 on status 2 (Verdict reason, Q-S9a-1).
 // - `mem:B:N` reads N u64 words at byte B on status 0.
+// - `wide:B:M` (S14b1, Q-S14b-16 (a)) reads the wide-out region at byte B on
+//   status 0: a count word K, then K u64 words from byte B + 8. It prints K
+//   and the K words. M is the bound of K (the wide words of `langc abi`
+//   less the count word). K > M or a region outside memory is an error.
+const WIDE_WORDS_MAX = 131072;
+const readWide = (dv, at, max) => {
+  if (at + 8 > dv.byteLength) throw new Error(`wide:${at}:${max}: the count word is outside memory`);
+  const count = dv.getBigUint64(at, true);
+  if (count > BigInt(max)) throw new Error(`wide:${at}:${max}: count ${count} is above the bound`);
+  if (at + 8 * (1 + Number(count)) > dv.byteLength) throw new Error(`wide:${at}:${max}: count ${count} is outside memory`);
+  return [count, ...readWords(dv, at + 8, Number(count))];
+};
 const call = ([entry, ...words]) => {
   const fn = instance.exports[entry];
   if (typeof fn !== "function") throw new Error(`no exported entry '${entry}'`);
   try {
     const writes = [];
     const mems = [];
+    const wides = [];
     const argv = [];
     let outCount = 0;
     let errCount = 0;
@@ -47,6 +60,11 @@ const call = ([entry, ...words]) => {
       } else if (/^mem:\d+:\d+$/.test(w)) {
         const [, at, n] = w.split(":");
         mems.push([Number(at), Number(n)]);
+        host = true;
+      } else if (/^wide:\d+:\d+$/.test(w)) {
+        const [, at, max] = w.split(":");
+        if (Number(at) % 8 !== 0 || Number(max) > WIDE_WORDS_MAX) throw new Error(`bad token '${w}'`);
+        wides.push([Number(at), Number(max)]);
         host = true;
       } else {
         argv.push(BigInt(w.replace(/w$/, "")));
@@ -67,6 +85,7 @@ const call = ([entry, ...words]) => {
     if (status === 0n) {
       if (outCount > 0) extra.push(...readWords(dv, 0, outCount));
       for (const [at, n] of mems) extra.push(...readWords(dv, at, n));
+      for (const [at, max] of wides) extra.push(...readWide(dv, at, max));
     } else if (status === 2n && errCount > 0) {
       extra.push(...readWords(dv, 0, errCount));
     }

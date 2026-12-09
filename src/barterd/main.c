@@ -28,7 +28,9 @@ enum {
   EXIT_REFUSE = 1,
   EXIT_USAGE = 2,
   EXIT_HALT = 3,
-  READ_WORDS_MAX = 65536u
+  READ_WORDS_MAX = 65536u,
+  /* S14b1 (Q-S14b-16 (a)): the largest M of a wide:B:M token. */
+  WIDE_WORDS_MAX = 131072u
 };
 
 static uint64_t clock_us(void) {
@@ -102,7 +104,8 @@ typedef struct {
 
 typedef struct {
   uint64_t off;
-  size_t count;
+  size_t count; /* mem:B:N: N words. wide:B:M: the bound M of the count word */
+  int wide;
 } MemRead;
 
 static void free_writes(AtWrite *writes, size_t n) {
@@ -152,8 +155,9 @@ static int parse_at_tok(const char *tok, AtWrite *aw, char *eb, size_t ec) {
   return 1;
 }
 
-static int parse_mem_tok(const char *tok, MemRead *mr) {
-  const char *p = tok + 4, *colon = strchr(p, ':');
+/* Parses mem:B:N (skip 4) or wide:B:M (skip 5, B is a multiple of 8). */
+static int parse_mem_tok(const char *tok, size_t skip, uint64_t max, int wide, MemRead *mr) {
+  const char *p = tok + skip, *colon = strchr(p, ':');
   char tmp[64];
   size_t olen;
   uint64_t off = 0u, cnt = 0u;
@@ -163,9 +167,11 @@ static int parse_mem_tok(const char *tok, MemRead *mr) {
   memcpy(tmp, p, olen);
   tmp[olen] = '\0';
   if (!parse_u64_tok(tmp, 0, &off)) return 0;
-  if (!parse_u64_tok(colon + 1, 0, &cnt) || cnt > READ_WORDS_MAX) return 0;
+  if (!parse_u64_tok(colon + 1, 0, &cnt) || cnt > max) return 0;
+  if (wide && off % 8u != 0u) return 0;
   mr->off = off;
   mr->count = (size_t)cnt;
+  mr->wide = wide;
   return 1;
 }
 
@@ -185,6 +191,25 @@ static int print_mem_words(const WasmInstance *inst, uint64_t off, size_t count)
   for (k = 0u; k < count; k++) printf(" %llu", (unsigned long long)buf[k]);
   free(buf);
   return EXIT_OK;
+}
+
+/* S14b1 (Q-S14b-16 (a)): the wide-out region at byte off is a count word K,
+   then K words. It prints K and the K words (one read, so the bounds check
+   is for the full K + 1 words). K above max is an error, as is a region
+   outside memory. The host does not interpret the words (D-4). */
+static int print_wide_words(const WasmInstance *inst, uint64_t off, size_t max) {
+  uint64_t count = 0u;
+  WasmErr err = wasm_mem_read_u64s(inst, off, &count, 1u);
+  if (err != WASM_OK) {
+    fprintf(stderr, "\nbarterd: wide: count read failed: %s\n", wasm_err_str(err));
+    return EXIT_HALT;
+  }
+  if (count > (uint64_t)max) {
+    fprintf(stderr, "\nbarterd: wide: count %llu is above the bound %llu\n", (unsigned long long)count,
+            (unsigned long long)max);
+    return EXIT_HALT;
+  }
+  return print_mem_words(inst, off, (size_t)count + 1u);
 }
 
 static int run_one_call(WasmModule *m, WasmInstance *inst, char **toks, size_t ntok,
@@ -254,10 +279,11 @@ static int run_one_call(WasmModule *m, WasmInstance *inst, char **toks, size_t n
         return EXIT_USAGE;
       }
       host = 1;
-    } else if (strncmp(toks[i], "mem:", 4u) == 0) {
+    } else if (strncmp(toks[i], "mem:", 4u) == 0 || strncmp(toks[i], "wide:", 5u) == 0) {
       MemRead mr;
-      if (!parse_mem_tok(toks[i], &mr)) {
-        fprintf(stderr, "barterd: bad mem: token '%s'\n", toks[i]);
+      int wide = toks[i][0] == 'w';
+      if (!parse_mem_tok(toks[i], wide ? 5u : 4u, wide ? WIDE_WORDS_MAX : READ_WORDS_MAX, wide, &mr)) {
+        fprintf(stderr, "barterd: bad %s token '%s'\n", wide ? "wide:" : "mem:", toks[i]);
         free_writes(writes, nw);
         free(mems);
         return EXIT_USAGE;
@@ -343,7 +369,17 @@ static int run_one_call(WasmModule *m, WasmInstance *inst, char **toks, size_t n
     if (res == 0u) {
       if ((rrc = print_mem_words(inst, 0u, (size_t)out_n)) != EXIT_OK) { free(mems); return rrc; }
       for (i = 0u; i < nm; i++) {
-        if ((rrc = print_mem_words(inst, mems[i].off, mems[i].count)) != EXIT_OK) { free(mems); return rrc; }
+        if (!mems[i].wide && (rrc = print_mem_words(inst, mems[i].off, mems[i].count)) != EXIT_OK) {
+          free(mems);
+          return rrc;
+        }
+      }
+      /* The wide: regions come after all the mem: words (as run-wasm.mjs). */
+      for (i = 0u; i < nm; i++) {
+        if (mems[i].wide && (rrc = print_wide_words(inst, mems[i].off, mems[i].count)) != EXIT_OK) {
+          free(mems);
+          return rrc;
+        }
       }
     } else if (res == 2u && err_n > 0u) {
       if ((rrc = print_mem_words(inst, 0u, (size_t)err_n)) != EXIT_OK) { free(mems); return rrc; }

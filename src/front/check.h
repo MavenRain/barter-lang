@@ -32,6 +32,13 @@ typedef struct {
   int result_status2; /* Sum Unit R (R != Unit): inl -> status 2, 0 out words */
   int result_verdict; /* Verdict A: reject why -> status 2, out 0 = why */
   uint32_t err_words; /* 1 for Verdict A, else 0 */
+  /* S14b1 (Q-S14b-13 (a)): wide-out result. wide_words is 0 with no wide
+     list, else 1 + B for the bounded Word list family wide_family.
+     wide_field is UINT32_MAX for a bare list result (out word 0 = count),
+     else the index of the trailing list field of the 1-ctor record. */
+  uint32_t wide_words;
+  uint32_t wide_family;
+  uint32_t wide_field;
 } Entry;
 
 /* Checks the domain declarations, then the program, into M. Returns 1, or 0

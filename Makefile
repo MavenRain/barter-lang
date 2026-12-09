@@ -93,6 +93,10 @@ build/pairinggen: gen/pairing.c $(CRYPTO) $(HEADERS)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o build/pairinggen gen/pairing.c $(CRYPTO)
 
+# S14b1 (Q-S14b-4 (a)): the WRK party module with wide-out entries.
+build/wrk.wasm: build/langc domain/wrk.lang
+	build/langc --kit build domain/wrk.lang -o build/wrk.wasm
+
 check-clang: build/domain.c
 	$(CC) $(CLANG_FLAGS) $(SRC) build/domain.c
 	$(CC) $(CLANG_FLAGS) $(FRONT_TOOL)

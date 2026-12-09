@@ -161,6 +161,13 @@ typedef struct {
   uint64_t heap_base;
   uint32_t slot_words;
   uint32_t err_words;
+  /* S14b1 (Q-S14b-5 (a), Q-S14b-13 (a)): wide-out region. wide_words is 0
+     for an entry with no wide list in its result; then wide_base is 0. Else
+     wide_words is 1 + B (a count word, then B element words), wide_base is
+     IR_HOST_HEAP_BASE + 8 * slot_words, and heap_base is
+     IR_HOST_HEAP_BASE + 8 * (slot_words + wide_words). */
+  uint32_t wide_words;
+  uint64_t wide_base;
 } IrFunc;
 
 /* S9b (Q-S9b-3 (a)): a helper is a module function that is not exported.

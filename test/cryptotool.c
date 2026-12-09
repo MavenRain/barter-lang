@@ -4112,6 +4112,280 @@ static int noirguest_data(void) {
   return ferror(stdout) ? 1 : 0;
 }
 
+/* The WRK base rows (S14b1 U4, Q-S14b-3 (a)): the rows of
+   test/crypto/wrk.lang. This section does not use the method of the guest
+   code. The transpose is the loop on each entry: the entry (r, c) is the bit
+   c of the word r. The product in GF(2^128) is the shift and xor loop on the
+   128 bits with the constant 0x87 (X^128 = X^7 + X^2 + X + 1; the bit i of a
+   block is the coefficient of X^i, the low bit first). The ChaCha20 block is
+   cc_block, which has the known answers of the RFC. A digest is the fold of
+   wk_fn from 0x811c9dc5. */
+static uint32_t wk_fn(uint32_t d, uint32_t w) { return (d ^ w) * 0x01000193u; }
+
+static uint32_t wk_dig(const uint32_t *w, size_t n) {
+  uint32_t d = 0x811c9dc5u;
+  size_t i;
+  for (i = 0u; i < n; i++)
+    d = wk_fn(d, w[i]);
+  return d;
+}
+
+/* Print the row NAME: the N words of ARGS, the result R. */
+static void wk_put_row(const char *name, const uint32_t *args, size_t n, uint32_t r) {
+  size_t i;
+  printf("test/crypto/wrk %s", name);
+  for (i = 0u; i < n; i++)
+    put_word(args[i]);
+  printf(" =>");
+  put_word(r);
+  putchar('\n');
+}
+
+/* wkHash: ARGS is the 4 words of k1, the 4 words of k2, then g and j. The
+   key is (k1, k2), the counter is g, the nonce is (j, 0, 0); OUT is the
+   words 0 to 3 of the block. */
+static void wk_hash(const uint32_t *args, uint32_t *out) {
+  uint32_t nonce[3] = {0u, 0u, 0u};
+  uint32_t blk[16];
+  nonce[0] = args[9];
+  cc_block(args, args[8], nonce, blk);
+  memcpy(out, blk, 4u * sizeof blk[0]);
+}
+
+static void wk_hash_rows(const uint32_t *args) {
+  uint32_t h[4];
+  wk_hash(args, h);
+  wk_put_row("wkHd", args, 10u, wk_dig(h, 4u));
+  wk_put_row("wkH0", args, 10u, h[0]);
+  wk_put_row("wkH3", args, 10u, h[3]);
+}
+
+/* The rows of wkHash on ARGS, which must not give the block H. */
+static void wk_hash_differs(const uint32_t *args, const uint32_t *h, unsigned *bad) {
+  uint32_t g[4];
+  wk_hash(args, g);
+  if (memcmp(g, h, sizeof g) == 0)
+    (*bad)++;
+  wk_hash_rows(args);
+}
+
+/* sdStream and sdBlk0 to sdBlk3: ARGS is the 8 seed words, the tag, then
+   the first block index. The stream has 3 blocks. */
+static void wk_stream_rows(const uint32_t *args) {
+  uint32_t nonce[3] = {0u, 0u, 0u};
+  uint32_t s[48];
+  uint32_t d = 0x811c9dc5u;
+  size_t i;
+  nonce[0] = args[8];
+  for (i = 0u; i < 3u; i++)
+    cc_block(args, args[9] + (uint32_t)i, nonce, s + 16u * i);
+  for (i = 48u; i > 0u; i--)
+    d = wk_fn(d, s[i - 1u]);
+  wk_put_row("sdSd", args, 10u, d);
+  wk_put_row("sdSn", args, 10u, 48u);
+  d = wk_dig(s, 4u);
+  for (i = 1u; i < 4u; i++)
+    d = wk_fn(d, wk_dig(s + 4u * i, 4u));
+  wk_put_row("sdBd", args, 10u, d);
+}
+
+static void wk_transpose(const uint32_t *in, uint32_t *out) {
+  unsigned r;
+  unsigned c;
+  for (r = 0u; r < 32u; r++) {
+    out[r] = 0u;
+    for (c = 0u; c < 32u; c++)
+      out[r] |= ((in[c] >> r) & 1u) << c;
+  }
+}
+
+static void wk_tr_rows(const uint32_t *m) {
+  uint32_t t[32];
+  wk_transpose(m, t);
+  wk_put_row("wkTd", m, 32u, wk_dig(t, 32u));
+  wk_put_row("wkT31", m, 32u, t[31]);
+  wk_put_row("wkTi", m, 32u, wk_dig(m, 32u));
+}
+
+/* R = A * B in GF(2^128). R is not A and not B. */
+static void wk_gf_mul(const uint32_t *a, const uint32_t *b, uint32_t *r) {
+  uint32_t v[4];
+  uint32_t carry;
+  unsigned i;
+  unsigned k;
+  memcpy(v, a, sizeof v);
+  memset(r, 0, 4u * sizeof r[0]);
+  for (i = 0u; i < 128u; i++) {
+    if (((b[i / 32u] >> (i % 32u)) & 1u) != 0u)
+      for (k = 0u; k < 4u; k++)
+        r[k] ^= v[k];
+    carry = v[3] >> 31;
+    for (k = 3u; k > 0u; k--)
+      v[k] = (v[k] << 1) | (v[k - 1u] >> 31);
+    v[0] = (v[0] << 1) ^ (carry != 0u ? 0x87u : 0u);
+  }
+}
+
+/* The rows of A * B. WANT is the known product, or a null pointer. The
+   result of wkGc is the digest of A * B xor B * A. */
+static void wk_gf_rows(const uint32_t *a, const uint32_t *b, const uint32_t *want, unsigned *bad) {
+  uint32_t ab[8];
+  uint32_t r[4];
+  uint32_t z[4];
+  size_t i;
+  memcpy(ab, a, 4u * sizeof ab[0]);
+  memcpy(ab + 4, b, 4u * sizeof ab[0]);
+  wk_gf_mul(a, b, r);
+  wk_gf_mul(b, a, z);
+  for (i = 0u; i < 4u; i++)
+    z[i] ^= r[i];
+  if ((z[0] | z[1] | z[2] | z[3]) != 0u || (want != NULL && memcmp(r, want, sizeof r) != 0))
+    (*bad)++;
+  wk_put_row("wkGd", ab, 8u, wk_dig(r, 4u));
+  wk_put_row("wkG0", ab, 8u, r[0]);
+  wk_put_row("wkGc", ab, 8u, wk_dig(z, 4u));
+}
+
+/* The law rows of the blocks a, b and c of ABC: wkGs is the digest of
+   a * (b + c) + a * b + a * c, wkGa is the digest of (a * b) * c + a * (b * c). */
+static void wk_gf3_rows(const uint32_t *abc, unsigned *bad) {
+  const uint32_t *a = abc;
+  const uint32_t *b = abc + 4;
+  const uint32_t *c = abc + 8;
+  uint32_t s[4];
+  uint32_t x[4];
+  uint32_t y[4];
+  uint32_t z[4];
+  size_t i;
+  for (i = 0u; i < 4u; i++)
+    s[i] = b[i] ^ c[i];
+  wk_gf_mul(a, s, z);
+  wk_gf_mul(a, b, x);
+  wk_gf_mul(a, c, y);
+  for (i = 0u; i < 4u; i++)
+    z[i] ^= x[i] ^ y[i];
+  if ((z[0] | z[1] | z[2] | z[3]) != 0u)
+    (*bad)++;
+  wk_put_row("wkGs", abc, 12u, wk_dig(z, 4u));
+  wk_gf_mul(x, c, z);
+  wk_gf_mul(b, c, s);
+  wk_gf_mul(a, s, y);
+  for (i = 0u; i < 4u; i++)
+    z[i] ^= y[i];
+  if ((z[0] | z[1] | z[2] | z[3]) != 0u)
+    (*bad)++;
+  wk_put_row("wkGa", abc, 12u, wk_dig(z, 4u));
+}
+
+/* The rows of test/crypto/wrk.lang: the known answers, the edge rows, then
+   the rows from the generator. */
+static void wrk_rows(Rng *rng, unsigned *bad) {
+  static const uint32_t HK[10] = {
+      0x03020100u, 0x07060504u, 0x0b0a0908u, 0x0f0e0d0cu, 0x13121110u,
+      0x17161514u, 0x1b1a1918u, 0x1f1e1d1cu, 0x00000007u, 0x00000002u,
+  };
+  static const unsigned CORNER[4][2] = {{0u, 0u}, {0u, 31u}, {31u, 0u}, {31u, 31u}};
+  static const uint32_t GF_ZERO[4] = {0u, 0u, 0u, 0u};
+  static const uint32_t GF_ONE[4] = {1u, 0u, 0u, 0u};
+  static const uint32_t GF_X[4] = {2u, 0u, 0u, 0u};
+  static const uint32_t GF_X127[4] = {0u, 0u, 0u, 0x80000000u};
+  static const uint32_t GF_X128[4] = {0x87u, 0u, 0u, 0u};
+  static const uint32_t GF_ONES[4] = {0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu};
+  uint32_t a[32];
+  uint32_t t[32];
+  uint32_t h[4];
+  size_t i;
+  size_t n;
+  /* wkHash: the key 0, one key, g + 1, j + 1, g and j exchanged, k1 and k2
+     exchanged, then 4 from the generator. */
+  memset(a, 0, sizeof a);
+  wk_hash_rows(a);
+  memcpy(a, HK, sizeof HK);
+  wk_hash(a, h);
+  wk_hash_rows(a);
+  a[8] ^= 1u;
+  wk_hash_differs(a, h, bad);
+  a[8] ^= 1u;
+  a[9] ^= 1u;
+  wk_hash_differs(a, h, bad);
+  a[8] = HK[9];
+  a[9] = HK[8];
+  wk_hash_differs(a, h, bad);
+  memcpy(a, HK + 4, 4u * sizeof a[0]);
+  memcpy(a + 4, HK, 4u * sizeof a[0]);
+  a[8] = HK[8];
+  a[9] = HK[9];
+  wk_hash_differs(a, h, bad);
+  for (n = 0u; n < 4u; n++) {
+    for (i = 0u; i < 10u; i++)
+      a[i] = next32(rng);
+    wk_hash_rows(a);
+  }
+  /* The stream: the seed 0, one seed, the block index that wraps, then 2
+     from the generator. */
+  memset(a, 0, sizeof a);
+  wk_stream_rows(a);
+  memcpy(a, HK, sizeof HK);
+  wk_stream_rows(a);
+  a[9] = 0xffffffffu;
+  wk_stream_rows(a);
+  for (n = 0u; n < 2u; n++) {
+    for (i = 0u; i < 10u; i++)
+      a[i] = next32(rng);
+    wk_stream_rows(a);
+  }
+  /* The transpose: the two diagonals (each one is its own transpose), the
+     4 corners, the row 0 of ones, then 3 from the generator. */
+  for (i = 0u; i < 32u; i++)
+    a[i] = (uint32_t)1u << i;
+  wk_transpose(a, t);
+  if (memcmp(a, t, sizeof a) != 0)
+    (*bad)++;
+  wk_tr_rows(a);
+  for (i = 0u; i < 32u; i++)
+    a[i] = (uint32_t)1u << (31u - i);
+  wk_transpose(a, t);
+  if (memcmp(a, t, sizeof a) != 0)
+    (*bad)++;
+  wk_tr_rows(a);
+  for (n = 0u; n < 4u; n++) {
+    memset(a, 0, sizeof a);
+    a[CORNER[n][0]] = (uint32_t)1u << CORNER[n][1];
+    wk_transpose(a, t);
+    if (t[CORNER[n][1]] != (uint32_t)1u << CORNER[n][0])
+      (*bad)++;
+    wk_tr_rows(a);
+  }
+  memset(a, 0, sizeof a);
+  a[0] = 0xffffffffu;
+  wk_tr_rows(a);
+  for (n = 0u; n < 3u; n++) {
+    for (i = 0u; i < 32u; i++)
+      a[i] = next32(rng);
+    wk_tr_rows(a);
+  }
+  /* The product: 0 * a, 1 * a, X * X^127 = X^7 + X^2 + X + 1, the block of
+     ones two times, X^127 two times, 5 pairs and 3 law rows from the
+     generator. */
+  for (i = 0u; i < 12u; i++)
+    a[i] = next32(rng);
+  wk_gf_rows(GF_ZERO, a, GF_ZERO, bad);
+  wk_gf_rows(GF_ONE, a, a, bad);
+  wk_gf_rows(GF_X, GF_X127, GF_X128, bad);
+  wk_gf_rows(GF_ONES, GF_ONES, NULL, bad);
+  wk_gf_rows(GF_X127, GF_X127, NULL, bad);
+  for (n = 0u; n < 5u; n++) {
+    for (i = 0u; i < 8u; i++)
+      a[i] = next32(rng);
+    wk_gf_rows(a, a + 4, NULL, bad);
+  }
+  for (n = 0u; n < 3u; n++) {
+    for (i = 0u; i < 12u; i++)
+      a[i] = next32(rng);
+    wk_gf3_rows(a, bad);
+  }
+}
+
 int main(int argc, char **argv) {
   Rng rng = {0x5338676176656c31ULL};
   const Field fr = {"fr", &BN254_FR};
@@ -4147,6 +4421,7 @@ int main(int argc, char **argv) {
   hk_rows();
   chacha_rows(&rng, &bad);
   att_rows(&bad);
+  wrk_rows(&rng, &bad);
   if (bad != 0u) {
     fprintf(stderr, "cryptotool: %u rows of the C oracle are wrong\n", bad);
     return 1;

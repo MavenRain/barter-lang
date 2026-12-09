@@ -210,8 +210,8 @@ while IFS= read -r line; do
   esac
 done <"$tmp/crypto.txt"
 echo "crypto oracle: $crypto rows, $cryptobad mismatches"
-# The crypto row count (S8c2 u10, S8d + 34 ChaCha20 + 9 MPC + 7 S13b bind rows): a lost row or a new row is a FAIL.
-[ "$crypto" = "1001" ] || { echo "FAIL crypto rows: want 1001, got $crypto"; fail=$((fail + 1)); }
+# The crypto row count (S8c2 u10, S8d + 34 ChaCha20 + 9 MPC + 7 S13b bind rows, S14b1 + 111 WRK base rows): a lost row or a new row is a FAIL.
+[ "$crypto" = "1112" ] || { echo "FAIL crypto rows: want 1112, got $crypto"; fail=$((fail + 1)); }
 
 # The fuel row of the pairing rows (S8c u4): prPccFuel has 57 pairs. In the
 # 160000000 steps of `langc eval` (S8c2 u6), the check of pairing.lang uses
@@ -446,6 +446,7 @@ cmp -s "$tmp/block.lang.ir" test/ir/block.ir || { echo "FAIL block.lang: the IR 
 ir_lowered memnohost.lang
 ir_lowered slot.lang
 ir_lowered domain/t1.lang
+ir_lowered domain/wrk.lang
 # S9b (Q-S9b-2 (a)): the 4 kernel files of S8b2 and the 2 kernel row
 # modules lower with IR_STMT_KERNEL.
 ir_lowered ptmulc.lang
@@ -603,11 +604,11 @@ bcases=0
 bmismatches=0
 difkit() {
   case "$1" in
-    test/ir/* | domain/t1.lang) echo --kit ;;
+    test/ir/* | domain/t1.lang | domain/wrk.lang) echo --kit ;;
     *) kit examples/kit.txt "$(basename "$1")" ;;
   esac
 }
-for f in examples/*.lang test/ir/natops.lang test/ir/block.lang test/ir/proof-trap.lang test/ir/memnohost.lang test/ir/slot.lang domain/t1.lang test/ir/ptmulc.lang test/ir/p2c.lang test/ir/scc.lang test/ir/pcc.lang test/ir/kernel.lang test/ir/pairing.lang test/ir/honk.lang; do
+for f in examples/*.lang test/ir/natops.lang test/ir/block.lang test/ir/proof-trap.lang test/ir/memnohost.lang test/ir/slot.lang domain/t1.lang domain/wrk.lang test/ir/ptmulc.lang test/ir/p2c.lang test/ir/scc.lang test/ir/pcc.lang test/ir/kernel.lang test/ir/pairing.lang test/ir/honk.lang; do
   w="$tmp/$(basename "$f" .lang).wasm"
   wasms=$((wasms + 1))
   if ! build/langc $(difkit "$f") build "$f" -o "$w" 2>"$tmp/w.err" || ! wasm-validate "$w" 2>>"$tmp/w.err" ||
@@ -629,8 +630,9 @@ for f in examples/*.lang test/ir/natops.lang test/ir/block.lang test/ir/proof-tr
   # S9a: memnohost, slot and domain/t1.lang skip grid.awk; slot and
   # domain/t1.lang run hostrows below. S9b: the 6 kernel modules skip
   # grid.awk; kernel.lang and pairing.lang run hostrows below.
+  # S14b1: domain/wrk.lang skips grid.awk and runs hostrows below.
   case "$f" in
-    test/ir/memnohost.lang | test/ir/slot.lang | domain/t1.lang) continue ;;
+    test/ir/memnohost.lang | test/ir/slot.lang | domain/t1.lang | domain/wrk.lang) continue ;;
     test/ir/ptmulc.lang | test/ir/p2c.lang | test/ir/scc.lang) continue ;;
     test/ir/pcc.lang | test/ir/kernel.lang | test/ir/pairing.lang) continue ;;
     test/ir/honk.lang) continue ;;
@@ -736,7 +738,7 @@ hostrows() {
         echo "$call" | awk '{
           out = ""
           for (i = 1; i <= NF; i++) {
-            if ($i ~ /^(out|err):[0-9]+$/ || $i ~ /^mem:[0-9]+:[0-9]+$/) continue
+            if ($i ~ /^(out|err):[0-9]+$/ || $i ~ /^(mem|wide):[0-9]+:[0-9]+$/) continue
             tok = $i
             sub(/^at:[0-9]+:/, "", tok)
             gsub(/,/, " ", tok)
@@ -844,6 +846,7 @@ hostrows() {
   echo "$label rows: $hd diff, $hg golden, $he abi, $hi ir, $hl locals, $hbad mismatches"
 }
 hostrows t1 domain/t1.lang test/ir/t1-rows.txt
+hostrows wrk domain/wrk.lang test/ir/wrk-rows.txt
 hostrows slot test/ir/slot.lang test/ir/slot-rows.txt
 hostrows kernel test/ir/kernel.lang test/ir/kernel-rows.txt
 hostrows pairing test/ir/pairing.lang test/ir/pairing-rows.txt

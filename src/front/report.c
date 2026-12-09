@@ -341,10 +341,16 @@ static void write_entries(ReportBuf *b, int ok, Machine *m) {
       if (e.out_words == 0u) {
         rbuf_str(b, m->defs[i].name);
       } else {
-        char suffix[64];
-        int n = snprintf(suffix, sizeof suffix, " slot %u out %u err %u",
-                         (unsigned)e.slot_words, (unsigned)e.out_words,
-                         (unsigned)e.err_words);
+        char suffix[128];
+        /* S14b1 (Q-S14b-16 (a)): the same text as target_abi_line. */
+        int n = e.wide_words != 0u
+                    ? snprintf(suffix, sizeof suffix, " slot %u out %u err %u wide %llu %u",
+                               (unsigned)e.slot_words, (unsigned)e.out_words, (unsigned)e.err_words,
+                               (unsigned long long)8 * ((unsigned long long)ENTRY_OUT_WORDS_MAX + e.slot_words),
+                               (unsigned)e.wide_words)
+                    : snprintf(suffix, sizeof suffix, " slot %u out %u err %u",
+                               (unsigned)e.slot_words, (unsigned)e.out_words,
+                               (unsigned)e.err_words);
         size_t name_len = strlen(m->defs[i].name);
         char *line;
         if (n < 0 || (size_t)n >= sizeof suffix || name_len > SIZE_MAX - (size_t)n - 1u) {

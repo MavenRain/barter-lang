@@ -5562,6 +5562,7 @@ static const struct {
   {"Accts", 1024u},
   {"WL", 64u},
   {"WLL", 44u},
+  {"WkBuf", 65536u},
 };
 
 uint32_t family_bound(const Machine *m, uint32_t family) {
@@ -5797,6 +5798,71 @@ static uint32_t out_value_words(const Machine *m, const Value *t, int allow_word
   return out_family_words(m, t->inst, 0u);
 }
 
+/* S14b1 (Q-S14b-13 (a)): a bounded Word list family has a bound in
+   LIST_BOUNDS and 2 constructors: nil with no field, and cons with a Word
+   head and the recursive tail. */
+static int is_word_list_fam(const Machine *m, uint32_t family) {
+  const FamilyInfo *fam;
+  const CtorInfo *c;
+  const Core *head;
+  if (family_bound(m, family) == 0u)
+    return 0;
+  fam = &m->families[family];
+  c = &m->ctors[fam->first_ctor];
+  if (fam->ctor_count != 2u || c[0].field_count != 0u || c[1].field_count != 2u || !c[1].fields[1].recursive)
+    return 0;
+  if (c[1].fields[0].recursive || c[1].fields[0].over_recursive || c[1].fields[0].path || c[1].fields[0].history)
+    return 0;
+  head = unfold_core(m, c[1].fields[0].type);
+  return head != NULL && head->kind == CORE_OP && head->op == OP_WORD;
+}
+
+/* S14b1 (Q-S14b-13 (a)): the wide forms of a host result T (with no Verdict
+   or Sum wrap). Form 1 is a bare bounded Word list: out word 0 is the count.
+   Form 2 is a 1-constructor record with 1 to 24 leading out words and one
+   bounded Word list as its last field. On a match this sets out_words and
+   the wide fields of OUT and returns 1. Else OUT does not change. */
+static int entry_wide(const Machine *m, const Value *t, Entry *out) {
+  const FamilyInfo *fam;
+  const CtorInfo *c;
+  const FieldInfo *lf;
+  const Core *last;
+  uint32_t sum = 0u;
+  uint32_t n = 0u;
+  uint32_t k;
+  int ok;
+  if (!val_is(t, OP_FAMILY) || t->argc != 0u || t->inst >= m->family_count)
+    return 0;
+  if (is_word_list_fam(m, t->inst)) {
+    out->out_words = 1u;
+    out->wide_words = 1u + family_bound(m, t->inst);
+    out->wide_family = t->inst;
+    out->wide_field = UINT32_MAX;
+    return 1;
+  }
+  fam = &m->families[t->inst];
+  c = &m->ctors[fam->first_ctor];
+  if (word_family(m, t->inst) != WORD_FAMILY_NONE || fam->ctor_count != 1u || c->field_count < 2u)
+    return 0;
+  lf = &c->fields[c->field_count - 1u];
+  last = unfold_core(m, lf->type);
+  ok = !lf->recursive && !lf->over_recursive && !lf->path && !lf->history && last != NULL &&
+       last->kind == CORE_OP && last->op == OP_FAMILY && last->argc == 0u && is_word_list_fam(m, last->inst);
+  for (k = 0; ok && k + 1u < c->field_count; k++) {
+    const FieldInfo *f = &c->fields[k];
+    ok = !f->recursive && !f->over_recursive && !f->path && !f->history && out_core_words(m, f->type, 1u, &n) &&
+         n <= ENTRY_OUT_WORDS_MAX - sum;
+    sum += ok ? n : 0u;
+  }
+  if (!ok || sum == 0u)
+    return 0;
+  out->out_words = sum;
+  out->wide_words = 1u + family_bound(m, last->inst);
+  out->wide_family = last->inst;
+  out->wide_field = c->field_count - 1u;
+  return 1;
+}
+
 int entry_of(Machine *m, const Value *type, Entry *out) {
   const Value *t = type;
   uint64_t slots = 0;
@@ -5847,8 +5913,9 @@ int entry_of(Machine *m, const Value *type, Entry *out) {
     t = t->args[1];
     wrap = 1;
   }
-  out->out_words = out_value_words(m, t, wrap);
-  if (out->out_words == 0u)
+  if (!entry_wide(m, t, out))
+    out->out_words = out_value_words(m, t, wrap);
+  if (out->out_words == 0u || (out->wide_words != 0u && slots + out->wide_words > ENTRY_SLOT_WORDS_MAX))
     return 0;
   if (!fam && !out->result_verdict && !(val_is(t, OP_FAMILY) && word_family(m, t->inst) == WORD_FAMILY_NONE))
     return 0;
@@ -6306,6 +6373,52 @@ static int slot_out_put_value(Machine *m, const Value *t, const Value *v, uint64
   return val_is(t, OP_FAMILY) && t->argc == 0u && slot_out_put_family(m, t->inst, v, 0u, words, w);
 }
 
+/* S14b1 (Q-S14b-13 (a), Q-S14b-16 (a)): print a wide result. V is the result
+   with no Verdict or Sum wrap. The line is status 0, the out words, the count
+   K of the list and its K Words. A list longer than the bound prints status
+   1, as the module does. */
+static int slot_print_wide(Machine *m, const char *name, const Entry *e, const Value *v, FILE *out) {
+  uint64_t words[ENTRY_OUT_WORDS_MAX] = {0};
+  uint32_t nil = m->families[e->wide_family].first_ctor;
+  uint32_t bound = e->wide_words - 1u;
+  const Value *list = v;
+  const Value *p;
+  uint32_t w = 0u;
+  uint32_t n = 0u;
+  uint32_t k;
+  int ok = 1;
+  if (e->wide_field != UINT32_MAX) {
+    ok = val_is(v, OP_CTOR) && v->argc == e->wide_field + 1u;
+    for (k = 0; ok && k < e->wide_field; k++)
+      ok = slot_out_put_core(m, m->ctors[v->inst].fields[k].type, v->args[k], 1u, words, &w);
+    list = ok ? v->args[e->wide_field] : NULL;
+  }
+  p = list;
+  while (ok && val_is(p, OP_CTOR) && p->inst == nil + 1u) {
+    ok = p->argc == 2u && p->args[0] != NULL && (p->args[0]->kind == VAL_NAT || p->args[0]->kind == VAL_WORD);
+    if (ok && n == bound) {
+      fputs("1\n", out);
+      return 0;
+    }
+    n += ok ? 1u : 0u;
+    p = ok ? p->args[1] : NULL;
+  }
+  if (ok && e->wide_field == UINT32_MAX)
+    words[w++] = n;
+  if (!ok || !val_is(p, OP_CTOR) || p->inst != nil || w != e->out_words) {
+    diag_fail(m->diag, "EVAL_ENTRY", name, "the entry did not compute a wide out value");
+    return 1;
+  }
+  fputs("0", out);
+  for (k = 0; k < w; k++)
+    fprintf(out, " %llu", (unsigned long long)words[k]);
+  fprintf(out, " %u", (unsigned)n);
+  for (p = list; n != 0u; n--, p = p->args[1])
+    fprintf(out, " %llu", (unsigned long long)p->args[0]->nat);
+  fputs("\n", out);
+  return 0;
+}
+
 /* S9a (Q-S9a-1 (a), Q-S9a-4 (a)): print host-form status and out words. */
 static int slot_print(Machine *m, const char *name, const Entry *e, const Value *v, FILE *out) {
   uint64_t words[ENTRY_OUT_WORDS_MAX] = {0};
@@ -6344,6 +6457,8 @@ static int slot_print(Machine *m, const char *name, const Entry *e, const Value 
     }
     v = v->args[0];
   }
+  if (e->wide_words != 0u)
+    return slot_print_wide(m, name, e, v, out);
   if (!slot_out_put_value(m, e->result_type, v, words, &w) || w != e->out_words) {
     diag_fail(m->diag, "EVAL_ENTRY", name, "the entry did not compute an out value");
     return 1;

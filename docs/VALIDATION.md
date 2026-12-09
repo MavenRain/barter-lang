@@ -487,7 +487,9 @@ mismatches` (96), `kernel rows: 38 diff, 13 golden, 7 abi, 7 ir, 2
 locals, 0 mismatches` (67), `pairing rows: 14 diff, 4 golden, 2 abi, 2
 ir, 1 locals, 0 mismatches` (23), `honk rows: 68 diff, 6 golden, 25 abi,
 33 ir, 25 locals, 0 mismatches` (157). Review, domain and path
-regressions pass.
+regressions pass. S14b1 later added `domain/wrk.lang` to the gate loop,
+increasing IR lowerings from 13 to 14, valid Wasm modules from 50 to 51,
+and crypto oracle rows to 1112 (see the S14b1 section below).
 
 ## The mutants of the S9d rows (S9d)
 
@@ -614,7 +616,9 @@ pass 31 Mode A rows and 28 Mode B rows after these fixes. S11 later
 expanded `barterdtool` from 56 to 71 rows, added the two `reporttool`
 gate lines (22 and 11 rows) and expanded `barterd no crypto` from 4
 paths to 5 paths plus Makefile lists and include checks (see the S11
-section below).
+section below). S14b1 later added `domain/wrk.lang`, increasing
+`barterd check` from 50 to 51 modules and adding `wrk barterd rows` (40
+run, 0 mismatches) and `wrk rows` (see the S14b1 section below).
 
 ## The mutants of the S10 rows (S10)
 
@@ -1073,7 +1077,8 @@ form and checked. The domain has 24 law definitions, as before.
 - The crypto oracle has 1001 rows (994 before the bind). 5 of the 7 new rows
   are in `test/crypto/share.lang`: `zkShareOkRow`, `zkShareBadItRow`,
   `zkShareOnePubRow`, `zkShareThreePubRow`, and `zkCheckShareTwoRow`.
-  `noir guest parity` has 4 rows (`katShareIt` is new).
+  `noir guest parity` has 4 rows (`katShareIt` is new). S14b1 later
+  increased the crypto oracle to 1112 rows (see the S14b1 section below).
 
 Fuel and arena use of the largest `langc --kit eval` rows:
 
@@ -1235,3 +1240,49 @@ Measured counts, equal to the formulas derived before the build (AND bound
   `build/bristoltool guest` exits 1 for 3 of them.
 - Size and cost at `64 / 32`: 1830391 bytes, about 1.1 s wall and a peak of
   about 1566 MiB physical memory.
+
+## S14b1 WRK wide-out ABI and base primitives
+
+S14b1 adds the bounded wide-out ABI (`WkBuf` bound 65536 words, `wide:B:M`
+host token in `barterd call` and `test/run-wasm.mjs`), the separate module
+`build/wrk.wasm` from `domain/wrk.lang`, and the WRK base guest primitives
+appended to `domain/domain.lang` (`wkHash`, `sdStream`, `wkTranspose`,
+`wkGfMul`) with 111 independent C oracle rows in `test/cryptotool.c` and
+`test/crypto/wrk.lang` (Q-S14b-3 (a), Q-S14b-4 (a), Q-S14b-10 (a),
+Q-S14b-12 (a) to Q-S14b-16 (a)).
+
+- Full sequential close gate (`make -B -j 1 build`, `make -B -j 1 check-clang`,
+  `make -B -j 1 build/wrk.wasm`, `sh test/gate.sh`, `sh test/review.sh`,
+  `build/fronttool`, `build/pathtool`): `gate: 0 failures` (78 summary lines,
+  0 stderr bytes, wall 3222.3 s, peak 7537.2 MiB physical / 3580.8 MiB
+  resident under the Q-S14b-10 (a) 8 GiB cap for `sh test/gate.sh`; all other
+  steps under the 4 GiB cap, peak 1944.0 MiB physical).
+- Updated and new gate lines:
+  - `crypto oracle: 1112 rows, 0 mismatches` (up from 1001; adds 111 rows in
+    `test/crypto/wrk.lang`: 30 hash, 15 stream, 30 transpose, 36 GF(2^128))
+  - `ir lowerings: 14 lowered` (up from 13; adds `domain/wrk.lang`)
+  - `wasm: 51 modules valid` (up from 50; adds `domain/wrk.lang`)
+  - `barterd check: 51 modules checked` (up from 50; adds `domain/wrk.lang`)
+  - `wrk barterd rows: 40 run, 0 mismatches`
+  - `wrk rows: 32 diff, 8 golden, 7 abi, 19 ir, 7 locals, 0 mismatches`
+- Build-time checks (D-3 to D-6):
+  - D-3: `t1.wasm` stays byte-identical (3828409 bytes, sha256
+    `08deace4ba98b7f27c0cce5646294538626dafc09a63e7d8cad28dce4c0319bf`,
+    `barterd check` = `ok funcs=84 exports=5 globals=1 pages=1539 max_ctrl=79`,
+    4/4 `t1` ABI lines unchanged, guarded files untouched).
+  - D-4: `sh test/review.sh` passes (`review regressions: passed`), and
+    `rg -n 'src/(crypto|front)' src/barterd` reports 0 matches.
+  - D-5: `build/cryptotool` prints 1112 rows including 111 `test/crypto/wrk`
+    rows, with 0 mismatches under `langc --kit eval` (4 GiB cap, peak
+    1588.1 MiB physical).
+  - D-6: both `Verdict` entries of `domain/wrk.lang` (`wkEchoT1`,
+    `wkStepProbeT1`) have status-2 reject rows in `test/ir/wrk-rows.txt`
+    (3/3 pass on eval, `barterd`, and Node), and `build/wrk.wasm` (218623
+    bytes, deterministic across two builds, `ok funcs=8 exports=8 globals=1
+    pages=41 max_ctrl=8`) passes `wasm-validate` and `build/notraptool`.
+- Mutation campaign in an isolated scratch copy (4 GiB cap, peak 1596.7 MiB
+  physical): clean control `m0` passes and 6 of 6 single-line mutants are
+  killed (`w1` wide-out count off by one, `w2` heap base not moved past
+  wide-out region, `h1` and `h1b` `wkHash` drops tweak `g` or `j`, `h2`
+  transpose `wkTr4` swaps one mask, `g1` GF(2^128) reduction shift wrong).
+  Base OT mutants `o1` and `o2` belong to S14b2 (Q-S14b-12 (a)).

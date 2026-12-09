@@ -14,6 +14,10 @@
      its input slots from byte 192, stores its result in the out words at
      bytes 0 to 191, and returns a status. Its heap base is 192 + 8 * the slot
      words. A module with such an entry exports memory 0 as "memory".
+   - S14b1: a wide-out entry (IrFunc wide_words != 0) also has a wide-out
+     region of wide_words words at wide_base = 192 + 8 * the slot words: a
+     count word, then that many element words. Its heap base is then
+     192 + 8 * (the slot words + wide_words).
    - A word is 8 bytes. Word K of the block at address A is at A + 8K.
    - S9a: the IR locals share Wasm locals (live-interval reuse, slots_new).
    - S9b: for N entries, function 1 + N + H is IR helper H (not exported).
@@ -2409,6 +2413,13 @@ int target_abi_line(const IrFunc *fn, FILE *out, FILE *err) {
   (void)err;
   if (fn->out_words == 0u) {
     fprintf(out, "%s\n", fn->name);
+    return 1;
+  }
+  if (fn->wide_words != 0u) {
+    /* S14b1 (Q-S14b-16 (a)): the wide-out byte base and its word bound. */
+    fprintf(out, "%s slot %u out %u err %u wide %llu %u\n", fn->name, (unsigned)fn->slot_words,
+            (unsigned)fn->out_words, (unsigned)fn->err_words, (unsigned long long)fn->wide_base,
+            (unsigned)fn->wide_words);
     return 1;
   }
   fprintf(out, "%s slot %u out %u err %u\n", fn->name, (unsigned)fn->slot_words, (unsigned)fn->out_words,

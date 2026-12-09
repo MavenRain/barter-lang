@@ -1,0 +1,68 @@
+-- S14b1 (Q-S14b-4 (a), Q-S14b-13 (a), Q-S14b-15 (a)): the WRK module entries
+-- of barter-lang.
+-- wkEchoT1 takes a WkBuf at byte 192 and writes a bare WkBuf wide-out result
+-- at wide_base (out word 0 = count; wide region = count, then count Words).
+-- Rejects with badShare when the first Word is 0xffffffffw.
+def wkEchoT1 : WkBuf -> Verdict WkBuf :=
+  fun (b : WkBuf) =>
+    elim (fun (u : WkBuf) => Verdict WkBuf)
+      (accept WkBuf wkNil)
+      (fun (h : Word) (t : WkBuf) (ih : Verdict WkBuf) =>
+        vdCheck WkBuf (sNot (wEq h 0xffffffffw)) badShare
+          (accept WkBuf (wkCons h t)))
+      b
+-- wkStepProbeT1 takes Seed at byte 192 (Q-S9-4 (a)), stream tag tg at byte
+-- 256, and WkBuf b at byte 264. Rejects with badShare when tg == 0xffffffffw.
+-- Otherwise expands one ChaCha20 block on the heap above wide_base, writes
+-- (wkDone, wkOutBit) to bytes 0..15, and emits a 2-segment table
+-- (seg_count, dest, slot, len, ..., payloads...) in wkSegs at wide_base.
+def wkStepProbeT1 : Seed -> Word -> WkBuf -> Verdict WkStepOut :=
+  fun (sd : Seed) (tg : Word) (b : WkBuf) =>
+    vdCheck WkStepOut (sNot (wEq tg 0xffffffffw)) badShare
+      ((fun (st : CcSt) (h0 : Word) =>
+        accept WkStepOut
+          (wkStepOut (wAnd (cc0 st) 1w) (wAnd (cc1 st) 1w)
+            (wkCons 2w
+              (wkCons 1w (wkCons tg (wkCons 2w
+                (wkCons 2w (wkCons (wAdd tg 1w) (wkCons 1w
+                  (wkCons (cc2 st) (wkCons (cc3 st)
+                    (wkCons (wXor (cc4 st) h0) wkNil))))))))))))
+        (sdExpand sd tg 0w)
+        (elim (fun (u : WkBuf) => Word) 0w (fun (h : Word) (t : WkBuf) (ih : Word) => h) b))
+-- wkConsT1 takes Word w at byte 192 and WkBuf b at byte 200 and returns
+-- wkCons w b. Exercises the write-loop bound on a full 65536-word input
+-- (length 65537 -> status 1) and the exact 65536-word boundary.
+def wkConsT1 : Word -> WkBuf -> WkBuf :=
+  fun (w : Word) (b : WkBuf) => wkCons w b
+-- S14b1 U4 (Q-S14b-3 (a)): host-form entries exercising the WRK base
+-- primitives in wrk.wasm.
+-- wkHashT1 takes two 128-bit keys k1 (byte 192), k2 (byte 224), counter g
+-- (byte 256), and domain tag j (byte 264), returning 4 Words at bytes 0..31.
+def wkHashT1 : WkBlk -> WkBlk -> Word -> Word -> WkBlk :=
+  fun (k1 : WkBlk) (k2 : WkBlk) (g : Word) (j : Word) =>
+    wkHash k1 k2 g j
+-- wkStreamT1 takes Seed at byte 192 (Q-S9-4 (a)), stream tag tg at byte 256,
+-- and start block index ix at byte 264, returning 3 ChaCha20 blocks (48 Words)
+-- in wide-out WkBuf at byte 272.
+def wkStreamT1 : Seed -> Word -> Word -> WkBuf :=
+  fun (sd : Seed) (tg : Word) (ix : Word) =>
+    sdStream (wkCS (wkCS (wkCS wkC0))) sd tg ix
+-- wkTransposeT1 takes a 32-Word WkMat at bytes 192..447 and returns the 32
+-- transposed row Words in wide-out WkBuf at byte 448.
+def wkTransposeT1 : WkMat -> WkBuf :=
+  fun (m : WkMat) =>
+    (fun (s : WkMat) =>
+      wkCons (wm0 s) (wkCons (wm1 s) (wkCons (wm2 s) (wkCons (wm3 s)
+      (wkCons (wm4 s) (wkCons (wm5 s) (wkCons (wm6 s) (wkCons (wm7 s)
+      (wkCons (wm8 s) (wkCons (wm9 s) (wkCons (wm10 s) (wkCons (wm11 s)
+      (wkCons (wm12 s) (wkCons (wm13 s) (wkCons (wm14 s) (wkCons (wm15 s)
+      (wkCons (wm16 s) (wkCons (wm17 s) (wkCons (wm18 s) (wkCons (wm19 s)
+      (wkCons (wm20 s) (wkCons (wm21 s) (wkCons (wm22 s) (wkCons (wm23 s)
+      (wkCons (wm24 s) (wkCons (wm25 s) (wkCons (wm26 s) (wkCons (wm27 s)
+      (wkCons (wm28 s) (wkCons (wm29 s) (wkCons (wm30 s) (wkCons (wm31 s)
+      wkNil))))))))))))))))))))))))))))))))
+      (wkTranspose m)
+-- wkGfMulT1 takes two 128-bit GF(2^128) elements a (byte 192) and b (byte 224)
+-- and returns their 4-Word product modulo X^128 + X^7 + X^2 + X + 1 at bytes 0..31.
+def wkGfMulT1 : WkBlk -> WkBlk -> WkBlk :=
+  fun (a : WkBlk) (b : WkBlk) => wkGfMul a b

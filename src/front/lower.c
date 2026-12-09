@@ -2667,12 +2667,131 @@ static int host_out_value(Low *l, Buf *b, const Entry *e, const IrExpr *val) {
   return 1;
 }
 
+/* S14b1 (Q-S14b-5 (a)): emit IR_STMT_PUT without step-helper provenance
+   tracking, used by host_out_wide and host_result for the wide-out region. */
+static int wide_put(Low *l, Buf *b, const IrExpr *at, uint32_t word, const IrExpr *e) {
+  const IrExpr **fields = arena_alloc(l->m->arena, sizeof *fields);
+  IrStmt *s = at == NULL ? NULL : stmt_expr(l, IR_STMT_PUT, e);
+  if (fields == NULL)
+    return oom(l);
+  if (s != NULL) {
+    fields[0] = at;
+    s->local = word;
+    s->fields = fields;
+    s->field_count = 1u;
+  }
+  return emit(l, b, s);
+}
+
+/* S14b1 (Q-S14b-5 (a), Q-S14b-13 (a)): write a wide-out result (bare bounded
+   Word list, or 1-ctor record with leading out words + trailing bounded Word
+   list). Walks the list head-to-tail with zero heap allocation and static fuel
+   B + 1; returns status 1 without writing past wide_base + 8 * B if the list
+   exceeds B elements. */
+static int host_out_wide(Low *l, Buf *b, const Entry *e, const IrExpr *val) {
+  const Value *t = e->result_type;
+  const IrExpr *blk;
+  const IrExpr *list;
+  uint64_t wide_base;
+  uint32_t bound;
+  uint32_t cur;
+  uint32_t cont;
+  uint32_t at;
+  uint32_t n;
+  uint32_t over;
+  IrBlock *arms;
+  Buf body;
+  Buf arm0;
+  Buf arm1;
+  Buf yes;
+  Buf no;
+  Buf stop;
+  Buf go;
+  if (val == NULL || t == NULL || e->wide_words < 2u)
+    return internal(l, "a wide host output with no bound");
+  if (l->in_helper != 0)
+    return internal(l, "a wide host output in a helper");
+  bound = e->wide_words - 1u;
+  wide_base = IR_HOST_HEAP_BASE + (uint64_t)8 * e->slot_words;
+  blk = atom(l, b, val);
+  if (blk == NULL)
+    return 0;
+  if (e->wide_field == UINT32_MAX) {
+    if (e->out_words != 1u)
+      return internal(l, "bare wide output words that differ from the entry");
+    list = blk;
+  } else {
+    const FamilyInfo *fam;
+    const CtorInfo *c;
+    if (!val_is(t, OP_FAMILY) || t->argc != 0u || t->inst >= l->m->family_count)
+      return internal(l, "a wide host record with no family");
+    fam = &l->m->families[t->inst];
+    c = &l->m->ctors[fam->first_ctor];
+    if (fam->ctor_count != 1u || c->field_count != e->wide_field + 1u)
+      return internal(l, "a wide host record that differs from the entry");
+    list = ex_load(l, blk, 1u + e->wide_field);
+  }
+  arms = arena_alloc(l->m->arena, 2u * sizeof *arms);
+  if (arms == NULL)
+    return oom(l);
+  cur = local_new(l);
+  cont = local_new(l);
+  at = local_new(l);
+  n = local_new(l);
+  over = local_new(l);
+  body = buf_under(b);
+  arm0 = buf_under(&body);
+  arm1 = buf_under(&body);
+  yes = buf_under(&arm1);
+  no = buf_under(&arm1);
+  stop = buf_under(b);
+  go = buf_under(b);
+  if (!set(l, &arm0, cont, ex_const(l, 0)))
+    return 0;
+  if (!wide_put(l, &yes, ex_local(l, at), 0u, ex_load(l, ex_local(l, cur), 1u)) ||
+      !set(l, &yes, at, ex_bin(l, IR_OP_ADD, ex_local(l, at), ex_const(l, 8))) ||
+      !set(l, &yes, n, ex_bin(l, IR_OP_ADD, ex_local(l, n), ex_const(l, 1))) ||
+      !set(l, &yes, cur, ex_load(l, ex_local(l, cur), 2u)) ||
+      !set(l, &no, over, ex_const(l, 1)) ||
+      !set(l, &no, cont, ex_const(l, 0)) ||
+      !st_if(l, &arm1, ex_bin(l, IR_OP_LT, ex_local(l, n), ex_const(l, bound)), &yes, &no))
+    return 0;
+  arms[0] = block_of(&arm0);
+  arms[1] = block_of(&arm1);
+  if (!set(l, b, cur, list) ||
+      !set(l, b, cont, ex_const(l, 1)) ||
+      !set(l, b, at, ex_const(l, wide_base + (uint64_t)8)) ||
+      !set(l, b, n, ex_const(l, 0)) ||
+      !set(l, b, over, ex_const(l, 0)) ||
+      !st_switch(l, &body, ex_load(l, ex_local(l, cur), 0u), arms, 2u) ||
+      !st_while(l, b, ex_const(l, (uint64_t)bound + 1u), cont, &body) ||
+      !emit(l, &stop, stmt_expr(l, IR_STMT_RETURN, ex_const(l, 1))) ||
+      !st_if(l, b, ex_local(l, over), &stop, &go) ||
+      !wide_put(l, b, ex_const(l, wide_base), 0u, ex_local(l, n)))
+    return 0;
+  if (e->wide_field == UINT32_MAX)
+    return out_store(l, b, 0u, ex_local(l, n));
+  {
+    const FamilyInfo *fam = &l->m->families[t->inst];
+    const CtorInfo *c = &l->m->ctors[fam->first_ctor];
+    uint32_t w = 0u;
+    uint32_t k;
+    for (k = 0u; k < e->wide_field; k++)
+      if (!host_out_core(l, b, c->fields[k].type, ex_load(l, blk, 1u + k), &w))
+        return 0;
+    if (w != e->out_words)
+      return internal(l, "wide host output words that differ from the entry");
+  }
+  return 1;
+}
+
 /* S9a (Q-S9a-1 (a)): host-form return. Verdict A returns status 0 + A on
    accept, or status 2 + out 0 = Reason tag (rest 0) on reject. Sum Unit R
    returns status 2 with 0 out words on inl, or status 0 + R on inr. Plain
    host results write out words and return status 0. */
 static int host_result(Low *l, Buf *b, const Entry *e, Operand r) {
   const IrExpr *base = atom(l, b, r.w);
+  uint64_t wide_base = e->wide_words != 0u ? IR_HOST_HEAP_BASE + (uint64_t)8 * e->slot_words : 0u;
   IrBlock *arms;
   Buf a0;
   Buf a1;
@@ -2685,13 +2804,16 @@ static int host_result(Low *l, Buf *b, const Entry *e, Operand r) {
       return oom(l);
     a0 = buf_under(b);
     a1 = buf_under(b);
-    if (!host_out_value(l, &a0, e, ex_load(l, base, 1)))
+    if (!(e->wide_words != 0u ? host_out_wide(l, &a0, e, ex_load(l, base, 1))
+                              : host_out_value(l, &a0, e, ex_load(l, base, 1))))
       return 0;
     if (!out_store(l, &a1, 0u, ex_load(l, ex_load(l, base, 1), 0)))
       return 0;
     for (k = 1u; k < e->out_words; k++)
       if (!out_store(l, &a1, k, ex_const(l, 0)))
         return 0;
+    if (e->wide_words != 0u && !wide_put(l, &a1, ex_const(l, wide_base), 0u, ex_const(l, 0)))
+      return 0;
     if (!emit(l, &a1, stmt_expr(l, IR_STMT_RETURN, ex_const(l, 2))))
       return 0;
     arms[0] = block_of(&a0);
@@ -2705,15 +2827,18 @@ static int host_result(Low *l, Buf *b, const Entry *e, Operand r) {
       return oom(l);
     a0 = buf_under(b);
     a1 = buf_under(b);
-    if (!emit(l, &a0, stmt_expr(l, IR_STMT_RETURN, ex_const(l, 2))) ||
-        !host_out_value(l, &a1, e, ex_load(l, base, 1)))
+    if ((e->wide_words != 0u && !wide_put(l, &a0, ex_const(l, wide_base), 0u, ex_const(l, 0))) ||
+        !emit(l, &a0, stmt_expr(l, IR_STMT_RETURN, ex_const(l, 2))) ||
+        !(e->wide_words != 0u ? host_out_wide(l, &a1, e, ex_load(l, base, 1))
+                              : host_out_value(l, &a1, e, ex_load(l, base, 1))))
       return 0;
     arms[0] = block_of(&a0);
     arms[1] = block_of(&a1);
     return st_switch(l, b, ex_load(l, base, 0), arms, 2u) &&
            emit(l, b, stmt_expr(l, IR_STMT_RETURN, ex_const(l, 0)));
   }
-  return host_out_value(l, b, e, base) && emit(l, b, stmt_expr(l, IR_STMT_RETURN, ex_const(l, 0)));
+  return (e->wide_words != 0u ? host_out_wide(l, b, e, base) : host_out_value(l, b, e, base)) &&
+         emit(l, b, stmt_expr(l, IR_STMT_RETURN, ex_const(l, 0)));
 }
 
 /* S9a (Q-S9-3 (a)), S9c1 (Q-S9c-2 (a)): the place of a slot load. BASE NULL
@@ -6364,7 +6489,11 @@ static int lower_entry(Machine *m, uint32_t index, const Entry *e, IrFunc *fn, H
   fn->out_words = e->out_words;
   fn->slot_words = e->slot_words;
   fn->err_words = e->err_words;
-  fn->heap_base = e->out_words != 0u ? IR_HOST_HEAP_BASE + (uint64_t)8 * e->slot_words : 0u;
+  fn->wide_words = e->wide_words;
+  fn->wide_base = e->wide_words != 0u ? IR_HOST_HEAP_BASE + (uint64_t)8 * e->slot_words : 0u;
+  fn->heap_base = e->out_words != 0u
+                      ? IR_HOST_HEAP_BASE + (uint64_t)8 * ((uint64_t)e->slot_words + (uint64_t)e->wide_words)
+                      : 0u;
   if (!heap_block(&fn->body, &fn->heap_words) || fn->heap_words > IR_HEAP_WORDS_MAX)
     return diag_fail(m->diag, "REFUSE_LOWER", m->def, "heap use has no static bound");
   return 1;
