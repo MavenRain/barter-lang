@@ -489,7 +489,8 @@ ir, 1 locals, 0 mismatches` (23), `honk rows: 68 diff, 6 golden, 25 abi,
 33 ir, 25 locals, 0 mismatches` (157). Review, domain and path
 regressions pass. S14b1 later added `domain/wrk.lang` to the gate loop,
 increasing IR lowerings from 13 to 14, valid Wasm modules from 50 to 51,
-and crypto oracle rows to 1112 (see the S14b1 section below).
+and crypto oracle rows to 1112; S14b2 later increased crypto oracle rows to
+1246 (see the S14b1 and S14b2 sections below).
 
 ## The mutants of the S9d rows (S9d)
 
@@ -618,7 +619,9 @@ gate lines (22 and 11 rows) and expanded `barterd no crypto` from 4
 paths to 5 paths plus Makefile lists and include checks (see the S11
 section below). S14b1 later added `domain/wrk.lang`, increasing
 `barterd check` from 50 to 51 modules and adding `wrk barterd rows` (40
-run, 0 mismatches) and `wrk rows` (see the S14b1 section below).
+run, 0 mismatches) and `wrk rows`; S14b2 later expanded `wrk barterd rows`
+to 64 run and `wrk rows` to 112 rows (see the S14b1 and S14b2 sections
+below).
 
 ## The mutants of the S10 rows (S10)
 
@@ -1078,7 +1081,9 @@ form and checked. The domain has 24 law definitions, as before.
   are in `test/crypto/share.lang`: `zkShareOkRow`, `zkShareBadItRow`,
   `zkShareOnePubRow`, `zkShareThreePubRow`, and `zkCheckShareTwoRow`.
   `noir guest parity` has 4 rows (`katShareIt` is new). S14b1 later
-  increased the crypto oracle to 1112 rows (see the S14b1 section below).
+  increased the crypto oracle to 1112 rows, and S14b2 increased it to 1246
+  rows with scratch-arena reclamation during type checking (see the S14b1
+  and S14b2 sections below).
 
 Fuel and arena use of the largest `langc --kit eval` rows:
 
@@ -1286,3 +1291,96 @@ Q-S14b-12 (a) to Q-S14b-16 (a)).
   wide-out region, `h1` and `h1b` `wkHash` drops tweak `g` or `j`, `h2`
   transpose `wkTr4` swaps one mask, `g1` GF(2^128) reduction shift wrong).
   Base OT mutants `o1` and `o2` belong to S14b2 (Q-S14b-12 (a)).
+
+## S14b2 ML-KEM-768 guest primitives and BDDMN17 base OT
+
+S14b2 adds little-endian Keccak sponges (`SHA3-256`, `SHA3-512`, `SHAKE128`,
+`SHAKE256`), FIPS 203 ML-KEM-768 primitives, `K-PKE` and internal ML-KEM-768
+with mandatory Sec. 7.2 Modulus and Sec. 7.3 `dk` hash checks, and BDDMN17
+base OT guest definitions appended to `domain/domain.lang` (1013 added lines,
+0 deleted lines). It adds three base OT host-form entries (`wkBotRecv1`,
+`wkBotSend`, `wkBotRecv2`) to `domain/wrk.lang`, bumps `SEAL_MAX` from 64 to
+96 with 14 ML-KEM and base OT helpers in `src/front/`, reclaims transient
+type-check `Value` allocations in `src/front/check.c` before eval and
+lowering (Q-S14b2-U6-1 (a)), and adds 134 independent C oracle rows in
+`test/cryptotool.c`, `test/mlkem_acvp.h`, `test/crypto/mlkem.lang` (105 rows,
+including official NIST ACVP FIPS 203 KAT rows), and `test/crypto/wrk.lang`
+(29 base OT rows), with 39 new host differential and reject rows in
+`test/ir/wrk-rows.txt` (Q-S14b-12 (a), Q-S14b-17 (a), Q-S14b2-1 (a) to
+Q-S14b2-12 (a)).
+
+- Original sequential close gate, before the review fix (`make -B -j 1 build`,
+  `make -B -j 1 check-clang`,
+  `make -B -j 1 build/wrk.wasm`, `sh test/gate.sh`, `sh test/review.sh`,
+  `build/fronttool`, `build/pathtool`): `gate: 0 failures` (78 summary lines,
+  0 stderr bytes, wall 6093.8 s, peak 4778.5 MiB physical / 3058.4 MiB
+  resident under the Q-S14b-10 (a) 8 GiB cap for `sh test/gate.sh`; all other
+  steps under the 4 GiB cap, peak 3601.3 MiB physical on `d5_wrk_oracle`).
+- Original close gate lines, before the review fix:
+  - `crypto oracle: 1238 rows, 0 mismatches` (up from 1112; adds 105 rows in
+    `test/crypto/mlkem.lang` and 21 `bot*` rows in `test/crypto/wrk.lang`)
+  - `wrk barterd rows: 61 run, 0 mismatches` (up from 40)
+  - `wrk rows: 53 diff, 8 golden, 10 abi, 28 ir, 10 locals, 0 mismatches` (up
+    from 73 to 109 rows in `test/ir/wrk-rows.txt`)
+- Original 128-OT `barterd` benchmark, before the review fix (2 batches of 64,
+  `j0 = 0` and `j0 = 64`):
+  `1,150,352,680` total steps (2.30 percent of the 50e9 default limit),
+  7.145 s exec / 7.832 s wall, child peak RSS 246.1 MiB, 128 of 128 exact
+  256-bit seed recovery (`wkBotRecv1` 332,851,758 steps, `wkBotSend`
+  648,338,606 steps, `wkBotRecv2` 169,162,316 steps).
+- Original build-time checks, before the review fix (D-3 to D-6):
+  - D-3: `t1.wasm` stays byte-identical (3828409 bytes, sha256
+    `08deace4ba98b7f27c0cce5646294538626dafc09a63e7d8cad28dce4c0319bf`,
+    `barterd check` = `ok funcs=84 exports=5 globals=1 pages=1539 max_ctrl=79`,
+    4/4 `t1` ABI lines unchanged, 10 guarded paths untouched).
+  - D-4: `sh test/review.sh` passes (`review regressions: passed`),
+    `git diff --stat -- src/barterd` is 0 lines, and
+    `rg -n 'src/(crypto|front)' src/barterd` reports 0 matches.
+  - D-5: `build/cryptotool` prints 1238 rows (132 `test/crypto/wrk` including
+    21 `bot*`, 105 `test/crypto/mlkem`), with 0 mismatches under
+    `langc --kit eval` under the 4 GiB cap (`test/crypto/wrk` peak 3601.3 MiB
+    physical; `test/crypto/mlkem` peak 3088.8 MiB physical).
+  - D-6: all 5 `Verdict` entries of `domain/wrk.lang` (`wkEchoT1`,
+    `wkStepProbeT1`, `wkBotRecv1`, `wkBotSend`, `wkBotRecv2`) have status-2
+    reject rows in `test/ir/wrk-rows.txt` (15 rows: 15/15 pass on eval,
+    `barterd`, and Node), and `build/wrk.wasm` (4722159 bytes, deterministic
+    across two builds, sha256
+    `ea544ed4289def599f954de3e394574caa679c30d734f34fafa957a65277c42e`,
+    `ok funcs=44 exports=11 globals=1 pages=3459 max_ctrl=201`) passes
+    `wasm-validate` and `build/notraptool`.
+- U5 mutation campaign in an isolated scratch copy (4 GiB cap, peak 3085 MiB
+  RSS, wall 906 s): clean control `m0` passes and 9 of 9 single-line mutants
+  are killed by value or reject-status mismatch with 0 eval errors (`o1`
+  skips `mkDec12VChk`, `o2` drops `j` in `mkBotRo2`, `n1` shifts NTT zeta,
+  `b1` shifts `mkMulB` gamma, `x1` changes SHA3-256 domain byte, `x2`
+  changes SHAKE128 domain byte, `k1` drops `k = 3` in `mkPkeKeyGen`, `c1`
+  drops `mkCompW` rounding bias, `c2` drops `mkDecompW` rounding bias).
+
+Pre-commit review fixed sender PRG reuse at indices that differ by `2^31`:
+the old `2*j` counter discarded bit 31. `mkBotSendPrg` now preserves that
+bit in the nonce tag (`0x424f5453 XOR (j AND 0x80000000)`) and uses counter
+`2*j + phase`, with phase 0 for the plaintexts and phase 1 for the coins.
+Indices below `2^31` retain the original stream. C self-checks require
+distinct streams at indices 0, 1, and `2^31`, and verify recovery at 0, 1,
+`2^31`, and `2^32 - 1` for both choices.
+
+Validation after the review fix:
+
+- Reused the original full-gate evidence after verifying that the staged
+  tree was exactly `8a76fab75825d9a8d20a5f0f2e1437a7ab3b563e`. The full
+  gate above predates the PRG fix; the following checks cover the fix.
+- `make -j 1 build check-clang`, the C collision regression, and the C
+  oracle self-checks pass. The oracle emits 1246 rows, with all 1238 prior
+  vectors unchanged and 8 new PRG, sender, and recovery rows.
+- WRK guest oracle: 140/140 pass. ML-KEM guest oracle: 105/105 pass.
+- The complete WRK host suite passes across eval, Node, and `barterd`:
+  `wrk barterd rows: 64 run, 0 mismatches` and
+  `wrk rows: 56 diff, 8 golden, 10 abi, 28 ir, 10 locals, 0 mismatches`.
+  It adds 3 full-value host fixtures at index `2^31`.
+- `wrk.wasm` is deterministic across two builds, passes `wasm-validate`
+  and `build/notraptool`, and has 4722243 bytes with sha256
+  `8ee3c4cf18a6934bc5aa36c562f8b6614ce7fa88e81547fd292a13ac161a8111`.
+  Its `barterd check` line remains
+  `ok funcs=44 exports=11 globals=1 pages=3459 max_ctrl=201`.
+- `t1.wasm` retains its D-3 size and sha256 above. `sh test/review.sh`,
+  `build/fronttool`, and `build/pathtool` pass.

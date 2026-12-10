@@ -288,8 +288,12 @@ static const Value *vnul(int failed) {
   return NULL;
 }
 
+static Arena *core_arena(Machine *m) {
+  return m->perm != NULL ? m->perm : m->arena;
+}
+
 static Core *new_core(Checker *c, CoreKind kind) {
-  Core *k = arena_alloc(c->m->arena, sizeof *k);
+  Core *k = arena_alloc(core_arena(c->m), sizeof *k);
   if (k == NULL) {
     FAIL(c, "OOM", "out of memory");
     return NULL;
@@ -344,7 +348,7 @@ static const Core *core_ends(Checker *c, CoreKind kind, const char *name, const 
   Core *k;
   if (b == NULL || e0 == NULL || e1 == NULL || (a == NULL && kind != CORE_PATHP))
     return NULL;
-  ends = arena_alloc(c->m->arena, 2u * sizeof *ends);
+  ends = arena_alloc(core_arena(c->m), 2u * sizeof *ends);
   if (ends == NULL)
     return nul(FAIL(c, "OOM", "out of memory"));
   k = new_core(c, kind);
@@ -374,7 +378,7 @@ static const Core *core_iop(Checker *c, CoreKind kind, const Core *a, const Core
 }
 
 static const Core *core_op(Checker *c, Op op, uint32_t inst, uint32_t field, const Core *const *args, uint32_t n) {
-  const Core **copy = arena_alloc(c->m->arena, ((size_t)n + 1u) * sizeof *copy);
+  const Core **copy = arena_alloc(core_arena(c->m), ((size_t)n + 1u) * sizeof *copy);
   Core *k;
   uint32_t i;
   if (copy == NULL)
@@ -2882,7 +2886,7 @@ static const Core *known_core(Call *k, const Head *h) {
 /* An under-applied core name checked against a function type: WHOLE becomes
    `fun x => WHOLE x`, with a name that the lexer cannot make. */
 static const Core *eta(Checker *c, const Term *whole, const Value *hint, const Value **type) {
-  char *name = arena_alloc(c->m->arena, 24);
+  char *name = arena_alloc(core_arena(c->m), 24);
   Term *x = arena_alloc(c->m->arena, sizeof *x);
   Term *app = arena_alloc(c->m->arena, sizeof *app);
   Term *lam = arena_alloc(c->m->arena, sizeof *lam);
@@ -3617,7 +3621,7 @@ static int ctor_result(Checker *c, uint32_t fam, const Ctor *ctor, uint32_t poin
    SLOT (S6). */
 static int check_ctor(Checker *c, uint32_t fam, const Ctor *ctor, uint32_t slot) {
   Machine *m = c->m;
-  FieldInfo *fields = arena_alloc(m->arena, (ctor->field_count + 1u) * sizeof *fields);
+  FieldInfo *fields = arena_alloc(core_arena(m), (ctor->field_count + 1u) * sizeof *fields);
   CtorInfo *ci = &m->ctors[slot];
   const Core *const *result = NULL;
   const Scope *scope = c->scope;
@@ -3726,14 +3730,14 @@ static int header_order(Checker *c, const Decl *first, uint32_t s, uint32_t coun
 static int check_header(Checker *c, const Decl *d, uint32_t fam, uint32_t first, uint32_t count, uint64_t universe) {
   Machine *m = c->m;
   FamilyInfo *f = &m->families[fam];
-  const Core **params = arena_alloc(m->arena, (d->param_count + 1u) * sizeof *params);
+  const Core **params = arena_alloc(core_arena(m), (d->param_count + 1u) * sizeof *params);
   const Core **indices;
   const Term *t;
   uint32_t n = 0;
   size_t i;
   for (t = d->index; t != NULL && t->kind == TERM_PI; t = t->right)
     n++;
-  indices = arena_alloc(m->arena, ((size_t)n + 1u) * sizeof *indices);
+  indices = arena_alloc(core_arena(m), ((size_t)n + 1u) * sizeof *indices);
   if (params == NULL || indices == NULL)
     return FAIL(c, "OOM", "out of memory");
   c->scope = NULL;
@@ -5001,6 +5005,7 @@ static int check_def_body(Checker *c, const Decl *d, const Value *tv, const Core
   info->name = d->name;
   info->origin = d->origin;
   info->body = body;
+  info->type_core = syntax_type;
   info->type = tv;
   info->value = NULL;
   info->law_only = law;
@@ -5051,7 +5056,7 @@ static int check_state(Checker *c, const Decl *d) {
   if (!name_free(c, d->name) || !check_family(c, d))
     return 0;
   ci = &m->ctors[m->families[m->family_count - 1u].first_ctor];
-  fields = arena_alloc(m->arena, ((size_t)ci->field_count + 1u) * sizeof *fields);
+  fields = arena_alloc(core_arena(m), ((size_t)ci->field_count + 1u) * sizeof *fields);
   if (fields == NULL)
     return FAIL(c, "OOM", "out of memory");
   for (j = 0; j < ci->field_count; j++) {
@@ -5391,11 +5396,12 @@ static int check_generated(Checker *c, const Decl *d) {
    of the shape check: `def D.FIELD.E : Type K := E`. BODY is its checked,
    closed normal form, so erased local references cannot escape. */
 static int check_label(Checker *c, const Decl *d, const Field *field, uint64_t k, const Core *body) {
-  Arena *arena = c->m->arena;
+  Arena *arena = core_arena(c->m);
   size_t size = strlen(d->name) + strlen(field->name) + 4u;
   char *name = arena_alloc(arena, size);
   Decl *e = arena_alloc(arena, sizeof *e);
-  if (name == NULL || e == NULL)
+  const Core *tk = core_leaf(c, CORE_UNIV, k);
+  if (name == NULL || e == NULL || tk == NULL)
     return FAIL(c, "OOM", "out of memory");
   snprintf(name, size, "%s.%s.E", d->name, field->name);
   memset(e, 0, sizeof *e);
@@ -5406,7 +5412,7 @@ static int check_label(Checker *c, const Decl *d, const Field *field, uint64_t k
   e->name = name;
   e->block_count = 1u;
   checker_reset(c, c->decl_index, name);
-  return name_free(c, name) && check_def_body(c, e, val_univ(c->m, k), NULL, body);
+  return name_free(c, name) && check_def_body(c, e, val_univ(c->m, k), tk, body);
 }
 
 /* A cofamily (S4, rule R1): the shape check, then the label types, then
@@ -5419,7 +5425,7 @@ static int check_cofamily(Checker *c, const Decl *d) {
   CocellField *kinds = arena_alloc(m->arena, (count + 1u) * sizeof *kinds);
   uint64_t *labels = arena_alloc(m->arena, (count + 1u) * sizeof *labels);
   const Core **label_types = arena_alloc(m->arena, (count + 1u) * sizeof *label_types);
-  char *source = arena_alloc(m->arena, size);
+  char *source = arena_alloc(core_arena(m), size);
   Text t = {NULL, 0, 0};
   TokenList toks = {0};
   DeclList list = {NULL, 0, 0};
@@ -5433,14 +5439,14 @@ static int check_cofamily(Checker *c, const Decl *d) {
   cocell_text(&t, d, n, kinds);
   t.cap = t.len + 1u;
   t.len = 0;
-  t.text = arena_alloc(m->arena, t.cap);
+  t.text = arena_alloc(core_arena(m), t.cap);
   if (t.text == NULL)
     return FAIL(c, "OOM", "out of memory");
   cocell_text(&t, d, n, kinds);
   for (i = 0; i < count; i++)
     if (kinds[i] == COCELL_LABELLED && !check_label(c, d, &d->ctors[0].fields[i], labels[i], label_types[i]))
       return 0;
-  if (!lex_internal(m->arena, source, t.text, t.len, &toks, m->diag) || !parse_source(m->arena, source, ORIGIN_DOMAIN, &toks, &list, m->diag))
+  if (!lex_internal(core_arena(m), source, t.text, t.len, &toks, m->diag) || !parse_source(core_arena(m), source, ORIGIN_DOMAIN, &toks, &list, m->diag))
     return 0;
   for (i = 0; i < list.count; i++)
     if (!check_generated(c, &list.items[i]))
@@ -5480,13 +5486,19 @@ static int check_decl(Checker *c, const Decl *d) {
 }
 
 /* Checks DECLS in order. *STOP is the index of the last decl that the
-   loop started (S8: the progress of check --json). */
+   loop started (S8: the progress of check --json). S14b2 (Q-S14b2-U6-1 (a)):
+   transient check-time Value/Env allocations live in a scratch arena and are
+   released before eval/lowering so domain check memory does not stay pinned. */
 static int check_decls(Arena *arena, const DeclList *decls, Machine *m, Diag *diag, CheckMode mode, size_t *stop) {
   Checker c;
+  Arena scratch;
   size_t ctors = 0;
   size_t extra = 0;
   size_t i;
+  uint64_t saved_fuel;
+  uint32_t di;
   memset(m, 0, sizeof *m);
+  m->perm = arena;
   m->arena = arena;
   m->diag = diag;
   m->fuel = EVAL_FUEL_STEPS;
@@ -5506,6 +5518,8 @@ static int check_decls(Arena *arena, const DeclList *decls, Machine *m, Diag *di
   m->def_cap = (uint32_t)(decls->count + extra);
   m->family_cap = (uint32_t)(decls->count + extra);
   m->ctor_cap = (uint32_t)ctors;
+  arena_init(&scratch, arena->used_bytes < arena->limit_bytes ? arena->limit_bytes - arena->used_bytes : 0u);
+  m->arena = &scratch;
   memset(&c, 0, sizeof c);
   c.m = m;
   c.decls = decls;
@@ -5514,12 +5528,49 @@ static int check_decls(Arena *arena, const DeclList *decls, Machine *m, Diag *di
   for (i = 0; i < decls->count; i++) {
     *stop = i;
     checker_reset(&c, i, decls->items[i].name);
-    if (!check_decl(&c, &decls->items[i]))
+    if (!check_decl(&c, &decls->items[i])) {
+      Diag saved_diag = *diag;
+      m->def = NULL;
+      m->glue_recs = NULL;
+      m->fresh = 0;
+      for (di = 0; di < m->def_count; di++) {
+        m->defs[di].type = NULL;
+        m->defs[di].value = NULL;
+      }
+      arena_release(&scratch);
+      m->arena = arena;
+      diag_init(diag);
+      m->fuel = EVAL_FUEL_STEPS;
+      for (di = 0; di < m->def_count; di++) {
+        if (m->defs[di].origin != ORIGIN_PROGRAM)
+          continue;
+        m->defs[di].type = eval_core(m, NULL, m->defs[di].type_core);
+      }
+      *diag = saved_diag;
       return 0;
+    }
     /* The other sorts of a block are checked with its first sort (S6). */
     i += decls->items[i].kind == DECL_FAMILY && decls->items[i].block_count > 1u ? decls->items[i].block_count - 1u : 0u;
   }
   m->def = NULL;
+  m->glue_recs = NULL;
+  m->fresh = 0;
+  for (di = 0; di < m->def_count; di++) {
+    m->defs[di].type = NULL;
+    m->defs[di].value = NULL;
+  }
+  arena_release(&scratch);
+  m->arena = arena;
+  saved_fuel = m->fuel;
+  m->fuel = EVAL_FUEL_STEPS;
+  for (di = 0; di < m->def_count; di++) {
+    m->def = m->defs[di].name;
+    m->defs[di].type = eval_core(m, NULL, m->defs[di].type_core);
+    if (m->defs[di].type == NULL)
+      return 0;
+  }
+  m->def = NULL;
+  m->fuel = saved_fuel;
   opaque_run_mode(m); /* S8b2 (Q-S8b2-38 (a)): the run path unfolds each opaque def */
   return 1;
 }

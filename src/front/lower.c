@@ -998,9 +998,13 @@ static int helper_call(Low *l, Buf *b, const Value *v, const char *name, uint32_
 }
 
 /* S9b (Q-S9b-3 (a)): the sealed defs that lower to a helper call when an
-   argument is open. */
-static const char *const HELPER_DEFS[] = {"keyEq", "smEq",  "smMsg",  "pcIn",  "feAdd",
-                                          "feSub", "feMul", "ptMadd", "ptDbl", "keccakF"};
+   argument is open. S14b2 (Q-S14b2-12 (a)): the ML-KEM-768 and base OT
+   helpers of wrk.wasm. */
+static const char *const HELPER_DEFS[] = {
+    "keyEq",      "smEq",      "smMsg",      "pcIn",         "feAdd",      "feSub",
+    "feMul",      "ptMadd",    "ptDbl",      "keccakF",      "mkNtt",      "mkIntt",
+    "mkMulNtt",   "mkSampPut", "mkSampBlk", "mkSampNtt", "mkPrfCbd2", "mkEncryptA", "mkPkeDec",
+    "mkDec12Chk", "mkDec12VChk", "mkBotR1One", "mkBotSendOne", "mkBotR2One"};
 
 /* S9a: a sealed def on open arguments. Unfold the def when no direct word
    lowering applies. S9b: a def of HELPER_DEFS lowers to a helper call. */

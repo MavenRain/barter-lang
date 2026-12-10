@@ -36,3 +36,119 @@ def wkGaOf : WkBlk -> WkBlk -> WkBlk -> Word := fun (a : WkBlk) (b : WkBlk) (c :
 def wkGc : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word := fun (a0 : Word) (a1 : Word) (a2 : Word) (a3 : Word) (b0 : Word) (b1 : Word) (b2 : Word) (b3 : Word) => wkGcOf (wkBlk a0 a1 a2 a3) (wkBlk b0 b1 b2 b3)
 def wkGs : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word := fun (a0 : Word) (a1 : Word) (a2 : Word) (a3 : Word) (b0 : Word) (b1 : Word) (b2 : Word) (b3 : Word) (c0 : Word) (c1 : Word) (c2 : Word) (c3 : Word) => wkGsOf (wkBlk a0 a1 a2 a3) (wkBlk b0 b1 b2 b3) (wkBlk c0 c1 c2 c3)
 def wkGa : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word := fun (a0 : Word) (a1 : Word) (a2 : Word) (a3 : Word) (b0 : Word) (b1 : Word) (b2 : Word) (b3 : Word) (c0 : Word) (c1 : Word) (c2 : Word) (c3 : Word) => wkGaOf (wkBlk a0 a1 a2 a3) (wkBlk b0 b1 b2 b3) (wkBlk c0 c1 c2 c3)
+-- S14b2 U4 (Q-S14b2-3..7 (a)): BDDMN17 base-OT oracle rows (bot_rows in
+-- test/cryptotool.c).
+def bot32Dig : Mk32 -> Word :=
+  fun (x : Mk32) =>
+    wkFn (wkFn (wkFn (wkFn (wkFn (wkFn (wkFn (wkFn 0x811c9dc5w (ma0 x)) (ma1 x)) (ma2 x)) (ma3 x)) (ma4 x)) (ma5 x)) (ma6 x)) (ma7 x)
+def botQDigStep : Word -> MkQ -> Word :=
+  fun (d0 : Word) (q : MkQ) =>
+    wkFn (wkFn (wkFn (wkFn (wkFn (wkFn (wkFn (wkFn (wkFn (wkFn (wkFn (wkFn (wkFn (wkFn (wkFn (wkFn d0 (mw0 q)) (mw1 q)) (mw2 q)) (mw3 q)) (mw4 q)) (mw5 q)) (mw6 q)) (mw7 q)) (mw8 q)) (mw9 q)) (mw10 q)) (mw11 q)) (mw12 q)) (mw13 q)) (mw14 q)) (mw15 q)
+def botPlDig : MkPl -> Word :=
+  fun (p : MkPl) =>
+    botQDigStep (botQDigStep (botQDigStep (botQDigStep (botQDigStep (botQDigStep (botQDigStep (botQDigStep (botQDigStep (botQDigStep (botQDigStep (botQDigStep (botQDigStep (botQDigStep (botQDigStep (botQDigStep 0x811c9dc5w (mq0 p)) (mq1 p)) (mq2 p)) (mq3 p)) (mq4 p)) (mq5 p)) (mq6 p)) (mq7 p)) (mq8 p)) (mq9 p)) (mq10 p)) (mq11 p)) (mq12 p)) (mq13 p)) (mq14 p)) (mq15 p)
+def botVecDig : MkVec -> Word :=
+  fun (v : MkVec) => wkFn (wkFn (botPlDig (mv0 v)) (botPlDig (mv1 v))) (botPlDig (mv2 v))
+def botVdVecDig : Verdict MkVec -> Word :=
+  fun (v : Verdict MkVec) => elim (fun (u : Verdict MkVec) => Word) (fun (x : MkVec) => botVecDig x) (fun (r : Reason) => 0xdeadbeefw) v
+def botVdDecPlDig : Verdict MkDecPl -> Word :=
+  fun (v : Verdict MkDecPl) => elim (fun (u : Verdict MkDecPl) => Word) (fun (p : MkDecPl) => botPlDig (mdPl p)) (fun (r : Reason) => 0xdeadbeefw) v
+def botVdBufDig : Verdict WkBuf -> Word :=
+  fun (v : Verdict WkBuf) => elim (fun (u : Verdict WkBuf) => Word) (fun (b : WkBuf) => wkBufDig b) (fun (r : Reason) => 0xdeadbeefw) v
+def botGen32 : Word -> Mk32 :=
+  fun (s : Word) =>
+    mk32
+      (wMul (wAdd s 0w) 0x9e3779b1w) (wMul (wAdd s 1w) 0x9e3779b1w) (wMul (wAdd s 2w) 0x9e3779b1w) (wMul (wAdd s 3w) 0x9e3779b1w)
+      (wMul (wAdd s 4w) 0x9e3779b1w) (wMul (wAdd s 5w) 0x9e3779b1w) (wMul (wAdd s 6w) 0x9e3779b1w) (wMul (wAdd s 7w) 0x9e3779b1w)
+def botGenSeed : Word -> Seed := fun (s : Word) => mkSeedOf (botGen32 s)
+def botPrgD : Word -> Word -> Word -> Word :=
+  fun (sd : Word) (j : Word) (phase : Word) =>
+    bot32Dig (mkCcLo (mkBotSendPrg (botGenSeed sd) j phase))
+def botGenQ : Word -> Word -> MkQ :=
+  fun (s : Word) (off : Word) =>
+    mkQ
+      (mkBar (wMul (wAdd s (wAdd off 0w)) 0x9e3779b1w)) (mkBar (wMul (wAdd s (wAdd off 1w)) 0x9e3779b1w))
+      (mkBar (wMul (wAdd s (wAdd off 2w)) 0x9e3779b1w)) (mkBar (wMul (wAdd s (wAdd off 3w)) 0x9e3779b1w))
+      (mkBar (wMul (wAdd s (wAdd off 4w)) 0x9e3779b1w)) (mkBar (wMul (wAdd s (wAdd off 5w)) 0x9e3779b1w))
+      (mkBar (wMul (wAdd s (wAdd off 6w)) 0x9e3779b1w)) (mkBar (wMul (wAdd s (wAdd off 7w)) 0x9e3779b1w))
+      (mkBar (wMul (wAdd s (wAdd off 8w)) 0x9e3779b1w)) (mkBar (wMul (wAdd s (wAdd off 9w)) 0x9e3779b1w))
+      (mkBar (wMul (wAdd s (wAdd off 10w)) 0x9e3779b1w)) (mkBar (wMul (wAdd s (wAdd off 11w)) 0x9e3779b1w))
+      (mkBar (wMul (wAdd s (wAdd off 12w)) 0x9e3779b1w)) (mkBar (wMul (wAdd s (wAdd off 13w)) 0x9e3779b1w))
+      (mkBar (wMul (wAdd s (wAdd off 14w)) 0x9e3779b1w)) (mkBar (wMul (wAdd s (wAdd off 15w)) 0x9e3779b1w))
+def botGenPl : Word -> MkPl :=
+  fun (s : Word) =>
+    mkPl (botGenQ s 0w) (botGenQ s 16w) (botGenQ s 32w) (botGenQ s 48w) (botGenQ s 64w) (botGenQ s 80w) (botGenQ s 96w) (botGenQ s 112w) (botGenQ s 128w) (botGenQ s 144w) (botGenQ s 160w) (botGenQ s 176w) (botGenQ s 192w) (botGenQ s 208w) (botGenQ s 224w) (botGenQ s 240w)
+def botRhoD : Word -> Word := fun (sidS : Word) => bot32Dig (mkBotRho (botGen32 sidS))
+def botRo1D : Word -> Word -> Word -> Word :=
+  fun (sidS : Word) (j : Word) (sS : Word) => botVdVecDig (mkBotRo1 (botGen32 sidS) j (botGen32 sS))
+def botRo2D : Word -> Word -> Word -> Word :=
+  fun (sidS : Word) (j : Word) (pS : Word) => bot32Dig (mkBotRo2 (botGen32 sidS) j (botGen32 pS))
+def botDec12ChkD : Word -> Word -> Word :=
+  fun (s : Word) (badC : Word) =>
+    ((fun (enc : WkBuf) =>
+      botVdDecPlDig
+        (mkDec12Chk
+          (either
+            (fun (u : Unit) => wkCons (wOr (wAnd (mkHd enc) 0xfffff000w) (wAnd badC 0xfffw)) (mkTl enc))
+            (fun (u : Unit) => enc)
+            (wEq badC 0w))))
+      (mkEnc12 (botGenPl s) wkNil))
+def botSendRejD : Word -> Word -> Word -> Word -> Word :=
+  fun (sdR : Word) (sdS : Word) (sidS : Word) (j : Word) =>
+    ((fun (sid : Mk32) =>
+      elim (fun (u : Verdict MkMat) => Word)
+        (fun (a : MkMat) =>
+          elim (fun (v : Verdict WkBuf) => Word)
+            (fun (r1 : WkBuf) =>
+              ((fun (pk0Raw : WkBuf) =>
+                elim (fun (w : Verdict MkBotSendStep) => Word)
+                  (fun (st : MkBotSendStep) => wkBufDig (mbsOut st))
+                  (fun (r : Reason) => 0xdeadbeefw)
+                  (mkBotSendOne a (mkBotSdSend (botGenSeed sdS) sid) sid j
+                    (mk32Cons (mkTake32 r1) (wkCons (wOr (wAnd (mkHd pk0Raw) 0xfffff000w) 3329w) (mkTl pk0Raw)))))
+                (mkDrop8 r1)))
+            (fun (r : Reason) => 0xdeadbeefw)
+            (mkBotR1One a (mkBotSdRecv (botGenSeed sdR) sid) sid j 0w wkNil))
+        (fun (r : Reason) => 0xdeadbeefw)
+        (mkBotGenA sid))
+      (botGen32 sidS))
+def botR1D : Word -> Word -> Word -> Word -> Word :=
+  fun (sdR : Word) (sidS : Word) (j : Word) (c : Word) =>
+    ((fun (sid : Mk32) =>
+      botVdBufDig (mkBotRecv1 (botGenSeed sdR) (mk32Cons sid (wkCons j (wkCons 1w (wkCons c wkNil))))))
+      (botGen32 sidS))
+def botSendD : Word -> Word -> Word -> Word -> Word -> Word :=
+  fun (sdR : Word) (sdS : Word) (sidS : Word) (j : Word) (c : Word) =>
+    ((fun (sid : Mk32) =>
+      elim (fun (u : Verdict MkMat) => Word)
+        (fun (a : MkMat) =>
+          elim (fun (v : Verdict WkBuf) => Word)
+            (fun (r1 : WkBuf) =>
+              elim (fun (w : Verdict MkBotSendStep) => Word)
+                (fun (st : MkBotSendStep) => wkBufDig (mbsOut st))
+                (fun (r : Reason) => 0xdeadbeefw)
+                (mkBotSendOne a (mkBotSdSend (botGenSeed sdS) sid) sid j r1))
+            (fun (r : Reason) => 0xdeadbeefw)
+            (mkBotR1One a (mkBotSdRecv (botGenSeed sdR) sid) sid j c wkNil))
+        (fun (r : Reason) => 0xdeadbeefw)
+        (mkBotGenA sid))
+      (botGen32 sidS))
+def botR2D : Word -> Word -> Word -> Word -> Word -> Word :=
+  fun (sdR : Word) (sdS : Word) (sidS : Word) (j : Word) (c : Word) =>
+    ((fun (sid : Mk32) =>
+      ((fun (sdr : Seed) =>
+        elim (fun (u : Verdict MkMat) => Word)
+          (fun (a : MkMat) =>
+            elim (fun (v : Verdict WkBuf) => Word)
+              (fun (r1 : WkBuf) =>
+                elim (fun (w : Verdict MkBotSendStep) => Word)
+                  (fun (st : MkBotSendStep) =>
+                    bot32Dig (mbrMsg (mkBotR2One sdr sid j c (mbsOut st))))
+                  (fun (r : Reason) => 0xdeadbeefw)
+                  (mkBotSendOne a (mkBotSdSend (botGenSeed sdS) sid) sid j r1))
+              (fun (r : Reason) => 0xdeadbeefw)
+              (mkBotR1One a sdr sid j c wkNil))
+          (fun (r : Reason) => 0xdeadbeefw)
+          (mkBotGenA sid))
+        (mkBotSdRecv (botGenSeed sdR) sid)))
+      (botGen32 sidS))

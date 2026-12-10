@@ -66,3 +66,19 @@ def wkTransposeT1 : WkMat -> WkBuf :=
 -- and returns their 4-Word product modulo X^128 + X^7 + X^2 + X + 1 at bytes 0..31.
 def wkGfMulT1 : WkBlk -> WkBlk -> WkBlk :=
   fun (a : WkBlk) (b : WkBlk) => wkGfMul a b
+-- S14b2 U4 (Q-S14b2-3..7 (a)): BDDMN17 post-quantum base OT host-form entries
+-- (Seed at bytes 192..255, WkBuf at byte 256, wide_base 524552, 1 <= n <= 64).
+-- wkBotRecv1 takes [sid (8), j0 (1), n (1), c_0..c_{n-1} (n)] and emits
+-- n * [s_j (8), pk_0 (288)] = 296 * n Words.
+def wkBotRecv1 : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => mkBotRecv1 sd inp
+-- wkBotSend takes [sid (8), j0 (1), n (1)] || recv1_out (10 + 296 * n Words)
+-- and emits n * [m'_0 (8), m'_1 (8), ct_0 (272), ct_1 (272)] = 560 * n Words.
+-- The sender PRG keeps the high index bit in its nonce tag so all Word
+-- indices select distinct randomness, including indices at or above 2^31.
+def wkBotSend : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => mkBotSend sd inp
+-- wkBotRecv2 takes [sid (8), j0 (1), n (1), c_0..c_{n-1} (n)] || send_out
+-- (10 + 561 * n Words) and emits n * [m_{c_j} (8)] = 8 * n Words.
+def wkBotRecv2 : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => mkBotRecv2 sd inp

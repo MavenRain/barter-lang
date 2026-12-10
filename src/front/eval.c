@@ -600,7 +600,10 @@ static const char *const LOWER_SEALED_DEFS[] = {
   "wlFesOn", "hkScGo", "hkSqs", "hkCat", "hkShSqOn",
   "hkHorn", "hkShFd", "hkBInvOn", "hkShFoldOn", "hkShGeo",
   "hkShScFo", "hkDot", "hkPtSeg",
-  "keccakF", "feMul", "ptMadd", "ptDbl"
+  "keccakF", "feMul", "ptMadd", "ptDbl",
+  "mkNtt", "mkIntt", "mkMulNtt", "mkSampPut", "mkSampBlk", "mkSampNtt", "mkPrfCbd2",
+  "mkEncryptA", "mkPkeDec", "mkDec12Chk", "mkDec12VChk",
+  "mkBotR1One", "mkBotSendOne", "mkBotR2One"
 };
 
 void seal_lowering(Machine *m) {
@@ -5421,8 +5424,12 @@ int conv_values(Machine *m, uint32_t level, const Value *a, const Value *b) {
   return same;
 }
 
+static Arena *core_arena(Machine *m) {
+  return m->perm != NULL ? m->perm : m->arena;
+}
+
 static Core *new_core(Machine *m, CoreKind kind) {
-  Core *c = arena_alloc(m->arena, sizeof *c);
+  Core *c = arena_alloc(core_arena(m), sizeof *c);
   if (c == NULL) {
     oom(m);
     return NULL;
@@ -5478,7 +5485,7 @@ static const Core *core_pair(Machine *m, CoreKind kind, const Core *a, const Cor
 
 /* The two ends of a PATHP or a PAPP value. */
 static const Core *const *quote_ends(Machine *m, uint32_t level, const Value *v) {
-  const Core **ends = arena_alloc(m->arena, 2u * sizeof *ends);
+  const Core **ends = arena_alloc(core_arena(m), 2u * sizeof *ends);
   if (ends == NULL) {
     oom(m);
     return NULL;
@@ -5559,7 +5566,7 @@ static const Core *quote_papp(Machine *m, uint32_t level, const Value *v) {
 }
 
 static const Core *quote_op(Machine *m, uint32_t level, const Value *v) {
-  const Core **args = arena_alloc(m->arena, ((size_t)v->argc + 1u) * sizeof *args);
+  const Core **args = arena_alloc(core_arena(m), ((size_t)v->argc + 1u) * sizeof *args);
   Core *c;
   uint32_t i;
   if (args == NULL) {

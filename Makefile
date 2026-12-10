@@ -27,7 +27,7 @@ BARTERD_HDR = src/wasmop.h $(wildcard src/barterd/*.h)
 # pairing vectors of the oracle (S8c).
 CRYPTO = src/crypto/u256.c src/crypto/bn254.c src/crypto/keccak.c src/crypto/poseidon.c src/crypto/pairing.c
 CRYPTO_TOOL = test/cryptotool.c $(CRYPTO)
-CRYPTO_DATA = test/eip197.h
+CRYPTO_DATA = test/eip197.h test/mlkem_acvp.h
 HEADERS = $(wildcard src/*.h src/front/*.h src/crypto/*.h src/barterd/*.h)
 
 .PHONY: build check check-clang clean

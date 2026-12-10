@@ -313,6 +313,7 @@ typedef struct {
   const char *name;
   Origin origin;
   const Core *body;
+  const Core *type_core; /* S14b2 (Q-S14b2-U6-1 (a)): elaborated type core in perm */
   const Value *type;
   const Value *value; /* computed when first used */
   /* A law-only def (S5, rule O7): a `law def` of the domain, or a guest def
@@ -328,7 +329,7 @@ typedef struct {
 } DefInfo;
 
 /* S9b (Q-S9b-3 (a)), S9c1 (Q-S9c-u3b-1 (a)): maximum count of sealed defs for lowering (eval.c LOWER_SEALED_DEFS). */
-#define SEAL_MAX 64u
+#define SEAL_MAX 96u
 
 typedef struct {
   uint32_t def;
@@ -340,6 +341,7 @@ typedef struct {
    function gets this context. */
 typedef struct {
   Arena *arena;
+  Arena *perm; /* S14b2 (Q-S14b2-U6-1 (a)): permanent AST/Core/table arena */
   Diag *diag;
   const char *def; /* the current definition, for diagnostics */
   DefInfo *defs;

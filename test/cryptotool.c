@@ -34,6 +34,7 @@
 #include "crypto/pairing.h"
 #include "crypto/poseidon.h"
 #include "eip197.h"
+#include "mlkem_acvp.h"
 
 /* The modulus less one and less two, the most significant digit first.
    Source: ratify-lang test/cryptotool.c ORDER_LESS_ONE and PRIME_LESS_TWO.
@@ -4386,6 +4387,1721 @@ static void wrk_rows(Rng *rng, unsigned *bad) {
   }
 }
 
+/* S14b2 U2 (Q-S14b2-10 (a)): independent C99 SHA3/SHAKE (FIPS 202) and
+   ML-KEM-768 (FIPS 203) reference oracle. Uses plain integer % 3329 and
+   bit-by-bit ByteEncode/ByteDecode so it stays completely independent from
+   the guest Barrett/Shoup and word-packed definitions in domain/domain.lang. */
+#define MK_Q 3329u
+#define MK_K 3u
+#define MK_REJECT_TAG 0xdeadbeefu
+
+static const uint64_t MK_RC[24] = {
+    0x0000000000000001ULL, 0x0000000000008082ULL, 0x800000000000808aULL,
+    0x8000000080008000ULL, 0x000000000000808bULL, 0x0000000080000001ULL,
+    0x8000000080008081ULL, 0x8000000000008009ULL, 0x000000000000008aULL,
+    0x0000000000000088ULL, 0x0000000080008009ULL, 0x000000008000000aULL,
+    0x000000008000808bULL, 0x800000000000008bULL, 0x8000000000008089ULL,
+    0x8000000000008003ULL, 0x8000000000008002ULL, 0x8000000000000080ULL,
+    0x000000000000800aULL, 0x800000008000000aULL, 0x8000000080008081ULL,
+    0x8000000000008080ULL, 0x0000000080000001ULL, 0x8000000080008008ULL,
+};
+
+static const unsigned MK_ROTC[24] = {
+    1u,  3u,  6u,  10u, 15u, 21u, 28u, 36u, 45u, 55u, 2u,  14u,
+    27u, 41u, 56u, 8u,  25u, 43u, 62u, 18u, 39u, 61u, 20u, 44u,
+};
+
+static const unsigned MK_PILN[24] = {
+    10u, 7u,  11u, 17u, 18u, 3u,  5u,  16u, 8u,  21u, 24u, 4u,
+    15u, 23u, 19u, 13u, 12u, 2u,  20u, 14u, 22u, 9u,  6u,  1u,
+};
+
+static uint64_t mk_rotl64(uint64_t x, unsigned n) {
+  return (x << n) | (x >> (64u - n));
+}
+
+static void mk_keccakf(uint64_t st[25]) {
+  unsigned r;
+  unsigned i;
+  unsigned j;
+  uint64_t t;
+  uint64_t bc[5];
+  for (r = 0u; r < 24u; r++) {
+    for (i = 0u; i < 5u; i++)
+      bc[i] = st[i] ^ st[i + 5u] ^ st[i + 10u] ^ st[i + 15u] ^ st[i + 20u];
+    for (i = 0u; i < 5u; i++) {
+      t = bc[(i + 4u) % 5u] ^ mk_rotl64(bc[(i + 1u) % 5u], 1u);
+      for (j = 0u; j < 25u; j += 5u)
+        st[j + i] ^= t;
+    }
+    t = st[1];
+    for (i = 0u; i < 24u; i++) {
+      j = MK_PILN[i];
+      bc[0] = st[j];
+      st[j] = mk_rotl64(t, MK_ROTC[i]);
+      t = bc[0];
+    }
+    for (j = 0u; j < 25u; j += 5u) {
+      for (i = 0u; i < 5u; i++)
+        bc[i] = st[j + i];
+      for (i = 0u; i < 5u; i++)
+        st[j + i] ^= (~bc[(i + 1u) % 5u]) & bc[(i + 2u) % 5u];
+    }
+    st[0] ^= MK_RC[r];
+  }
+}
+
+static void mk_sponge(size_t rate, uint8_t dom, const uint8_t *in, size_t inlen,
+                      uint8_t *out, size_t outlen) {
+  uint64_t st[25];
+  uint8_t blk[168];
+  size_t i;
+  size_t take;
+  memset(st, 0, sizeof st);
+  while (inlen >= rate) {
+    for (i = 0u; i < rate; i++)
+      st[i / 8u] ^= (uint64_t)in[i] << (8u * (i % 8u));
+    mk_keccakf(st);
+    in += rate;
+    inlen -= rate;
+  }
+  memset(blk, 0, sizeof blk);
+  if (inlen > 0u)
+    memcpy(blk, in, inlen);
+  blk[inlen] ^= dom;
+  blk[rate - 1u] ^= 0x80u;
+  for (i = 0u; i < rate; i++)
+    st[i / 8u] ^= (uint64_t)blk[i] << (8u * (i % 8u));
+  mk_keccakf(st);
+  while (outlen > 0u) {
+    take = outlen < rate ? outlen : rate;
+    for (i = 0u; i < take; i++)
+      out[i] = (uint8_t)(st[i / 8u] >> (8u * (i % 8u)));
+    out += take;
+    outlen -= take;
+    if (outlen > 0u)
+      mk_keccakf(st);
+  }
+}
+
+static void mk_sha3_256(const uint8_t *in, size_t n, uint8_t out[32]) {
+  mk_sponge(136u, 0x06u, in, n, out, 32u);
+}
+
+static void mk_sha3_512(const uint8_t *in, size_t n, uint8_t out[64]) {
+  mk_sponge(72u, 0x06u, in, n, out, 64u);
+}
+
+static void mk_shake128(const uint8_t *in, size_t n, uint8_t *out, size_t outlen) {
+  mk_sponge(168u, 0x1fu, in, n, out, outlen);
+}
+
+static void mk_shake256(const uint8_t *in, size_t n, uint8_t *out, size_t outlen) {
+  mk_sponge(136u, 0x1fu, in, n, out, outlen);
+}
+
+static uint32_t mk_load_le32(const uint8_t *p) {
+  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
+         ((uint32_t)p[3] << 24);
+}
+
+static void mk_store_le32(uint8_t *p, uint32_t w) {
+  p[0] = (uint8_t)(w & 0xffu);
+  p[1] = (uint8_t)((w >> 8) & 0xffu);
+  p[2] = (uint8_t)((w >> 16) & 0xffu);
+  p[3] = (uint8_t)((w >> 24) & 0xffu);
+}
+
+static uint32_t mk_bytes_dig_l(const uint8_t *b, size_t nbytes) {
+  uint32_t d = 0x811c9dc5u;
+  size_t i;
+  for (i = 0u; i < nbytes; i += 4u)
+    d = wk_fn(d, mk_load_le32(b + i));
+  return d;
+}
+
+static uint32_t mk_bytes_dig_r(const uint8_t *b, size_t nbytes) {
+  uint32_t d = 0x811c9dc5u;
+  size_t i;
+  for (i = nbytes; i >= 4u; i -= 4u)
+    d = wk_fn(d, mk_load_le32(b + i - 4u));
+  return d;
+}
+
+static uint32_t mk_poly_dig(const uint16_t f[256]) {
+  uint32_t d = 0x811c9dc5u;
+  size_t i;
+  for (i = 0u; i < 256u; i++)
+    d = wk_fn(d, (uint32_t)f[i]);
+  return d;
+}
+
+static uint32_t mk_vec_dig(const uint16_t v[MK_K][256]) {
+  return wk_fn(wk_fn(mk_poly_dig(v[0]), mk_poly_dig(v[1])), mk_poly_dig(v[2]));
+}
+
+static void mk_put_row(const char *name, const uint32_t *args, size_t n, uint32_t r) {
+  size_t i;
+  printf("test/crypto/mlkem %s", name);
+  for (i = 0u; i < n; i++)
+    put_word(args[i]);
+  printf(" =>");
+  put_word(r);
+  putchar('\n');
+}
+
+static unsigned mk_br7(unsigned x) {
+  unsigned r = 0u;
+  unsigned k;
+  for (k = 0u; k < 7u; k++)
+    if (x & (1u << k))
+      r |= 1u << (6u - k);
+  return r;
+}
+
+static uint16_t mk_pow_q(unsigned b, unsigned e) {
+  uint32_t r = 1u;
+  uint32_t x = b % MK_Q;
+  while (e > 0u) {
+    if (e & 1u)
+      r = (r * x) % MK_Q;
+    x = (x * x) % MK_Q;
+    e >>= 1u;
+  }
+  return (uint16_t)r;
+}
+
+static uint16_t MK_ZE[128];
+static uint16_t MK_GA[128];
+
+static void mk_init_tables(void) {
+  unsigned i;
+  for (i = 0u; i < 128u; i++) {
+    unsigned br = mk_br7(i);
+    MK_ZE[i] = mk_pow_q(17u, br);
+    MK_GA[i] = mk_pow_q(17u, 2u * br + 1u);
+  }
+}
+
+static void mk_ntt(uint16_t f[256]) {
+  unsigned idx = 1u;
+  unsigned len;
+  unsigned s;
+  unsigned j;
+  for (len = 128u; len >= 2u; len >>= 1u) {
+    for (s = 0u; s < 256u; s += 2u * len) {
+      uint32_t z = MK_ZE[idx++];
+      for (j = s; j < s + len; j++) {
+        uint32_t t = (z * (uint32_t)f[j + len]) % MK_Q;
+        uint32_t a = f[j];
+        f[j + len] = (uint16_t)((a + MK_Q - t) % MK_Q);
+        f[j] = (uint16_t)((a + t) % MK_Q);
+      }
+    }
+  }
+}
+
+static void mk_intt(uint16_t f[256]) {
+  unsigned idx = 127u;
+  unsigned len;
+  unsigned s;
+  unsigned j;
+  for (len = 2u; len <= 128u; len <<= 1u) {
+    for (s = 0u; s < 256u; s += 2u * len) {
+      uint32_t z = MK_ZE[idx--];
+      for (j = s; j < s + len; j++) {
+        uint32_t t = f[j];
+        uint32_t b = f[j + len];
+        f[j] = (uint16_t)((t + b) % MK_Q);
+        f[j + len] = (uint16_t)((z * ((b + MK_Q - t) % MK_Q)) % MK_Q);
+      }
+    }
+  }
+  for (j = 0u; j < 256u; j++)
+    f[j] = (uint16_t)(((uint32_t)f[j] * 3303u) % MK_Q);
+}
+
+static void mk_mulntt(const uint16_t a[256], const uint16_t b[256], uint16_t out[256]) {
+  unsigned i;
+  for (i = 0u; i < 128u; i++) {
+    uint32_t a0 = a[2u * i];
+    uint32_t a1 = a[2u * i + 1u];
+    uint32_t b0 = b[2u * i];
+    uint32_t b1 = b[2u * i + 1u];
+    out[2u * i] = (uint16_t)((a0 * b0 + ((a1 * b1) % MK_Q) * (uint32_t)MK_GA[i]) % MK_Q);
+    out[2u * i + 1u] = (uint16_t)((a0 * b1 + a1 * b0) % MK_Q);
+  }
+}
+
+static void mk_schoolbook(const uint16_t a[256], const uint16_t b[256], uint16_t out[256]) {
+  uint32_t c[256];
+  unsigned i;
+  unsigned j;
+  for (i = 0u; i < 256u; i++)
+    c[i] = 0u;
+  for (i = 0u; i < 256u; i++) {
+    for (j = 0u; j < 256u; j++) {
+      uint32_t p = ((uint32_t)a[i] * (uint32_t)b[j]) % MK_Q;
+      unsigned k = i + j;
+      if (k < 256u)
+        c[k] = (c[k] + p) % MK_Q;
+      else
+        c[k - 256u] = (c[k - 256u] + MK_Q - p) % MK_Q;
+    }
+  }
+  for (i = 0u; i < 256u; i++)
+    out[i] = (uint16_t)c[i];
+}
+
+static void mk_poly_add(const uint16_t a[256], const uint16_t b[256], uint16_t out[256]) {
+  unsigned i;
+  for (i = 0u; i < 256u; i++)
+    out[i] = (uint16_t)(((uint32_t)a[i] + (uint32_t)b[i]) % MK_Q);
+}
+
+static void mk_poly_sub(const uint16_t a[256], const uint16_t b[256], uint16_t out[256]) {
+  unsigned i;
+  for (i = 0u; i < 256u; i++)
+    out[i] = (uint16_t)(((uint32_t)a[i] + MK_Q - (uint32_t)b[i]) % MK_Q);
+}
+
+static int mk_sample_ntt_buf(const uint8_t buf[840], uint16_t out[256]) {
+  unsigned j = 0u;
+  unsigned pos;
+  for (pos = 0u; pos + 3u <= 840u && j < 256u; pos += 3u) {
+    uint16_t d1 = (uint16_t)((uint32_t)buf[pos] | (((uint32_t)buf[pos + 1u] & 0x0fu) << 8));
+    uint16_t d2 = (uint16_t)(((uint32_t)buf[pos + 1u] >> 4) | ((uint32_t)buf[pos + 2u] << 4));
+    if (d1 < MK_Q)
+      out[j++] = d1;
+    if (d2 < MK_Q && j < 256u)
+      out[j++] = d2;
+  }
+  return j == 256u ? 1 : 0;
+}
+
+static int mk_sample_ntt(const uint8_t rho[32], uint8_t j, uint8_t i, uint16_t out[256]) {
+  uint8_t in[34];
+  uint8_t buf[840];
+  memcpy(in, rho, 32u);
+  in[32] = j;
+  in[33] = i;
+  mk_shake128(in, 34u, buf, 840u);
+  return mk_sample_ntt_buf(buf, out);
+}
+
+static void mk_prf2(const uint8_t s[32], uint8_t b, uint8_t out[128]) {
+  uint8_t in[33];
+  memcpy(in, s, 32u);
+  in[32] = b;
+  mk_shake256(in, 33u, out, 128u);
+}
+
+static void mk_sample_cbd2(const uint8_t b[128], uint16_t out[256]) {
+  unsigned i;
+  for (i = 0u; i < 256u; i++) {
+    unsigned bit = 4u * i;
+    unsigned x = ((b[bit >> 3] >> (bit & 7u)) & 1u) +
+                 ((b[(bit + 1u) >> 3] >> ((bit + 1u) & 7u)) & 1u);
+    unsigned y = ((b[(bit + 2u) >> 3] >> ((bit + 2u) & 7u)) & 1u) +
+                 ((b[(bit + 3u) >> 3] >> ((bit + 3u) & 7u)) & 1u);
+    out[i] = (uint16_t)((x + MK_Q - y) % MK_Q);
+  }
+}
+
+static uint16_t mk_compress(unsigned d, uint16_t x) {
+  uint32_t mask = (1u << d) - 1u;
+  return (uint16_t)(((((uint32_t)x << d) + 1664u) / MK_Q) & mask);
+}
+
+static uint16_t mk_decompress(unsigned d, uint16_t y) {
+  return (uint16_t)((((uint32_t)y * MK_Q) + (1u << (d - 1u))) >> d);
+}
+
+static void mk_byte_encode(unsigned d, const uint16_t f[256], uint8_t *out) {
+  unsigned i;
+  unsigned j;
+  memset(out, 0, 32u * d);
+  for (i = 0u; i < 256u; i++) {
+    uint32_t a = f[i];
+    for (j = 0u; j < d; j++) {
+      unsigned bit = i * d + j;
+      if ((a >> j) & 1u)
+        out[bit >> 3] |= (uint8_t)(1u << (bit & 7u));
+    }
+  }
+}
+
+static void mk_byte_decode(unsigned d, const uint8_t *in, uint16_t f[256]) {
+  unsigned i;
+  unsigned j;
+  for (i = 0u; i < 256u; i++) {
+    uint32_t acc = 0u;
+    for (j = 0u; j < d; j++) {
+      unsigned bit = i * d + j;
+      acc |= (uint32_t)((in[bit >> 3] >> (bit & 7u)) & 1u) << j;
+    }
+    f[i] = (uint16_t)(d == 12u ? (acc % MK_Q) : acc);
+  }
+}
+
+static int mk_byte_decode12_chk(const uint8_t in[384], uint16_t f[256]) {
+  unsigned i;
+  unsigned j;
+  for (i = 0u; i < 256u; i++) {
+    uint32_t acc = 0u;
+    for (j = 0u; j < 12u; j++) {
+      unsigned bit = i * 12u + j;
+      acc |= (uint32_t)((in[bit >> 3] >> (bit & 7u)) & 1u) << j;
+    }
+    if (acc >= MK_Q)
+      return 0;
+    f[i] = (uint16_t)acc;
+  }
+  return 1;
+}
+
+static int mk_pke_keygen(const uint8_t d[32], uint8_t ek[1184], uint8_t dk[1152]) {
+  uint8_t g_in[33];
+  uint8_t g_out[64];
+  const uint8_t *rho = g_out;
+  const uint8_t *sigma = g_out + 32;
+  uint16_t a_hat[MK_K][MK_K][256];
+  uint16_t s_hat[MK_K][256];
+  uint16_t e_hat[MK_K][256];
+  uint16_t t_hat[MK_K][256];
+  uint8_t prf[128];
+  unsigned i;
+  unsigned j;
+  memcpy(g_in, d, 32u);
+  g_in[32] = (uint8_t)MK_K;
+  mk_sha3_512(g_in, 33u, g_out);
+  for (i = 0u; i < MK_K; i++) {
+    for (j = 0u; j < MK_K; j++)
+      if (!mk_sample_ntt(rho, (uint8_t)j, (uint8_t)i, a_hat[i][j]))
+        return 0;
+  }
+  for (i = 0u; i < MK_K; i++) {
+    mk_prf2(sigma, (uint8_t)i, prf);
+    mk_sample_cbd2(prf, s_hat[i]);
+    mk_ntt(s_hat[i]);
+    mk_prf2(sigma, (uint8_t)(MK_K + i), prf);
+    mk_sample_cbd2(prf, e_hat[i]);
+    mk_ntt(e_hat[i]);
+  }
+  for (i = 0u; i < MK_K; i++) {
+    uint16_t acc[256];
+    uint16_t prod[256];
+    memset(acc, 0, sizeof acc);
+    for (j = 0u; j < MK_K; j++) {
+      mk_mulntt(a_hat[i][j], s_hat[j], prod);
+      mk_poly_add(acc, prod, acc);
+    }
+    mk_poly_add(acc, e_hat[i], t_hat[i]);
+    mk_byte_encode(12u, t_hat[i], ek + 384u * i);
+    mk_byte_encode(12u, s_hat[i], dk + 384u * i);
+  }
+  memcpy(ek + 1152u, rho, 32u);
+  return 1;
+}
+
+static int mk_pke_encrypt(const uint8_t ek[1184], const uint8_t m[32],
+                          const uint8_t r[32], uint8_t c[1088]) {
+  uint16_t t_hat[MK_K][256];
+  uint16_t a_hat[MK_K][MK_K][256];
+  uint16_t y_hat[MK_K][256];
+  uint16_t e1[MK_K][256];
+  uint16_t e2[256];
+  uint16_t u[MK_K][256];
+  uint16_t v[256];
+  uint16_t mu[256];
+  uint16_t tmp[256];
+  uint8_t prf[128];
+  const uint8_t *rho = ek + 1152u;
+  unsigned i;
+  unsigned j;
+  for (i = 0u; i < MK_K; i++)
+    mk_byte_decode(12u, ek + 384u * i, t_hat[i]);
+  for (i = 0u; i < MK_K; i++) {
+    for (j = 0u; j < MK_K; j++)
+      if (!mk_sample_ntt(rho, (uint8_t)j, (uint8_t)i, a_hat[i][j]))
+        return 0;
+  }
+  for (i = 0u; i < MK_K; i++) {
+    mk_prf2(r, (uint8_t)i, prf);
+    mk_sample_cbd2(prf, y_hat[i]);
+    mk_ntt(y_hat[i]);
+    mk_prf2(r, (uint8_t)(MK_K + i), prf);
+    mk_sample_cbd2(prf, e1[i]);
+  }
+  mk_prf2(r, (uint8_t)(2u * MK_K), prf);
+  mk_sample_cbd2(prf, e2);
+  for (i = 0u; i < MK_K; i++) {
+    memset(u[i], 0, sizeof u[i]);
+    for (j = 0u; j < MK_K; j++) {
+      mk_mulntt(a_hat[j][i], y_hat[j], tmp);
+      mk_poly_add(u[i], tmp, u[i]);
+    }
+    mk_intt(u[i]);
+    mk_poly_add(u[i], e1[i], u[i]);
+    for (j = 0u; j < 256u; j++)
+      tmp[j] = mk_compress(10u, u[i][j]);
+    mk_byte_encode(10u, tmp, c + 320u * i);
+  }
+  mk_byte_decode(1u, m, mu);
+  for (j = 0u; j < 256u; j++)
+    mu[j] = mk_decompress(1u, mu[j]);
+  memset(v, 0, sizeof v);
+  for (j = 0u; j < MK_K; j++) {
+    mk_mulntt(t_hat[j], y_hat[j], tmp);
+    mk_poly_add(v, tmp, v);
+  }
+  mk_intt(v);
+  mk_poly_add(v, e2, v);
+  mk_poly_add(v, mu, v);
+  for (j = 0u; j < 256u; j++)
+    tmp[j] = mk_compress(4u, v[j]);
+  mk_byte_encode(4u, tmp, c + 960u);
+  return 1;
+}
+
+static void mk_pke_decrypt(const uint8_t dk[1152], const uint8_t c[1088], uint8_t m[32]) {
+  uint16_t u[MK_K][256];
+  uint16_t v[256];
+  uint16_t s_hat[MK_K][256];
+  uint16_t acc[256];
+  uint16_t prod[256];
+  uint16_t w[256];
+  unsigned i;
+  unsigned j;
+  for (i = 0u; i < MK_K; i++) {
+    mk_byte_decode(10u, c + 320u * i, u[i]);
+    for (j = 0u; j < 256u; j++)
+      u[i][j] = mk_decompress(10u, u[i][j]);
+    mk_ntt(u[i]);
+    mk_byte_decode(12u, dk + 384u * i, s_hat[i]);
+  }
+  mk_byte_decode(4u, c + 960u, v);
+  for (j = 0u; j < 256u; j++)
+    v[j] = mk_decompress(4u, v[j]);
+  memset(acc, 0, sizeof acc);
+  for (i = 0u; i < MK_K; i++) {
+    mk_mulntt(s_hat[i], u[i], prod);
+    mk_poly_add(acc, prod, acc);
+  }
+  mk_intt(acc);
+  mk_poly_sub(v, acc, w);
+  for (j = 0u; j < 256u; j++)
+    w[j] = mk_compress(1u, w[j]);
+  mk_byte_encode(1u, w, m);
+}
+
+static int mk_kem_keygen_internal(const uint8_t d[32], const uint8_t z[32],
+                                  uint8_t ek[1184], uint8_t dk[2400]) {
+  if (!mk_pke_keygen(d, ek, dk))
+    return 0;
+  memcpy(dk + 1152u, ek, 1184u);
+  mk_sha3_256(ek, 1184u, dk + 2336u);
+  memcpy(dk + 2368u, z, 32u);
+  return 1;
+}
+
+static int mk_ek_check(const uint8_t ek[1184]) {
+  uint16_t chk[256];
+  unsigned i;
+  for (i = 0u; i < MK_K; i++)
+    if (!mk_byte_decode12_chk(ek + 384u * i, chk))
+      return 0;
+  return 1;
+}
+
+static int mk_dk_check(const uint8_t dk[2400]) {
+  uint8_t h_chk[32];
+  mk_sha3_256(dk + 1152u, 1184u, h_chk);
+  if (memcmp(h_chk, dk + 2336u, 32u) != 0)
+    return 0;
+  return mk_ek_check(dk + 1152u);
+}
+
+static int mk_kem_encaps_internal(const uint8_t ek[1184], const uint8_t m[32],
+                                  uint8_t k_out[32], uint8_t c[1088]) {
+  uint8_t mh[64];
+  uint8_t kr[64];
+  if (!mk_ek_check(ek))
+    return 0;
+  memcpy(mh, m, 32u);
+  mk_sha3_256(ek, 1184u, mh + 32u);
+  mk_sha3_512(mh, 64u, kr);
+  if (!mk_pke_encrypt(ek, m, kr + 32u, c))
+    return 0;
+  memcpy(k_out, kr, 32u);
+  return 1;
+}
+
+static int mk_kem_decaps_internal(const uint8_t dk[2400], const uint8_t c[1088],
+                                  uint8_t k_out[32]) {
+  const uint8_t *dk_pke = dk;
+  const uint8_t *ek_pke = dk + 1152u;
+  const uint8_t *h = dk + 2336u;
+  const uint8_t *z = dk + 2368u;
+  uint8_t m_p[32];
+  uint8_t mh[64];
+  uint8_t kr[64];
+  uint8_t zc[1120];
+  uint8_t k_bar[32];
+  uint8_t c_p[1088];
+  if (!mk_dk_check(dk))
+    return 0;
+  mk_pke_decrypt(dk_pke, c, m_p);
+  memcpy(mh, m_p, 32u);
+  memcpy(mh + 32u, h, 32u);
+  mk_sha3_512(mh, 64u, kr);
+  memcpy(zc, z, 32u);
+  memcpy(zc + 32u, c, 1088u);
+  mk_shake256(zc, 1120u, k_bar, 32u);
+  if (!mk_pke_encrypt(ek_pke, m_p, kr + 32u, c_p))
+    return 0;
+  if (memcmp(c, c_p, 1088u) == 0)
+    memcpy(k_out, kr, 32u);
+  else
+    memcpy(k_out, k_bar, 32u);
+  return 1;
+}
+
+static int mk_hex_val(char c) {
+  if (c >= '0' && c <= '9')
+    return c - '0';
+  if (c >= 'a' && c <= 'f')
+    return c - 'a' + 10;
+  return -1;
+}
+
+static int mk_hex_eq(const uint8_t *got, size_t n, const char *hex) {
+  size_t i;
+  for (i = 0u; i < n; i++) {
+    int hi = mk_hex_val(hex[2u * i]);
+    int lo = mk_hex_val(hex[2u * i + 1u]);
+    if (hi < 0 || lo < 0 || got[i] != (uint8_t)((hi << 4) | lo))
+      return 0;
+  }
+  return hex[2u * n] == '\0';
+}
+
+static void mk_gen_seq(uint8_t *buf, size_t n) {
+  size_t i;
+  for (i = 0u; i < n; i++)
+    buf[i] = (uint8_t)(i & 0xffu);
+}
+
+static void mk_gen32(uint32_t s, uint8_t out[32]) {
+  unsigned k;
+  for (k = 0u; k < 8u; k++)
+    mk_store_le32(out + 4u * k, (s + k) * 0x9e3779b1u);
+}
+
+static void mk_gen_words(uint32_t s, size_t nw, uint8_t *out) {
+  size_t k;
+  for (k = 0u; k < nw; k++)
+    mk_store_le32(out + 4u * k, (s + (uint32_t)k) * 0x9e3779b1u);
+}
+
+static void mk_gen_poly(uint32_t s, uint16_t out[256]) {
+  unsigned j;
+  for (j = 0u; j < 256u; j++)
+    out[j] = (uint16_t)(((s + j) * 0x9e3779b1u) % MK_Q);
+}
+
+static void mk_gen_vec(uint32_t s, uint16_t out[MK_K][256]) {
+  mk_gen_poly(s, out[0]);
+  mk_gen_poly(s + 256u, out[1]);
+  mk_gen_poly(s + 512u, out[2]);
+}
+
+/* Startup self-checks for FIPS 202 SHA3/SHAKE KATs, Compress/Decompress,
+   NTT/schoolbook, ByteEncode/ByteDecode, K-PKE, and internal ML-KEM-768. */
+static void mk_self_checks(unsigned *bad) {
+  uint8_t seq[176];
+  uint8_t out[64];
+  uint16_t f[256];
+  uint16_t g[256];
+  uint16_t fh[256];
+  uint16_t gh[256];
+  uint16_t pr[256];
+  uint16_t sc[256];
+  uint16_t dec[256];
+  uint8_t enc[384];
+  uint8_t d[32];
+  uint8_t z[32];
+  uint8_t m[32];
+  uint8_t m2[32];
+  uint8_t r[32];
+  uint8_t ek[1184];
+  uint8_t dk_pke[1152];
+  uint8_t dk[2400];
+  uint8_t c[1088];
+  uint8_t k1[32];
+  uint8_t k2[32];
+  uint8_t k_exp[32];
+  uint8_t zc[1120];
+  unsigned x;
+  unsigned ds[3] = {1u, 4u, 10u};
+  unsigned di;
+  mk_gen_seq(seq, sizeof seq);
+
+  /* NIST FIPS 202 SHA3-256, SHA3-512, SHAKE128, SHAKE256 known answers. */
+  mk_sha3_256((const uint8_t *)"", 0u, out);
+  if (!mk_hex_eq(out, 32u, "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a"))
+    (*bad)++;
+  mk_sha3_256((const uint8_t *)"abc", 3u, out);
+  if (!mk_hex_eq(out, 32u, "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532"))
+    (*bad)++;
+  mk_sha3_256(seq, 135u, out);
+  if (!mk_hex_eq(out, 32u, "fded8fd9d6551c601eeb3b7c6bc5e5cfd8aad1d015b7e9aaa9c9b9475231d5e2"))
+    (*bad)++;
+  mk_sha3_256(seq, 136u, out);
+  if (!mk_hex_eq(out, 32u, "cf3ccff92480a29160c2d38317c430e14749bfee1788106957dfe73f8c4930e5"))
+    (*bad)++;
+  mk_sha3_256(seq, 137u, out);
+  if (!mk_hex_eq(out, 32u, "ce9d7dc90913ee5d92745019479a5352c6d6279bef18ed07dc0a83ee8084daca"))
+    (*bad)++;
+
+  mk_sha3_512((const uint8_t *)"", 0u, out);
+  if (!mk_hex_eq(out, 64u, "a69f73cca23a9ac5c8b567dc185a756e97c982164fe25859e0d1dcc1475c80a615b2123af1f5f94c11e3e9402c3ac558f500199d95b6d3e301758586281dcd26"))
+    (*bad)++;
+  mk_sha3_512((const uint8_t *)"abc", 3u, out);
+  if (!mk_hex_eq(out, 64u, "b751850b1a57168a5693cd924b6b096e08f621827444f70d884f5d0240d2712e10e116e9192af3c91a7ec57647e3934057340b4cf408d5a56592f8274eec53f0"))
+    (*bad)++;
+  mk_sha3_512(seq, 71u, out);
+  if (!mk_hex_eq(out, 64u, "3ccc850d53a1287af7b4560b2ef0d43eb5d9a80d62a0e9cf1dbc040135921104d4395168e90bfc871773ebb34bca1bd67056e1cc7dc7a48ff7c3167d389f117c"))
+    (*bad)++;
+  mk_sha3_512(seq, 72u, out);
+  if (!mk_hex_eq(out, 64u, "5d63f2bbe971a983ac6847480106e4e1264ee3a0befd79954914e1d86e795b2e18238f12fc5e46cb9cc78efdec610a93647cc04e1c23d8caaa6a58c21dd26c07"))
+    (*bad)++;
+  mk_sha3_512(seq, 73u, out);
+  if (!mk_hex_eq(out, 64u, "921d9b7b2b0f3066a1646dbb058c979cb3925dec0f8c269faaa7f9648e73465ae55ec527257d5d5e1cfdbf5d6799bea1004b6186f5108c74e3b92fe924166558"))
+    (*bad)++;
+
+  mk_shake128((const uint8_t *)"", 0u, out, 32u);
+  if (!mk_hex_eq(out, 32u, "7f9c2ba4e88f827d616045507605853ed73b8093f6efbc88eb1a6eacfa66ef26"))
+    (*bad)++;
+  mk_shake128((const uint8_t *)"abc", 3u, out, 32u);
+  if (!mk_hex_eq(out, 32u, "5881092dd818bf5cf8a3ddb793fbcba74097d5c526a6d35f97b83351940f2cc8"))
+    (*bad)++;
+  mk_shake128(seq, 167u, out, 32u);
+  if (!mk_hex_eq(out, 32u, "1e552791cc4e93a0d4a8dc47ae49228c2faa869e40e628f6ace477aec3f1ca7a"))
+    (*bad)++;
+  mk_shake128(seq, 168u, out, 32u);
+  if (!mk_hex_eq(out, 32u, "f15277eb61c4908d44a2853f3cde071ae2ed7a23461fbe162a1a98cf6875059c"))
+    (*bad)++;
+  mk_shake128(seq, 169u, out, 32u);
+  if (!mk_hex_eq(out, 32u, "015be3338c986d9846affa0f94b4afc2a76bc289c709e1a596ec9eccf090a773"))
+    (*bad)++;
+
+  mk_shake256((const uint8_t *)"", 0u, out, 64u);
+  if (!mk_hex_eq(out, 64u, "46b9dd2b0ba88d13233b3feb743eeb243fcd52ea62b81b82b50c27646ed5762fd75dc4ddd8c0f200cb05019d67b592f6fc821c49479ab48640292eacb3b7c4be"))
+    (*bad)++;
+  mk_shake256((const uint8_t *)"abc", 3u, out, 32u);
+  if (!mk_hex_eq(out, 32u, "483366601360a8771c6863080cc4114d8db44530f8f1e1ee4f94ea37e78b5739"))
+    (*bad)++;
+  mk_shake256(seq, 135u, out, 32u);
+  if (!mk_hex_eq(out, 32u, "c45dae624ad8a2f5aa7bac9d7557737fd91c96eedb70a6be5574d57a844eade0"))
+    (*bad)++;
+  mk_shake256(seq, 136u, out, 32u);
+  if (!mk_hex_eq(out, 32u, "b7ff4073b3f5a8eabd6e17705ca7f6761a31058f9df781a6a47e3a3063b9d67a"))
+    (*bad)++;
+  mk_shake256(seq, 137u, out, 32u);
+  if (!mk_hex_eq(out, 32u, "01d90952c642a5eb2a8fc9d713f843a45d7ac05132dddcb2efc9bebc27e37bcb"))
+    (*bad)++;
+
+  /* Exhaustive Compress_d vs exact half-up rounding and boundary checks. */
+  for (di = 0u; di < 3u; di++) {
+    unsigned dd = ds[di];
+    uint32_t mask = (1u << dd) - 1u;
+    for (x = 0u; x < MK_Q; x++) {
+      uint32_t exact = (((((uint32_t)x << (dd + 1u)) + MK_Q) / (2u * MK_Q)) & mask);
+      if (mk_compress(dd, (uint16_t)x) != exact)
+        (*bad)++;
+    }
+  }
+  if (mk_compress(1u, 832u) != 0u || mk_compress(1u, 833u) != 1u ||
+      mk_compress(1u, 2496u) != 1u || mk_compress(1u, 2497u) != 0u ||
+      mk_decompress(1u, 0u) != 0u || mk_decompress(1u, 1u) != 1665u)
+    (*bad)++;
+
+  /* NTT round-trip and negacyclic schoolbook equivalence. */
+  mk_gen_poly(1u, f);
+  mk_gen_poly(2u, g);
+  memcpy(fh, f, sizeof f);
+  mk_ntt(fh);
+  mk_intt(fh);
+  if (memcmp(f, fh, sizeof f) != 0)
+    (*bad)++;
+  memcpy(fh, f, sizeof f);
+  memcpy(gh, g, sizeof g);
+  mk_ntt(fh);
+  mk_ntt(gh);
+  mk_mulntt(fh, gh, pr);
+  mk_intt(pr);
+  mk_schoolbook(f, g, sc);
+  if (memcmp(pr, sc, sizeof pr) != 0)
+    (*bad)++;
+
+  /* ByteEncode / ByteDecode round-trip for d in {1, 4, 10, 12} + Sec. 7.2 chk. */
+  for (di = 0u; di < 3u; di++) {
+    unsigned dd = ds[di];
+    uint16_t mask = (uint16_t)((1u << dd) - 1u);
+    for (x = 0u; x < 256u; x++)
+      fh[x] = (uint16_t)(f[x] & mask);
+    mk_byte_encode(dd, fh, enc);
+    mk_byte_decode(dd, enc, dec);
+    if (memcmp(fh, dec, sizeof fh) != 0)
+      (*bad)++;
+  }
+  mk_byte_encode(12u, f, enc);
+  mk_byte_decode(12u, enc, dec);
+  if (memcmp(f, dec, sizeof f) != 0 || !mk_byte_decode12_chk(enc, dec))
+    (*bad)++;
+  memset(fh, 0, sizeof fh);
+  fh[0] = 3328u;
+  mk_byte_encode(12u, fh, enc);
+  if (!mk_byte_decode12_chk(enc, dec))
+    (*bad)++;
+  fh[0] = 3329u;
+  mk_byte_encode(12u, fh, enc);
+  if (mk_byte_decode12_chk(enc, dec))
+    (*bad)++;
+
+  /* K-PKE and internal ML-KEM-768 round-trip, implicit reject, Sec. 7.2 & 7.3. */
+  mk_gen32(101u, d);
+  mk_gen32(202u, z);
+  mk_gen32(303u, m);
+  mk_gen32(404u, r);
+  if (!mk_pke_keygen(d, ek, dk_pke) || !mk_pke_encrypt(ek, m, r, c))
+    (*bad)++;
+  mk_pke_decrypt(dk_pke, c, m2);
+  if (memcmp(m, m2, 32u) != 0)
+    (*bad)++;
+
+  if (!mk_kem_keygen_internal(d, z, ek, dk))
+    (*bad)++;
+  if (!mk_kem_encaps_internal(ek, m, k1, c))
+    (*bad)++;
+  if (!mk_kem_decaps_internal(dk, c, k2) || memcmp(k1, k2, 32u) != 0)
+    (*bad)++;
+  /* Implicit reject on corrupted ciphertext. */
+  c[0] ^= 1u;
+  if (!mk_kem_decaps_internal(dk, c, k2))
+    (*bad)++;
+  memcpy(zc, z, 32u);
+  memcpy(zc + 32u, c, 1088u);
+  mk_shake256(zc, 1120u, k_exp, 32u);
+  if (memcmp(k2, k_exp, 32u) != 0 || memcmp(k2, k1, 32u) == 0)
+    (*bad)++;
+  /* Sec. 7.2 Modulus check reject on ek. */
+  ek[0] = 0x01u;
+  ek[1] = (uint8_t)((ek[1] & 0xf0u) | 0x0du); /* coeff 0 = 0x0d01 = 3329 */
+  if (mk_kem_encaps_internal(ek, m, k2, c))
+    (*bad)++;
+  /* Sec. 7.3 H(ek) check reject on dk. */
+  dk[2336] ^= 1u;
+  if (mk_kem_decaps_internal(dk, c, k2))
+    (*bad)++;
+
+  /* Pinned NIST ACVP FIPS 203 ML-KEM-768 startup self-checks (test/mlkem_acvp.h). */
+  {
+    size_t vi;
+    for (vi = 0u; vi < sizeof MK_ACVP_KEYGEN / sizeof MK_ACVP_KEYGEN[0]; vi++) {
+      if (!mk_kem_keygen_internal(MK_ACVP_KEYGEN[vi].d, MK_ACVP_KEYGEN[vi].z, ek, dk) ||
+          memcmp(ek, MK_ACVP_KEYGEN[vi].ek, 1184u) != 0 ||
+          memcmp(dk, MK_ACVP_KEYGEN[vi].dk, 2400u) != 0)
+        (*bad)++;
+    }
+    for (vi = 0u; vi < sizeof MK_ACVP_ENCAPS / sizeof MK_ACVP_ENCAPS[0]; vi++) {
+      if (!mk_kem_encaps_internal(MK_ACVP_ENCAPS[vi].ek, MK_ACVP_ENCAPS[vi].m, k1, c) ||
+          memcmp(k1, MK_ACVP_ENCAPS[vi].k, 32u) != 0 ||
+          memcmp(c, MK_ACVP_ENCAPS[vi].c, 1088u) != 0)
+        (*bad)++;
+    }
+    for (vi = 0u; vi < sizeof MK_ACVP_DECAPS / sizeof MK_ACVP_DECAPS[0]; vi++) {
+      if (!mk_kem_decaps_internal(MK_ACVP_DECAPS[vi].dk, MK_ACVP_DECAPS[vi].c, k1) ||
+          memcmp(k1, MK_ACVP_DECAPS[vi].k, 32u) != 0)
+        (*bad)++;
+      if (!MK_ACVP_DECAPS[vi].valid) {
+        memcpy(zc, MK_ACVP_DECAPS[vi].dk + 2368u, 32u);
+        memcpy(zc + 32u, MK_ACVP_DECAPS[vi].c, 1088u);
+        mk_shake256(zc, 1120u, k_exp, 32u);
+        if (memcmp(k1, k_exp, 32u) != 0)
+          (*bad)++;
+      }
+    }
+    for (vi = 0u; vi < sizeof MK_ACVP_EKCHK / sizeof MK_ACVP_EKCHK[0]; vi++) {
+      int ok_chk = mk_ek_check(MK_ACVP_EKCHK[vi].ek);
+      int ok_enc = mk_kem_encaps_internal(MK_ACVP_EKCHK[vi].ek, MK_ACVP_ENCAPS[0].m, k1, c);
+      if (ok_chk != MK_ACVP_EKCHK[vi].pass || ok_enc != MK_ACVP_EKCHK[vi].pass)
+        (*bad)++;
+    }
+    for (vi = 0u; vi < sizeof MK_ACVP_DKCHK / sizeof MK_ACVP_DKCHK[0]; vi++) {
+      int ok_chk = mk_dk_check(MK_ACVP_DKCHK[vi].dk);
+      int ok_dec = mk_kem_decaps_internal(MK_ACVP_DKCHK[vi].dk, MK_ACVP_DECAPS[0].c, k1);
+      if (ok_chk != MK_ACVP_DKCHK[vi].pass || ok_dec != MK_ACVP_DKCHK[vi].pass)
+        (*bad)++;
+    }
+  }
+}
+
+static void mlkem_rows(unsigned *bad) {
+  static const uint32_t s256_lens[] = {1u, 33u, 65u, 69u, 135u, 136u, 137u, 272u};
+  static const uint32_t s512_lens[] = {33u, 64u, 71u, 72u, 73u, 145u};
+  static const uint32_t x128_lens[] = {34u, 167u, 168u, 169u};
+  static const uint32_t x256_lens[] = {33u, 135u, 136u, 137u};
+  static const uint32_t bar_vals[] = {0u, 3328u, 3329u, 6657u, 6658u, 0x01000000u, 0xffffffffu};
+  static const uint32_t comp1_vals[] = {0u, 832u, 833u, 2496u, 2497u, 3328u};
+  static const uint32_t decomp1_vals[] = {0u, 1u};
+  static const uint32_t comp4_vals[] = {104u, 105u};
+  static const uint32_t decomp4_vals[] = {1u, 8u};
+  uint8_t seq[300];
+  uint8_t out[840];
+  uint8_t buf[1184];
+  uint16_t f[256];
+  uint16_t g[256];
+  uint16_t h[256];
+  uint16_t v1[MK_K][256];
+  uint16_t v2[MK_K][256];
+  uint16_t va[MK_K][256];
+  uint16_t vs[MK_K][256];
+  uint32_t args[4];
+  size_t i;
+  unsigned j;
+
+  mk_init_tables();
+  mk_self_checks(bad);
+  mk_gen_seq(seq, sizeof seq);
+
+  /* Group 1: SHA3-256, SHA3-512, SHAKE128, SHAKE256, and fixed wrappers. */
+  mk_sha3_256((const uint8_t *)"", 0u, out);
+  args[0] = 0u;
+  mk_put_row("mkS256Empty0", args, 1u, mk_load_le32(out));
+  mk_put_row("mkS256Empty", args, 1u, mk_bytes_dig_l(out, 32u));
+  mk_sha3_256((const uint8_t *)"abc", 3u, out);
+  args[0] = 0x00636261u;
+  mk_put_row("mkS256Abc", args, 1u, mk_bytes_dig_l(out, 32u));
+  for (i = 0u; i < sizeof s256_lens / sizeof s256_lens[0]; i++) {
+    mk_sha3_256(seq, s256_lens[i], out);
+    args[0] = s256_lens[i];
+    mk_put_row("mkS256Seq", args, 1u, mk_bytes_dig_l(out, 32u));
+  }
+
+  mk_sha3_512((const uint8_t *)"", 0u, out);
+  args[0] = 0u;
+  mk_put_row("mkS512Empty", args, 1u, mk_bytes_dig_l(out, 64u));
+  mk_sha3_512((const uint8_t *)"abc", 3u, out);
+  args[0] = 0x00636261u;
+  mk_put_row("mkS512Abc", args, 1u, mk_bytes_dig_l(out, 64u));
+  for (i = 0u; i < sizeof s512_lens / sizeof s512_lens[0]; i++) {
+    mk_sha3_512(seq, s512_lens[i], out);
+    args[0] = s512_lens[i];
+    mk_put_row("mkS512Seq", args, 1u, mk_bytes_dig_l(out, 64u));
+  }
+
+  mk_shake128((const uint8_t *)"", 0u, out, 336u);
+  args[0] = 0u;
+  mk_put_row("mkX128Empty", args, 1u, mk_bytes_dig_r(out, 336u));
+  mk_shake128((const uint8_t *)"abc", 3u, out, 168u);
+  args[0] = 0x00636261u;
+  mk_put_row("mkX128Abc", args, 1u, mk_bytes_dig_r(out, 168u));
+  for (i = 0u; i < sizeof x128_lens / sizeof x128_lens[0]; i++) {
+    mk_shake128(seq, x128_lens[i], out, 168u);
+    args[0] = x128_lens[i];
+    mk_put_row("mkX128Seq", args, 1u, mk_bytes_dig_r(out, 168u));
+  }
+
+  mk_shake256((const uint8_t *)"", 0u, out, 272u);
+  args[0] = 0u;
+  mk_put_row("mkX256Empty", args, 1u, mk_bytes_dig_r(out, 272u));
+  mk_shake256((const uint8_t *)"abc", 3u, out, 136u);
+  args[0] = 0x00636261u;
+  mk_put_row("mkX256Abc", args, 1u, mk_bytes_dig_r(out, 136u));
+  for (i = 0u; i < sizeof x256_lens / sizeof x256_lens[0]; i++) {
+    mk_shake256(seq, x256_lens[i], out, 136u);
+    args[0] = x256_lens[i];
+    mk_put_row("mkX256Seq", args, 1u, mk_bytes_dig_r(out, 136u));
+  }
+
+  /* Fixed-length hot-path wrappers checked against generic NIST sponge. */
+  mk_gen32(11u, buf);
+  buf[32] = 3u;
+  mk_sha3_512(buf, 33u, out);
+  args[0] = 11u; args[1] = 3u;
+  mk_put_row("mkG33D", args, 2u, mk_bytes_dig_l(out, 64u));
+
+  mk_gen32(11u, buf);
+  mk_gen32(22u, buf + 32u);
+  mk_sha3_512(buf, 64u, out);
+  args[0] = 11u; args[1] = 22u;
+  mk_put_row("mkG64D", args, 2u, mk_bytes_dig_l(out, 64u));
+
+  mk_gen32(11u, buf);
+  buf[32] = 0x41u;
+  mk_sha3_256(buf, 33u, out);
+  args[0] = 11u; args[1] = 0x41u;
+  mk_put_row("mkH33D", args, 2u, mk_bytes_dig_l(out, 32u));
+
+  mk_gen32(11u, buf);
+  mk_gen32(22u, buf + 32u);
+  buf[64] = 0x52u;
+  mk_sha3_256(buf, 65u, out);
+  args[0] = 11u; args[1] = 22u; args[2] = 0x52u;
+  mk_put_row("mkH65D", args, 3u, mk_bytes_dig_l(out, 32u));
+
+  mk_gen32(11u, buf);
+  mk_store_le32(buf + 32u, 0x01020304u);
+  buf[36] = 0x31u;
+  mk_gen32(33u, buf + 37u);
+  mk_sha3_256(buf, 69u, out);
+  args[0] = 11u; args[1] = 0x01020304u; args[2] = 0x31u; args[3] = 33u;
+  mk_put_row("mkH69D", args, 4u, mk_bytes_dig_l(out, 32u));
+
+  mk_gen_words(17u, 296u, buf);
+  mk_sha3_256(buf, 1184u, out);
+  args[0] = 17u;
+  mk_put_row("mkH1184D", args, 1u, mk_bytes_dig_l(out, 32u));
+
+  mk_gen32(19u, buf);
+  mk_gen_words(23u, 272u, buf + 32u);
+  mk_shake256(buf, 1120u, out, 32u);
+  args[0] = 19u; args[1] = 23u;
+  mk_put_row("mkJ1120D", args, 2u, mk_bytes_dig_l(out, 32u));
+
+  mk_gen32(29u, buf);
+  mk_prf2(buf, 5u, out);
+  args[0] = 29u; args[1] = 5u;
+  mk_put_row("mkPrf2D", args, 2u, mk_bytes_dig_l(out, 128u));
+
+  mk_gen32(31u, buf);
+  buf[32] = 2u;
+  buf[33] = 1u;
+  mk_shake128(buf, 34u, out, 840u);
+  args[0] = 31u; args[1] = 2u; args[2] = 1u;
+  mk_put_row("mkXof5D", args, 3u, mk_bytes_dig_r(out, 840u));
+
+  /* Group 2: Field mod 3329, Barrett, Shoup, NTT, INTT, MultiplyNTTs, VecAddSub. */
+  for (i = 0u; i < sizeof bar_vals / sizeof bar_vals[0]; i++) {
+    args[0] = bar_vals[i];
+    mk_put_row("mkBarR", args, 1u, bar_vals[i] % MK_Q);
+  }
+  args[0] = 3328u; args[1] = 3303u; args[2] = 0xfe00275fu;
+  mk_put_row("mkMulCR", args, 3u, (3328u * 3303u) % MK_Q);
+  args[0] = 3328u; args[1] = 17u; args[2] = 21931068u;
+  mk_put_row("mkMulCR", args, 3u, (3328u * 17u) % MK_Q);
+  {
+    static const uint32_t pairs[3][2] = {{0u, 0u}, {0u, 1u}, {3328u, 3328u}};
+    for (i = 0u; i < 3u; i++) {
+      uint32_t a = pairs[i][0];
+      uint32_t b = pairs[i][1];
+      args[0] = a; args[1] = b;
+      mk_put_row("mkAddSubR", args, 2u,
+                 wk_fn(wk_fn(0x811c9dc5u, (a + b) % MK_Q), (a + MK_Q - b) % MK_Q));
+    }
+  }
+  for (j = 1u; j <= 2u; j++) {
+    mk_gen_poly(j, f);
+    mk_ntt(f);
+    args[0] = j;
+    mk_put_row("mkNttR", args, 1u, mk_poly_dig(f));
+    mk_gen_poly(j, f);
+    mk_intt(f);
+    mk_put_row("mkInttR", args, 1u, mk_poly_dig(f));
+  }
+  mk_gen_poly(3u, f);
+  args[0] = 3u;
+  mk_put_row("mkNttRtR", args, 1u, mk_poly_dig(f));
+
+  mk_gen_poly(1u, f);
+  mk_gen_poly(2u, g);
+  mk_ntt(f);
+  mk_ntt(g);
+  mk_mulntt(f, g, h);
+  args[0] = 1u; args[1] = 2u;
+  mk_put_row("mkMulNttR", args, 2u, mk_poly_dig(h));
+
+  mk_gen_poly(1u, f);
+  mk_gen_poly(2u, g);
+  mk_schoolbook(f, g, h);
+  mk_put_row("mkMulPolyR", args, 2u, mk_poly_dig(h));
+
+  mk_gen_vec(1u, v1);
+  mk_gen_vec(7u, v2);
+  for (j = 0u; j < MK_K; j++) {
+    mk_poly_add(v1[j], v2[j], va[j]);
+    mk_poly_sub(v1[j], v2[j], vs[j]);
+  }
+  args[0] = 1u; args[1] = 7u;
+  mk_put_row("mkVecOpR", args, 2u, wk_fn(mk_vec_dig(va), mk_vec_dig(vs)));
+
+  /* Group 3: SampleNTT (accept + custom stream < 256 reject) and SamplePolyCBD_2. */
+  mk_gen32(1u, buf);
+  if (!mk_sample_ntt(buf, 0u, 0u, f))
+    (*bad)++;
+  args[0] = 1u; args[1] = 0u; args[2] = 0u;
+  mk_put_row("mkSampNttR", args, 3u, mk_poly_dig(f));
+
+  mk_gen32(2u, buf);
+  if (!mk_sample_ntt(buf, 2u, 1u, f))
+    (*bad)++;
+  args[0] = 2u; args[1] = 2u; args[2] = 1u;
+  mk_put_row("mkSampNttR", args, 3u, mk_poly_dig(f));
+
+  args[0] = 0u;
+  mk_put_row("mkSampStreamR", args, 1u, MK_REJECT_TAG);
+  args[0] = 255u;
+  mk_put_row("mkSampStreamR", args, 1u, MK_REJECT_TAG);
+  for (j = 0u; j < 256u; j++)
+    f[j] = (uint16_t)j;
+  args[0] = 256u;
+  mk_put_row("mkSampStreamR", args, 1u, mk_poly_dig(f));
+
+  mk_gen32(1u, buf);
+  mk_prf2(buf, 0u, out);
+  mk_sample_cbd2(out, f);
+  args[0] = 1u; args[1] = 0u;
+  mk_put_row("mkPrfCbd2R", args, 2u, mk_poly_dig(f));
+
+  mk_prf2(buf, 5u, out);
+  mk_sample_cbd2(out, f);
+  args[0] = 1u; args[1] = 5u;
+  mk_put_row("mkPrfCbd2R", args, 2u, mk_poly_dig(f));
+
+  /* Group 4: ByteEncode / ByteDecode (d = 1, 4, 10, 12) + mkDec12Chk. */
+  mk_gen_poly(1u, f);
+  for (j = 0u; j < 256u; j++)
+    g[j] = f[j] & 1u;
+  mk_byte_encode(1u, g, buf);
+  args[0] = 1u;
+  mk_put_row("mkEncDec1R", args, 1u, wk_fn(mk_bytes_dig_l(buf, 32u), mk_poly_dig(g)));
+
+  for (j = 0u; j < 256u; j++)
+    g[j] = f[j] & 15u;
+  mk_byte_encode(4u, g, buf);
+  mk_put_row("mkEncDec4R", args, 1u, wk_fn(mk_bytes_dig_r(buf, 128u), mk_poly_dig(g)));
+
+  for (j = 0u; j < 256u; j++)
+    g[j] = f[j] & 1023u;
+  mk_byte_encode(10u, g, buf);
+  mk_put_row("mkEncDec10R", args, 1u, wk_fn(mk_bytes_dig_r(buf, 320u), mk_poly_dig(g)));
+
+  mk_byte_encode(12u, f, buf);
+  mk_put_row("mkEncDec12R", args, 1u, wk_fn(mk_bytes_dig_r(buf, 384u), mk_poly_dig(f)));
+
+  for (j = 0u; j < 256u; j++)
+    f[j] = (uint16_t)j;
+  args[0] = 0u;
+  mk_put_row("mkDec12ModR", args, 1u, mk_poly_dig(f));
+
+  mk_gen_vec(1u, v1);
+  for (j = 0u; j < MK_K; j++) {
+    unsigned t;
+    for (t = 0u; t < 256u; t++)
+      v1[j][t] &= 1023u;
+    mk_byte_encode(10u, v1[j], buf + 320u * j);
+  }
+  args[0] = 1u;
+  mk_put_row("mkEncDec10VR", args, 1u, wk_fn(mk_bytes_dig_r(buf, 960u), mk_vec_dig(v1)));
+
+  mk_gen_vec(1u, v1);
+  for (j = 0u; j < MK_K; j++)
+    mk_byte_encode(12u, v1[j], buf + 384u * j);
+  mk_put_row("mkEncDec12VR", args, 1u, wk_fn(mk_bytes_dig_r(buf, 1152u), mk_vec_dig(v1)));
+
+  memset(f, 0, sizeof f);
+  f[0] = 3328u;
+  args[0] = 3328u; args[1] = 0u;
+  mk_put_row("mkDec12ChkR", args, 2u, mk_poly_dig(f));
+  args[0] = 3329u; args[1] = 0u;
+  mk_put_row("mkDec12ChkR", args, 2u, MK_REJECT_TAG);
+  args[0] = 3329u; args[1] = 255u;
+  mk_put_row("mkDec12ChkR", args, 2u, MK_REJECT_TAG);
+  args[0] = 4095u; args[1] = 137u;
+  mk_put_row("mkDec12ChkR", args, 2u, MK_REJECT_TAG);
+  args[0] = 0u;
+  mk_put_row("mkDec12ChkShortR", args, 1u, MK_REJECT_TAG);
+
+  /* Group 5: Compress_d / Decompress_d (d = 1, 4, 10) boundaries + full poly. */
+  for (i = 0u; i < sizeof comp1_vals / sizeof comp1_vals[0]; i++) {
+    args[0] = comp1_vals[i];
+    mk_put_row("mkComp1WR", args, 1u, mk_compress(1u, (uint16_t)comp1_vals[i]));
+  }
+  for (i = 0u; i < sizeof decomp1_vals / sizeof decomp1_vals[0]; i++) {
+    args[0] = decomp1_vals[i];
+    mk_put_row("mkDecomp1WR", args, 1u, mk_decompress(1u, (uint16_t)decomp1_vals[i]));
+  }
+  for (i = 0u; i < sizeof comp4_vals / sizeof comp4_vals[0]; i++) {
+    args[0] = comp4_vals[i];
+    mk_put_row("mkComp4WR", args, 1u, mk_compress(4u, (uint16_t)comp4_vals[i]));
+  }
+  for (i = 0u; i < sizeof decomp4_vals / sizeof decomp4_vals[0]; i++) {
+    args[0] = decomp4_vals[i];
+    mk_put_row("mkDecomp4WR", args, 1u, mk_decompress(4u, (uint16_t)decomp4_vals[i]));
+  }
+  {
+    uint16_t c1[256];
+    uint16_t c4[256];
+    uint16_t c10[256];
+    uint16_t d1[256];
+    uint16_t d4[256];
+    uint16_t d10[256];
+    mk_gen_poly(1u, f);
+    for (j = 0u; j < 256u; j++) {
+      c1[j] = mk_compress(1u, f[j]);
+      c4[j] = mk_compress(4u, f[j]);
+      c10[j] = mk_compress(10u, f[j]);
+      d1[j] = mk_decompress(1u, c1[j]);
+      d4[j] = mk_decompress(4u, c4[j]);
+      d10[j] = mk_decompress(10u, c10[j]);
+    }
+    args[0] = 1u;
+    mk_put_row("mkCompPlR", args, 1u,
+               wk_fn(wk_fn(mk_poly_dig(c1), mk_poly_dig(c4)), mk_poly_dig(c10)));
+    mk_put_row("mkDecompPlR", args, 1u,
+               wk_fn(wk_fn(mk_poly_dig(d1), mk_poly_dig(d4)), mk_poly_dig(d10)));
+  }
+
+  /* Group 6: Official NIST ACVP FIPS 203 ML-KEM-768 KAT rows (12 rows). */
+  {
+    uint8_t ek[1184];
+    uint8_t dk[2400];
+    uint8_t c[1088];
+    uint8_t k[32];
+    size_t vi;
+    /* 3 ML-KEM.KeyGen_internal rows (tcId=26, 27, 28). */
+    for (vi = 0u; vi < 3u; vi++) {
+      if (!mk_kem_keygen_internal(MK_ACVP_KEYGEN[vi].d, MK_ACVP_KEYGEN[vi].z, ek, dk) ||
+          memcmp(ek, MK_ACVP_KEYGEN[vi].ek, 1184u) != 0 ||
+          memcmp(dk, MK_ACVP_KEYGEN[vi].dk, 2400u) != 0)
+        (*bad)++;
+      args[0] = (uint32_t)vi;
+      mk_put_row("mkAcvpKgR", args, 1u,
+                 wk_fn(mk_bytes_dig_r(ek, 1184u), mk_bytes_dig_r(dk, 2400u)));
+    }
+    /* 3 ML-KEM.Encaps_internal rows (tcId=26, 27, 28). */
+    for (vi = 0u; vi < 3u; vi++) {
+      if (!mk_kem_encaps_internal(MK_ACVP_ENCAPS[vi].ek, MK_ACVP_ENCAPS[vi].m, k, c) ||
+          memcmp(k, MK_ACVP_ENCAPS[vi].k, 32u) != 0 ||
+          memcmp(c, MK_ACVP_ENCAPS[vi].c, 1088u) != 0)
+        (*bad)++;
+      args[0] = (uint32_t)vi;
+      mk_put_row("mkAcvpEncR", args, 1u,
+                 wk_fn(mk_bytes_dig_l(k, 32u), mk_bytes_dig_r(c, 1088u)));
+    }
+    /* 1 Sec. 7.2 Modulus-check reject row (tgId=10 tcId=136, pass=0). */
+    if (MK_ACVP_EKCHK[1].pass != 0 ||
+        mk_kem_encaps_internal(MK_ACVP_EKCHK[1].ek, MK_ACVP_ENCAPS[0].m, k, c) != 0)
+      (*bad)++;
+    args[0] = 0u;
+    mk_put_row("mkAcvpEncRejR", args, 1u, MK_REJECT_TAG);
+    /* 3 valid ML-KEM.Decaps_internal rows (tgId=5 tcId=86, 88, 89). */
+    for (vi = 0u; vi < 3u; vi++) {
+      if (MK_ACVP_DECAPS[vi].valid != 1 ||
+          !mk_kem_decaps_internal(MK_ACVP_DECAPS[vi].dk, MK_ACVP_DECAPS[vi].c, k) ||
+          memcmp(k, MK_ACVP_DECAPS[vi].k, 32u) != 0)
+        (*bad)++;
+      args[0] = (uint32_t)vi;
+      mk_put_row("mkAcvpDecR", args, 1u, mk_bytes_dig_l(k, 32u));
+    }
+    /* 1 implicit-reject ML-KEM.Decaps_internal row (tgId=5 tcId=87, modified c). */
+    if (MK_ACVP_DECAPS[3].valid != 0 ||
+        !mk_kem_decaps_internal(MK_ACVP_DECAPS[3].dk, MK_ACVP_DECAPS[3].c, k) ||
+        memcmp(k, MK_ACVP_DECAPS[3].k, 32u) != 0)
+      (*bad)++;
+    args[0] = 0u;
+    mk_put_row("mkAcvpDecImpR", args, 1u, mk_bytes_dig_l(k, 32u));
+    /* 1 Sec. 7.3 dk hash-check reject row (tgId=9 tcId=126, modified H). */
+    if (MK_ACVP_DKCHK[1].pass != 0 ||
+        mk_kem_decaps_internal(MK_ACVP_DKCHK[1].dk, MK_ACVP_DECAPS[0].c, k) != 0)
+      (*bad)++;
+    args[0] = 0u;
+    mk_put_row("mkAcvpDecRejR", args, 1u, MK_REJECT_TAG);
+  }
+}
+
+/* S14b2 U4 (Q-S14b2-3..7 (a)): independent C99 BDDMN17 base-OT reference over
+   ML-KEM-768 K-PKE (FIPS 203). Emits test/crypto/wrk oracle rows. */
+static void bot_rho(const uint8_t sid[32], uint8_t rho[32]) {
+  uint8_t in[33];
+  memcpy(in, sid, 32u);
+  in[32] = 0x41u;
+  mk_sha3_256(in, 33u, rho);
+}
+
+static int bot_gen_a(const uint8_t sid[32], uint16_t a_hat[MK_K][MK_K][256]) {
+  uint8_t rho[32];
+  unsigned i;
+  unsigned j;
+  bot_rho(sid, rho);
+  for (i = 0u; i < MK_K; i++) {
+    for (j = 0u; j < MK_K; j++)
+      if (!mk_sample_ntt(rho, (uint8_t)j, (uint8_t)i, a_hat[i][j]))
+        return 0;
+  }
+  return 1;
+}
+
+static void bot_sd_sub(const uint8_t sd[32], const uint8_t sid[32], uint8_t tag, uint8_t out[32]) {
+  uint8_t in[65];
+  memcpy(in, sd, 32u);
+  memcpy(in + 32u, sid, 32u);
+  in[64] = tag;
+  mk_sha3_256(in, 65u, out);
+}
+
+static void bot_sd_expand(const uint8_t sd[32], uint32_t tag, uint32_t ix, uint8_t out[64]) {
+  uint32_t key[8];
+  uint32_t nonce[3] = {0u, 0u, 0u};
+  uint32_t blk[16];
+  unsigned i;
+  for (i = 0u; i < 8u; i++)
+    key[i] = mk_load_le32(sd + 4u * i);
+  nonce[0] = tag;
+  cc_block(key, ix, nonce, blk);
+  for (i = 0u; i < 16u; i++)
+    mk_store_le32(out + 4u * i, blk[i]);
+}
+
+static void bot_send_expand(const uint8_t sd[32], uint32_t j, uint32_t phase, uint8_t out[64]) {
+  /* Doubling j loses its high bit in the counter. Preserve it in the nonce. */
+  bot_sd_expand(sd, 0x424f5453u ^ (j & 0x80000000u), (j << 1) + phase, out);
+}
+
+static int bot_ro1(const uint8_t sid[32], uint32_t j, const uint8_t s[32],
+                   uint16_t q_hat[MK_K][256]) {
+  uint8_t in[69];
+  uint8_t seed[32];
+  unsigned i;
+  memcpy(in, sid, 32u);
+  mk_store_le32(in + 32u, j);
+  in[36] = 0x31u;
+  memcpy(in + 37u, s, 32u);
+  mk_sha3_256(in, 69u, seed);
+  for (i = 0u; i < MK_K; i++)
+    if (!mk_sample_ntt(seed, (uint8_t)i, 0u, q_hat[i]))
+      return 0;
+  return 1;
+}
+
+static void bot_ro2(const uint8_t sid[32], uint32_t j, const uint8_t p[32], uint8_t out[32]) {
+  uint8_t in[69];
+  memcpy(in, sid, 32u);
+  mk_store_le32(in + 32u, j);
+  in[36] = 0x32u;
+  memcpy(in + 37u, p, 32u);
+  mk_sha3_256(in, 69u, out);
+}
+
+static void bot_pke_keygen_a(const uint16_t a_hat[MK_K][MK_K][256], const uint8_t sigma[32],
+                             uint16_t t_hat[MK_K][256], uint16_t s_hat[MK_K][256]) {
+  uint16_t e_hat[MK_K][256];
+  uint8_t prf[128];
+  unsigned i;
+  unsigned j;
+  for (i = 0u; i < MK_K; i++) {
+    mk_prf2(sigma, (uint8_t)i, prf);
+    mk_sample_cbd2(prf, s_hat[i]);
+    mk_ntt(s_hat[i]);
+    mk_prf2(sigma, (uint8_t)(MK_K + i), prf);
+    mk_sample_cbd2(prf, e_hat[i]);
+    mk_ntt(e_hat[i]);
+  }
+  for (i = 0u; i < MK_K; i++) {
+    uint16_t acc[256];
+    uint16_t prod[256];
+    memset(acc, 0, sizeof acc);
+    for (j = 0u; j < MK_K; j++) {
+      mk_mulntt(a_hat[i][j], s_hat[j], prod);
+      mk_poly_add(acc, prod, acc);
+    }
+    mk_poly_add(acc, e_hat[i], t_hat[i]);
+  }
+}
+
+static void bot_encrypt_a(const uint16_t a_hat[MK_K][MK_K][256], const uint16_t t_hat[MK_K][256],
+                          const uint8_t m[32], const uint8_t r[32], uint8_t ct[1088]) {
+  uint16_t y_hat[MK_K][256];
+  uint16_t e1[MK_K][256];
+  uint16_t e2[256];
+  uint16_t u[MK_K][256];
+  uint16_t v[256];
+  uint16_t mu[256];
+  uint16_t tmp[256];
+  uint8_t prf[128];
+  unsigned i;
+  unsigned j;
+  for (i = 0u; i < MK_K; i++) {
+    mk_prf2(r, (uint8_t)i, prf);
+    mk_sample_cbd2(prf, y_hat[i]);
+    mk_ntt(y_hat[i]);
+    mk_prf2(r, (uint8_t)(MK_K + i), prf);
+    mk_sample_cbd2(prf, e1[i]);
+  }
+  mk_prf2(r, (uint8_t)(2u * MK_K), prf);
+  mk_sample_cbd2(prf, e2);
+  for (i = 0u; i < MK_K; i++) {
+    memset(u[i], 0, sizeof u[i]);
+    for (j = 0u; j < MK_K; j++) {
+      mk_mulntt(a_hat[j][i], y_hat[j], tmp);
+      mk_poly_add(u[i], tmp, u[i]);
+    }
+    mk_intt(u[i]);
+    mk_poly_add(u[i], e1[i], u[i]);
+    for (j = 0u; j < 256u; j++)
+      tmp[j] = mk_compress(10u, u[i][j]);
+    mk_byte_encode(10u, tmp, ct + 320u * i);
+  }
+  mk_byte_decode(1u, m, mu);
+  for (j = 0u; j < 256u; j++)
+    mu[j] = mk_decompress(1u, mu[j]);
+  memset(v, 0, sizeof v);
+  for (j = 0u; j < MK_K; j++) {
+    mk_mulntt(t_hat[j], y_hat[j], tmp);
+    mk_poly_add(v, tmp, v);
+  }
+  mk_intt(v);
+  mk_poly_add(v, e2, v);
+  mk_poly_add(v, mu, v);
+  for (j = 0u; j < 256u; j++)
+    tmp[j] = mk_compress(4u, v[j]);
+  mk_byte_encode(4u, tmp, ct + 960u);
+}
+
+static void bot_pke_dec(const uint16_t s_hat[MK_K][256], const uint8_t ct[1088], uint8_t m[32]) {
+  uint16_t u[MK_K][256];
+  uint16_t v[256];
+  uint16_t acc[256];
+  uint16_t prod[256];
+  uint16_t w[256];
+  unsigned i;
+  unsigned j;
+  for (i = 0u; i < MK_K; i++) {
+    mk_byte_decode(10u, ct + 320u * i, u[i]);
+    for (j = 0u; j < 256u; j++)
+      u[i][j] = mk_decompress(10u, u[i][j]);
+    mk_ntt(u[i]);
+  }
+  mk_byte_decode(4u, ct + 960u, v);
+  for (j = 0u; j < 256u; j++)
+    v[j] = mk_decompress(4u, v[j]);
+  memset(acc, 0, sizeof acc);
+  for (i = 0u; i < MK_K; i++) {
+    mk_mulntt(s_hat[i], u[i], prod);
+    mk_poly_add(acc, prod, acc);
+  }
+  mk_intt(acc);
+  mk_poly_sub(v, acc, w);
+  for (j = 0u; j < 256u; j++)
+    w[j] = mk_compress(1u, w[j]);
+  mk_byte_encode(1u, w, m);
+}
+
+static int bot_r1_one(const uint16_t a_hat[MK_K][MK_K][256], const uint8_t sd_recv[32],
+                      const uint8_t sid[32], uint32_t j, uint32_t c, uint8_t out[1184]) {
+  uint8_t exp[64];
+  uint16_t t_hat[MK_K][256];
+  uint16_t s_hat[MK_K][256];
+  uint16_t q_hat[MK_K][256];
+  uint16_t pk0[MK_K][256];
+  unsigned i;
+  bot_sd_expand(sd_recv, 0x424f5452u, j, exp);
+  bot_pke_keygen_a(a_hat, exp, t_hat, s_hat);
+  if (!bot_ro1(sid, j, exp + 32u, q_hat))
+    return 0;
+  for (i = 0u; i < MK_K; i++) {
+    if (c == 0u)
+      memcpy(pk0[i], t_hat[i], sizeof pk0[i]);
+    else
+      mk_poly_sub(q_hat[i], t_hat[i], pk0[i]);
+  }
+  memcpy(out, exp + 32u, 32u);
+  for (i = 0u; i < MK_K; i++)
+    mk_byte_encode(12u, pk0[i], out + 32u + 384u * i);
+  return 1;
+}
+
+static int bot_send_one(const uint16_t a_hat[MK_K][MK_K][256], const uint8_t sd_send[32],
+                        const uint8_t sid[32], uint32_t j, const uint8_t rec[1184],
+                        uint8_t out[2240]) {
+  uint16_t pk0[MK_K][256];
+  uint16_t q_hat[MK_K][256];
+  uint16_t pk1[MK_K][256];
+  uint8_t ps[64];
+  uint8_t rs[64];
+  uint8_t ms[64];
+  uint8_t pp0[32];
+  uint8_t pp1[32];
+  unsigned i;
+  for (i = 0u; i < MK_K; i++)
+    if (!mk_byte_decode12_chk(rec + 32u + 384u * i, pk0[i]))
+      return 0;
+  if (!bot_ro1(sid, j, rec, q_hat))
+    return 0;
+  for (i = 0u; i < MK_K; i++)
+    mk_poly_sub(q_hat[i], pk0[i], pk1[i]);
+  bot_send_expand(sd_send, j, 0u, ps);
+  bot_send_expand(sd_send, j, 1u, rs);
+  bot_sd_expand(sd_send, 0x424f544du, j, ms);
+  bot_ro2(sid, j, ps, pp0);
+  bot_ro2(sid, j, ps + 32u, pp1);
+  for (i = 0u; i < 32u; i++) {
+    out[i] = (uint8_t)(pp0[i] ^ ms[i]);
+    out[32u + i] = (uint8_t)(pp1[i] ^ ms[32u + i]);
+  }
+  bot_encrypt_a(a_hat, pk0, ps, rs, out + 64u);
+  bot_encrypt_a(a_hat, pk1, ps + 32u, rs + 32u, out + 64u + 1088u);
+  return 1;
+}
+
+static void bot_r2_one(const uint8_t sd_recv[32], const uint8_t sid[32], uint32_t j, uint32_t c,
+                       const uint8_t rec[2240], uint8_t msg[32]) {
+  uint8_t exp[64];
+  uint8_t prf[128];
+  uint16_t s_hat[MK_K][256];
+  uint8_t p[32];
+  uint8_t pp[32];
+  const uint8_t *mp = (c == 0u) ? rec : (rec + 32u);
+  const uint8_t *ct = (c == 0u) ? (rec + 64u) : (rec + 64u + 1088u);
+  unsigned i;
+  bot_sd_expand(sd_recv, 0x424f5452u, j, exp);
+  for (i = 0u; i < MK_K; i++) {
+    mk_prf2(exp, (uint8_t)i, prf);
+    mk_sample_cbd2(prf, s_hat[i]);
+    mk_ntt(s_hat[i]);
+  }
+  bot_pke_dec(s_hat, ct, p);
+  bot_ro2(sid, j, p, pp);
+  for (i = 0u; i < 32u; i++)
+    msg[i] = (uint8_t)(mp[i] ^ pp[i]);
+}
+
+static void bot_self_checks(unsigned *bad) {
+  static const uint32_t INDEX_CASES[] = {0u, 1u, 0x80000000u, 0xffffffffu};
+  uint8_t sid0[32];
+  uint8_t sid1[32];
+  uint8_t sd_rm[32];
+  uint8_t sd_sm[32];
+  uint8_t sd_r[32];
+  uint8_t sd_s[32];
+  uint8_t p[32];
+  uint8_t o0[32];
+  uint8_t o1[32];
+  uint8_t o2[32];
+  uint16_t a_hat[MK_K][MK_K][256];
+  uint8_t r1[1184];
+  uint8_t s_out[2240];
+  uint8_t got[32];
+  uint8_t ms[64];
+  uint8_t low[64];
+  uint8_t high[64];
+  uint8_t next[64];
+  size_t ix;
+  unsigned phase;
+  uint32_t j;
+  uint32_t c;
+  uint32_t w;
+  mk_gen32(1u, sid0);
+  mk_gen32(2u, sid1);
+  mk_gen32(10u, sd_rm);
+  mk_gen32(20u, sd_sm);
+  mk_gen32(30u, p);
+  bot_ro2(sid0, 0u, p, o0);
+  bot_ro2(sid0, 1u, p, o1);
+  bot_ro2(sid1, 0u, p, o2);
+  if (memcmp(o0, o1, 32u) == 0 || memcmp(o0, o2, 32u) == 0)
+    (*bad)++;
+  if (!bot_gen_a(sid0, a_hat)) {
+    (*bad)++;
+    return;
+  }
+  bot_sd_sub(sd_rm, sid0, 0x52u, sd_r);
+  bot_sd_sub(sd_sm, sid0, 0x53u, sd_s);
+  for (phase = 0u; phase < 2u; phase++) {
+    bot_send_expand(sd_s, 0u, phase, low);
+    bot_send_expand(sd_s, 0x80000000u, phase, high);
+    bot_send_expand(sd_s, 1u, phase, next);
+    if (memcmp(low, high, sizeof low) == 0 || memcmp(low, next, sizeof low) == 0)
+      (*bad)++;
+  }
+  for (ix = 0u; ix < sizeof INDEX_CASES / sizeof INDEX_CASES[0]; ix++) {
+    j = INDEX_CASES[ix];
+    bot_sd_expand(sd_s, 0x424f544du, j, ms);
+    if (memcmp(ms, ms + 32u, 32u) == 0)
+      (*bad)++;
+    for (c = 0u; c < 2u; c++) {
+      if (!bot_r1_one(a_hat, sd_r, sid0, j, c, r1) ||
+          !bot_send_one(a_hat, sd_s, sid0, j, r1, s_out)) {
+        (*bad)++;
+        continue;
+      }
+      bot_r2_one(sd_r, sid0, j, c, s_out, got);
+      if (memcmp(got, c == 0u ? ms : (ms + 32u), 32u) != 0)
+        (*bad)++;
+    }
+  }
+  if (!bot_r1_one(a_hat, sd_r, sid0, 0u, 0u, r1)) {
+    (*bad)++;
+    return;
+  }
+  w = mk_load_le32(r1 + 32u);
+  w = (w & 0xfffff000u) | 3329u;
+  mk_store_le32(r1 + 32u, w);
+  if (bot_send_one(a_hat, sd_s, sid0, 0u, r1, s_out) != 0)
+    (*bad)++;
+}
+
+static void bot_rows(unsigned *bad) {
+  static const uint32_t RO1_CASES[3][3] = {{1u, 0u, 10u}, {1u, 1u, 10u}, {2u, 0u, 10u}};
+  static const uint32_t RO2_CASES[3][3] = {{1u, 0u, 20u}, {1u, 1u, 20u}, {2u, 0u, 20u}};
+  static const uint32_t R1_CASES[3][4] = {
+      {10u, 1u, 0u, 0u}, {10u, 1u, 0u, 1u}, {10u, 1u, 1u, 0u}};
+  static const uint32_t SEND_CASES[5][5] = {
+      {10u, 20u, 1u, 0u, 0u}, {10u, 20u, 1u, 0u, 1u}, {10u, 20u, 1u, 1u, 1u},
+      {10u, 20u, 1u, 0x80000000u, 0u}, {10u, 20u, 1u, 0xffffffffu, 1u}};
+  static const uint32_t R2_CASES[6][5] = {
+      {10u, 20u, 1u, 0u, 0u}, {10u, 20u, 1u, 0u, 1u},
+      {10u, 20u, 1u, 1u, 0u}, {10u, 20u, 1u, 1u, 1u},
+      {10u, 20u, 1u, 0x80000000u, 0u}, {10u, 20u, 1u, 0xffffffffu, 1u}};
+  uint32_t args[5];
+  uint8_t sid[32];
+  uint8_t sd_rm[32];
+  uint8_t sd_sm[32];
+  uint8_t sd_r[32];
+  uint8_t sd_s[32];
+  uint8_t x32[32];
+  uint8_t out32[32];
+  uint16_t a_hat[MK_K][MK_K][256];
+  uint16_t q_hat[MK_K][256];
+  uint16_t poly[256];
+  uint16_t dec[256];
+  uint8_t enc[384];
+  uint8_t r1[1184];
+  uint8_t s_out[2240];
+  uint8_t ms[64];
+  uint8_t got[32];
+  uint32_t w;
+  size_t k;
+  bot_self_checks(bad);
+  /* Sender PRG values cover both phases and the index bit lost by doubling. */
+  for (k = 0u; k < 4u; k++) {
+    uint8_t coins[64];
+    args[0] = 20u;
+    args[1] = (k & 2u) != 0u ? 0x80000000u : 0u;
+    args[2] = (uint32_t)(k & 1u);
+    mk_gen32(args[0], sd_sm);
+    bot_send_expand(sd_sm, args[1], args[2], coins);
+    wk_put_row("botPrgD", args, 3u, mk_bytes_dig_l(coins, 32u));
+  }
+  /* 2 rho derivation rows */
+  for (k = 0u; k < 2u; k++) {
+    args[0] = (uint32_t)(k + 1u);
+    mk_gen32(args[0], sid);
+    bot_rho(sid, out32);
+    wk_put_row("botRhoD", args, 1u, mk_bytes_dig_l(out32, 32u));
+  }
+  /* 3 F_RO1 rows (j=0 vs j=1, distinct sid) */
+  for (k = 0u; k < 3u; k++) {
+    memcpy(args, RO1_CASES[k], 3u * sizeof args[0]);
+    mk_gen32(args[0], sid);
+    mk_gen32(args[2], x32);
+    if (!bot_ro1(sid, args[1], x32, q_hat))
+      (*bad)++;
+    wk_put_row("botRo1D", args, 3u, mk_vec_dig(q_hat));
+  }
+  /* 3 F_RO2 rows (j=0 vs j=1 kills o2, distinct sid) */
+  for (k = 0u; k < 3u; k++) {
+    memcpy(args, RO2_CASES[k], 3u * sizeof args[0]);
+    mk_gen32(args[0], sid);
+    mk_gen32(args[2], x32);
+    bot_ro2(sid, args[1], x32, out32);
+    wk_put_row("botRo2D", args, 3u, mk_bytes_dig_l(out32, 32u));
+  }
+  /* 2 mkDec12Chk accept + reject at coeff 3329 rows */
+  mk_gen_poly(5u, poly);
+  mk_byte_encode(12u, poly, enc);
+  args[0] = 5u;
+  args[1] = 0u;
+  if (!mk_byte_decode12_chk(enc, dec))
+    (*bad)++;
+  wk_put_row("botDec12ChkD", args, 2u, mk_poly_dig(dec));
+  w = mk_load_le32(enc);
+  w = (w & 0xfffff000u) | 3329u;
+  mk_store_le32(enc, w);
+  args[1] = 3329u;
+  if (mk_byte_decode12_chk(enc, dec) != 0)
+    (*bad)++;
+  wk_put_row("botDec12ChkD", args, 2u, MK_REJECT_TAG);
+  /* 1 mkBotSendOne Sec. 7.2 coeff 3329 reject row (kills o1) */
+  args[0] = 10u;
+  args[1] = 20u;
+  args[2] = 1u;
+  args[3] = 0u;
+  mk_gen32(args[0], sd_rm);
+  mk_gen32(args[1], sd_sm);
+  mk_gen32(args[2], sid);
+  if (!bot_gen_a(sid, a_hat))
+    (*bad)++;
+  bot_sd_sub(sd_rm, sid, 0x52u, sd_r);
+  bot_sd_sub(sd_sm, sid, 0x53u, sd_s);
+  if (!bot_r1_one(a_hat, sd_r, sid, args[3], 0u, r1))
+    (*bad)++;
+  w = mk_load_le32(r1 + 32u);
+  w = (w & 0xfffff000u) | 3329u;
+  mk_store_le32(r1 + 32u, w);
+  if (bot_send_one(a_hat, sd_s, sid, args[3], r1, s_out) != 0)
+    (*bad)++;
+  wk_put_row("botSendRejD", args, 4u, MK_REJECT_TAG);
+  /* 3 single-OT R1 digest rows (c=0, c=1, j0=1) */
+  for (k = 0u; k < 3u; k++) {
+    memcpy(args, R1_CASES[k], 4u * sizeof args[0]);
+    mk_gen32(args[0], sd_rm);
+    mk_gen32(args[1], sid);
+    if (!bot_gen_a(sid, a_hat))
+      (*bad)++;
+    bot_sd_sub(sd_rm, sid, 0x52u, sd_r);
+    if (!bot_r1_one(a_hat, sd_r, sid, args[2], args[3], r1))
+      (*bad)++;
+    wk_put_row("botR1D", args, 4u, mk_bytes_dig_r(r1, 1184u));
+  }
+  /* 5 single-OT Send digest rows, including the full Word index range. */
+  for (k = 0u; k < sizeof SEND_CASES / sizeof SEND_CASES[0]; k++) {
+    memcpy(args, SEND_CASES[k], 5u * sizeof args[0]);
+    mk_gen32(args[0], sd_rm);
+    mk_gen32(args[1], sd_sm);
+    mk_gen32(args[2], sid);
+    if (!bot_gen_a(sid, a_hat))
+      (*bad)++;
+    bot_sd_sub(sd_rm, sid, 0x52u, sd_r);
+    bot_sd_sub(sd_sm, sid, 0x53u, sd_s);
+    if (!bot_r1_one(a_hat, sd_r, sid, args[3], args[4], r1) ||
+        !bot_send_one(a_hat, sd_s, sid, args[3], r1, s_out))
+      (*bad)++;
+    wk_put_row("botSendD", args, 5u, mk_bytes_dig_r(s_out, 2240u));
+  }
+  /* 6 full 1-OT round-trip recovery rows, including high-bit indices. */
+  for (k = 0u; k < sizeof R2_CASES / sizeof R2_CASES[0]; k++) {
+    memcpy(args, R2_CASES[k], 5u * sizeof args[0]);
+    mk_gen32(args[0], sd_rm);
+    mk_gen32(args[1], sd_sm);
+    mk_gen32(args[2], sid);
+    if (!bot_gen_a(sid, a_hat))
+      (*bad)++;
+    bot_sd_sub(sd_rm, sid, 0x52u, sd_r);
+    bot_sd_sub(sd_sm, sid, 0x53u, sd_s);
+    if (!bot_r1_one(a_hat, sd_r, sid, args[3], args[4], r1) ||
+        !bot_send_one(a_hat, sd_s, sid, args[3], r1, s_out))
+      (*bad)++;
+    bot_r2_one(sd_r, sid, args[3], args[4], s_out, got);
+    bot_sd_expand(sd_s, 0x424f544du, args[3], ms);
+    if (memcmp(got, args[4] == 0u ? ms : (ms + 32u), 32u) != 0)
+      (*bad)++;
+    wk_put_row("botR2D", args, 5u, mk_bytes_dig_l(args[4] == 0u ? ms : (ms + 32u), 32u));
+  }
+}
+
 int main(int argc, char **argv) {
   Rng rng = {0x5338676176656c31ULL};
   const Field fr = {"fr", &BN254_FR};
@@ -4422,6 +6138,8 @@ int main(int argc, char **argv) {
   chacha_rows(&rng, &bad);
   att_rows(&bad);
   wrk_rows(&rng, &bad);
+  mlkem_rows(&bad);
+  bot_rows(&bad);
   if (bad != 0u) {
     fprintf(stderr, "cryptotool: %u rows of the C oracle are wrong\n", bad);
     return 1;
