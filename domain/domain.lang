@@ -4597,3 +4597,1787 @@ def mkBotRecv2 : Seed -> WkBuf -> Verdict WkBuf :=
           (mkHd h9) (mkTl h9)))
         (mkHd h8) (mkTl h8)))
       (mkBufLen inp) (mkTake32 inp) (mkDrop8 inp))
+-- S14b3 U2 (Q-S14b3-1/3/6 (a)): OOS17 binary COT and party secret helpers.
+-- Bounded loop drivers over existing LIST_BOUNDS families (Members bound 16,
+-- WL bound 64) avoid closed-WkCnt unrolling and keep zero src/front edits.
+def cotKey : Word -> Key :=
+  fun (k : Word) => key (pt1 (fe k 0w 0w 0w 0w 0w 0w 0w) feZero)
+def cotKeyW : Key -> Word :=
+  fun (k : Key) => fe0 (ptX (keyPt k))
+def cotMb16 : Members :=
+  mbCons (cotKey 0w) (mbCons (cotKey 1w) (mbCons (cotKey 2w) (mbCons (cotKey 3w)
+  (mbCons (cotKey 4w) (mbCons (cotKey 5w) (mbCons (cotKey 6w) (mbCons (cotKey 7w)
+  (mbCons (cotKey 8w) (mbCons (cotKey 9w) (mbCons (cotKey 10w) (mbCons (cotKey 11w)
+  (mbCons (cotKey 12w) (mbCons (cotKey 13w) (mbCons (cotKey 14w) (mbCons (cotKey 15w)
+  mbNil)))))))))))))))
+def cotMb16Rev : Members :=
+  mbCons (cotKey 15w) (mbCons (cotKey 14w) (mbCons (cotKey 13w) (mbCons (cotKey 12w)
+  (mbCons (cotKey 11w) (mbCons (cotKey 10w) (mbCons (cotKey 9w) (mbCons (cotKey 8w)
+  (mbCons (cotKey 7w) (mbCons (cotKey 6w) (mbCons (cotKey 5w) (mbCons (cotKey 4w)
+  (mbCons (cotKey 3w) (mbCons (cotKey 2w) (mbCons (cotKey 1w) (mbCons (cotKey 0w)
+  mbNil)))))))))))))))
+def cotWL8 : Word -> WL -> WL :=
+  fun (k : Word) (tl : WL) =>
+    wlCons k (wlCons (wAdd k 1w) (wlCons (wAdd k 2w) (wlCons (wAdd k 3w)
+    (wlCons (wAdd k 4w) (wlCons (wAdd k 5w) (wlCons (wAdd k 6w) (wlCons (wAdd k 7w) tl)))))))
+def cotWL64 : WL :=
+  cotWL8 0w (cotWL8 8w (cotWL8 16w (cotWL8 24w (cotWL8 32w (cotWL8 40w (cotWL8 48w (cotWL8 56w wlNil)))))))
+def cotWL8Rev : Word -> WL -> WL :=
+  fun (k : Word) (tl : WL) =>
+    wlCons (wAdd k 7w) (wlCons (wAdd k 6w) (wlCons (wAdd k 5w) (wlCons (wAdd k 4w)
+    (wlCons (wAdd k 3w) (wlCons (wAdd k 2w) (wlCons (wAdd k 1w) (wlCons k tl)))))))
+def cotWL64Rev : WL :=
+  cotWL8Rev 56w (cotWL8Rev 48w (cotWL8Rev 40w (cotWL8Rev 32w (cotWL8Rev 24w (cotWL8Rev 16w (cotWL8Rev 8w (cotWL8Rev 0w wlNil)))))))
+def cotOpenMb16 : Word -> Members :=
+  fun (g : Word) => either (fun (u : Unit) => mbNil) (fun (u : Unit) => cotMb16) (wLt 0w g)
+def cotOpenMb16Rev : Word -> Members :=
+  fun (g : Word) => either (fun (u : Unit) => mbNil) (fun (u : Unit) => cotMb16Rev) (wLt 0w g)
+def cotOpenWL64 : Word -> WL :=
+  fun (g : Word) => either (fun (u : Unit) => wlNil) (fun (u : Unit) => cotWL64) (wLt 0w g)
+def cotOpenWL64Rev : Word -> WL :=
+  fun (g : Word) => either (fun (u : Unit) => wlNil) (fun (u : Unit) => cotWL64Rev) (wLt 0w g)
+def cotRDel : Seed -> WkBlk :=
+  fun (sd : Seed) => sdBlk0 (sdExpand sd 0x5244454cw 0w)
+def cotBits8 : Word -> Word -> WkBuf -> WkBuf :=
+  fun (w : Word) (sh : Word) (tl : WkBuf) =>
+    wkCons (wAnd (wShr w sh) 1w)
+    (wkCons (wAnd (wShr w (wAdd sh 1w)) 1w)
+    (wkCons (wAnd (wShr w (wAdd sh 2w)) 1w)
+    (wkCons (wAnd (wShr w (wAdd sh 3w)) 1w)
+    (wkCons (wAnd (wShr w (wAdd sh 4w)) 1w)
+    (wkCons (wAnd (wShr w (wAdd sh 5w)) 1w)
+    (wkCons (wAnd (wShr w (wAdd sh 6w)) 1w)
+    (wkCons (wAnd (wShr w (wAdd sh 7w)) 1w) tl)))))))
+def cotBits32 : Word -> WkBuf -> WkBuf :=
+  fun (w : Word) (tl : WkBuf) =>
+    cotBits8 w 0w (cotBits8 w 8w (cotBits8 w 16w (cotBits8 w 24w tl)))
+def cotBlkCons : WkBlk -> WkBuf -> WkBuf :=
+  fun (b : WkBlk) (tl : WkBuf) =>
+    wkCons (wb0 b) (wkCons (wb1 b) (wkCons (wb2 b) (wkCons (wb3 b) tl)))
+def cotInit : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) =>
+    ((fun (n : Word) (h1 : WkBuf) =>
+      ((fun (me : Word) =>
+        either
+          (fun (u : Unit) => reject WkBuf badShare)
+          (fun (u : Unit) =>
+            ((fun (r : WkBlk) =>
+              accept WkBuf
+                (cotBits32 (wb0 r) (cotBits32 (wb1 r) (cotBits32 (wb2 r) (cotBits32 (wb3 r) (cotBlkCons r wkNil))))))
+              (cotRDel sd)))
+          (sAnd (wEq (mkHas1 h1) 0x80000000w)
+          (sAnd (wEq (mkIsNil (mkTl h1)) 0x80000000w)
+          (sAnd (wLt 1w n) (sAnd (wLt n 5w) (wLt me n))))))
+        (mkHd h1)))
+      (mkHd inp) (mkTl inp))
+def cotTnRand : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) =>
+    ((fun (purp : Word) (h1 : WkBuf) =>
+      ((fun (k0 : Word) (h2 : WkBuf) =>
+        ((fun (cnt : Word) =>
+          either
+            (fun (u : Unit) => reject WkBuf badShare)
+            (fun (u : Unit) =>
+              ((fun (tg : Word) (ix0 : Word) (nb : Word) =>
+                accept WkBuf
+                  (elim (fun (u : WL) => WkBuf)
+                    wkNil
+                    (fun (blk : Word) (tl : WL) (ih : WkBuf) =>
+                      either (fun (u : Unit) => ih)
+                        (fun (u : Unit) => sdCons (sdExpand sd tg (wAdd ix0 blk)) ih)
+                        (wLt blk nb))
+                    (cotOpenWL64 nb)))
+                (wOr 0x54520000w purp) (wShr k0 9w) (wShr cnt 9w)))
+            (sAnd (wEq (mkHas1 h2) 0x80000000w)
+            (sAnd (wEq (mkIsNil (mkTl h2)) 0x80000000w)
+            (sAnd (wLt 0w purp)
+            (sAnd (wLt purp 65536w)
+            (sAnd (wEq (wAnd k0 511w) 0w)
+            (sAnd (wLt 0w cnt)
+            (sAnd (wEq (wAnd cnt 511w) 0w) (wLt cnt 32769w)))))))))
+          (mkHd h2)))
+        (mkHd h1) (mkTl h1)))
+      (mkHd inp) (mkTl inp))
+-- OOS17 binary COT (U2 A3-A6): wkCotR1, wkCotS1, wkCotR2, wkCotS2.
+-- wkSegs slots: 1 = U, 2 = T, 3 = CH, 4 = Q, 5 = CK; dest: peer, 0xfffffffew self.
+family CotCols32 := cotCols32
+  (cl00 : WkBuf) (cl01 : WkBuf) (cl02 : WkBuf) (cl03 : WkBuf)
+  (cl04 : WkBuf) (cl05 : WkBuf) (cl06 : WkBuf) (cl07 : WkBuf)
+  (cl08 : WkBuf) (cl09 : WkBuf) (cl10 : WkBuf) (cl11 : WkBuf)
+  (cl12 : WkBuf) (cl13 : WkBuf) (cl14 : WkBuf) (cl15 : WkBuf)
+  (cl16 : WkBuf) (cl17 : WkBuf) (cl18 : WkBuf) (cl19 : WkBuf)
+  (cl20 : WkBuf) (cl21 : WkBuf) (cl22 : WkBuf) (cl23 : WkBuf)
+  (cl24 : WkBuf) (cl25 : WkBuf) (cl26 : WkBuf) (cl27 : WkBuf)
+  (cl28 : WkBuf) (cl29 : WkBuf) (cl30 : WkBuf) (cl31 : WkBuf)
+family CotRevSt := cotRevSt (cvSrc : WkBuf) (cvDst : WkBuf)
+family CotWChk := cotWChk (cwOk : Word) (cwRest : WkBuf) (cwRev : WkBuf)
+family CotUBlk := cotUBlk (cuWRev : WkBuf) (cuU : WkBuf) (cuT0 : WkBuf)
+family CotR1Half := cotR1Half (crU : WkBuf) (crLo : CotCols32) (crHi : CotCols32)
+family CotS1Blk := cotS1Blk (csU : WkBuf) (csQRev : WkBuf)
+family CotS1Half := cotS1Half (cshM : WkBuf) (cshU : WkBuf) (cshLo : CotCols32) (cshHi : CotCols32)
+family CotTrSt := cotTrSt (ctQ0 : CotCols32) (ctQ1 : CotCols32) (ctQ2 : CotCols32) (ctQ3 : CotCols32) (ctOut : WkBuf)
+family CotRowSt := cotRowSt (crR : WkBuf) (crA0 : Word) (crA1 : Word) (crA2 : Word) (crA3 : Word)
+family CotChkSt := cotChkSt (ckX : WkBuf) (ckR : WkBuf) (ckW : WkBuf) (ckT : WkBlk) (ckWb : Word)
+family CotS2St := cotS2St (cs2Ck : WkBuf) (cs2Ok : Word)
+def cotHdrOk : Word -> Word -> Word -> Word -> Word -> Word -> Sum Unit Unit :=
+  fun (n : Word) (me : Word) (peer : Word) (bt : Word) (l : Word) (s : Word) =>
+    sAnd (wLt 1w n)
+    (sAnd (wLt n 5w)
+    (sAnd (wLt me n)
+    (sAnd (wLt peer n)
+    (sAnd (sNot (wEq me peer))
+    (sAnd (wLt bt 0x10000000w)
+    (sAnd (wLt 0w l)
+    (sAnd (wEq (wAnd l 511w) 0w)
+    (sAnd (wLt l 7681w) (sOr (wEq s 40w) (wEq s 128w))))))))))
+def cotColsNil : CotCols32 :=
+  cotCols32
+    wkNil wkNil wkNil wkNil wkNil wkNil wkNil wkNil
+    wkNil wkNil wkNil wkNil wkNil wkNil wkNil wkNil
+    wkNil wkNil wkNil wkNil wkNil wkNil wkNil wkNil
+    wkNil wkNil wkNil wkNil wkNil wkNil wkNil wkNil
+def cotColsPush : WkBuf -> CotCols32 -> CotCols32 :=
+  fun (c : WkBuf) (s : CotCols32) =>
+    cotCols32
+      c (cl00 s) (cl01 s) (cl02 s) (cl03 s) (cl04 s) (cl05 s) (cl06 s)
+      (cl07 s) (cl08 s) (cl09 s) (cl10 s) (cl11 s) (cl12 s) (cl13 s) (cl14 s)
+      (cl15 s) (cl16 s) (cl17 s) (cl18 s) (cl19 s) (cl20 s) (cl21 s) (cl22 s)
+      (cl23 s) (cl24 s) (cl25 s) (cl26 s) (cl27 s) (cl28 s) (cl29 s) (cl30 s)
+def cotColsRev : CotCols32 -> CotCols32 :=
+  fun (s : CotCols32) =>
+    cotCols32
+      (cl31 s) (cl30 s) (cl29 s) (cl28 s) (cl27 s) (cl26 s) (cl25 s) (cl24 s)
+      (cl23 s) (cl22 s) (cl21 s) (cl20 s) (cl19 s) (cl18 s) (cl17 s) (cl16 s)
+      (cl15 s) (cl14 s) (cl13 s) (cl12 s) (cl11 s) (cl10 s) (cl09 s) (cl08 s)
+      (cl07 s) (cl06 s) (cl05 s) (cl04 s) (cl03 s) (cl02 s) (cl01 s) (cl00 s)
+def cotColsMat : CotCols32 -> WkMat :=
+  fun (s : CotCols32) =>
+    wkMat
+      (mkHd (cl00 s)) (mkHd (cl01 s)) (mkHd (cl02 s)) (mkHd (cl03 s))
+      (mkHd (cl04 s)) (mkHd (cl05 s)) (mkHd (cl06 s)) (mkHd (cl07 s))
+      (mkHd (cl08 s)) (mkHd (cl09 s)) (mkHd (cl10 s)) (mkHd (cl11 s))
+      (mkHd (cl12 s)) (mkHd (cl13 s)) (mkHd (cl14 s)) (mkHd (cl15 s))
+      (mkHd (cl16 s)) (mkHd (cl17 s)) (mkHd (cl18 s)) (mkHd (cl19 s))
+      (mkHd (cl20 s)) (mkHd (cl21 s)) (mkHd (cl22 s)) (mkHd (cl23 s))
+      (mkHd (cl24 s)) (mkHd (cl25 s)) (mkHd (cl26 s)) (mkHd (cl27 s))
+      (mkHd (cl28 s)) (mkHd (cl29 s)) (mkHd (cl30 s)) (mkHd (cl31 s))
+def cotColsTl : CotCols32 -> CotCols32 :=
+  fun (s : CotCols32) =>
+    cotCols32
+      (mkTl (cl00 s)) (mkTl (cl01 s)) (mkTl (cl02 s)) (mkTl (cl03 s))
+      (mkTl (cl04 s)) (mkTl (cl05 s)) (mkTl (cl06 s)) (mkTl (cl07 s))
+      (mkTl (cl08 s)) (mkTl (cl09 s)) (mkTl (cl10 s)) (mkTl (cl11 s))
+      (mkTl (cl12 s)) (mkTl (cl13 s)) (mkTl (cl14 s)) (mkTl (cl15 s))
+      (mkTl (cl16 s)) (mkTl (cl17 s)) (mkTl (cl18 s)) (mkTl (cl19 s))
+      (mkTl (cl20 s)) (mkTl (cl21 s)) (mkTl (cl22 s)) (mkTl (cl23 s))
+      (mkTl (cl24 s)) (mkTl (cl25 s)) (mkTl (cl26 s)) (mkTl (cl27 s))
+      (mkTl (cl28 s)) (mkTl (cl29 s)) (mkTl (cl30 s)) (mkTl (cl31 s))
+def cotEmitRows32 : WkMat -> WkMat -> WkMat -> WkMat -> WkBuf -> WkBuf :=
+  fun (t0 : WkMat) (t1 : WkMat) (t2 : WkMat) (t3 : WkMat) (tl : WkBuf) =>
+    wkCons (wm0 t0) (wkCons (wm0 t1) (wkCons (wm0 t2) (wkCons (wm0 t3)
+    (wkCons (wm1 t0) (wkCons (wm1 t1) (wkCons (wm1 t2) (wkCons (wm1 t3)
+    (wkCons (wm2 t0) (wkCons (wm2 t1) (wkCons (wm2 t2) (wkCons (wm2 t3)
+    (wkCons (wm3 t0) (wkCons (wm3 t1) (wkCons (wm3 t2) (wkCons (wm3 t3)
+    (wkCons (wm4 t0) (wkCons (wm4 t1) (wkCons (wm4 t2) (wkCons (wm4 t3)
+    (wkCons (wm5 t0) (wkCons (wm5 t1) (wkCons (wm5 t2) (wkCons (wm5 t3)
+    (wkCons (wm6 t0) (wkCons (wm6 t1) (wkCons (wm6 t2) (wkCons (wm6 t3)
+    (wkCons (wm7 t0) (wkCons (wm7 t1) (wkCons (wm7 t2) (wkCons (wm7 t3)
+    (wkCons (wm8 t0) (wkCons (wm8 t1) (wkCons (wm8 t2) (wkCons (wm8 t3)
+    (wkCons (wm9 t0) (wkCons (wm9 t1) (wkCons (wm9 t2) (wkCons (wm9 t3)
+    (wkCons (wm10 t0) (wkCons (wm10 t1) (wkCons (wm10 t2) (wkCons (wm10 t3)
+    (wkCons (wm11 t0) (wkCons (wm11 t1) (wkCons (wm11 t2) (wkCons (wm11 t3)
+    (wkCons (wm12 t0) (wkCons (wm12 t1) (wkCons (wm12 t2) (wkCons (wm12 t3)
+    (wkCons (wm13 t0) (wkCons (wm13 t1) (wkCons (wm13 t2) (wkCons (wm13 t3)
+    (wkCons (wm14 t0) (wkCons (wm14 t1) (wkCons (wm14 t2) (wkCons (wm14 t3)
+    (wkCons (wm15 t0) (wkCons (wm15 t1) (wkCons (wm15 t2) (wkCons (wm15 t3)
+    (wkCons (wm16 t0) (wkCons (wm16 t1) (wkCons (wm16 t2) (wkCons (wm16 t3)
+    (wkCons (wm17 t0) (wkCons (wm17 t1) (wkCons (wm17 t2) (wkCons (wm17 t3)
+    (wkCons (wm18 t0) (wkCons (wm18 t1) (wkCons (wm18 t2) (wkCons (wm18 t3)
+    (wkCons (wm19 t0) (wkCons (wm19 t1) (wkCons (wm19 t2) (wkCons (wm19 t3)
+    (wkCons (wm20 t0) (wkCons (wm20 t1) (wkCons (wm20 t2) (wkCons (wm20 t3)
+    (wkCons (wm21 t0) (wkCons (wm21 t1) (wkCons (wm21 t2) (wkCons (wm21 t3)
+    (wkCons (wm22 t0) (wkCons (wm22 t1) (wkCons (wm22 t2) (wkCons (wm22 t3)
+    (wkCons (wm23 t0) (wkCons (wm23 t1) (wkCons (wm23 t2) (wkCons (wm23 t3)
+    (wkCons (wm24 t0) (wkCons (wm24 t1) (wkCons (wm24 t2) (wkCons (wm24 t3)
+    (wkCons (wm25 t0) (wkCons (wm25 t1) (wkCons (wm25 t2) (wkCons (wm25 t3)
+    (wkCons (wm26 t0) (wkCons (wm26 t1) (wkCons (wm26 t2) (wkCons (wm26 t3)
+    (wkCons (wm27 t0) (wkCons (wm27 t1) (wkCons (wm27 t2) (wkCons (wm27 t3)
+    (wkCons (wm28 t0) (wkCons (wm28 t1) (wkCons (wm28 t2) (wkCons (wm28 t3)
+    (wkCons (wm29 t0) (wkCons (wm29 t1) (wkCons (wm29 t2) (wkCons (wm29 t3)
+    (wkCons (wm30 t0) (wkCons (wm30 t1) (wkCons (wm30 t2) (wkCons (wm30 t3)
+    (wkCons (wm31 t0) (wkCons (wm31 t1) (wkCons (wm31 t2) (wkCons (wm31 t3)
+    tl)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+    ))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+def cotTrStep : CotTrSt -> CotTrSt :=
+  fun (st : CotTrSt) =>
+    cotTrSt
+      (cotColsTl (ctQ0 st)) (cotColsTl (ctQ1 st)) (cotColsTl (ctQ2 st)) (cotColsTl (ctQ3 st))
+      (cotEmitRows32
+        (wkTranspose (cotColsMat (ctQ0 st)))
+        (wkTranspose (cotColsMat (ctQ1 st)))
+        (wkTranspose (cotColsMat (ctQ2 st)))
+        (wkTranspose (cotColsMat (ctQ3 st)))
+        (ctOut st))
+def cotTransposeAll : Word -> CotCols32 -> CotCols32 -> CotCols32 -> CotCols32 -> WkBuf -> WkBuf :=
+  fun (nb : Word) (q0 : CotCols32) (q1 : CotCols32) (q2 : CotCols32) (q3 : CotCols32) (tailOut : WkBuf) =>
+    ctOut
+      (elim (fun (u : Members) => CotTrSt)
+        (cotTrSt q0 q1 q2 q3 tailOut)
+        (fun (k : Key) (tl : Members) (ih : CotTrSt) =>
+          either (fun (u : Unit) => ih)
+            (fun (u : Unit) =>
+              elim (fun (v : Members) => CotTrSt)
+                ih
+                (fun (j : Key) (tl2 : Members) (ih2 : CotTrSt) => cotTrStep ih2)
+                (cotOpenMb16Rev nb))
+            (wLt (cotKeyW k) nb))
+        (cotOpenMb16Rev nb))
+def cotRevStep8 : WkBuf -> WkBuf -> CotRevSt :=
+  fun (s0 : WkBuf) (d0 : WkBuf) =>
+    ((fun (s1 : WkBuf) => ((fun (s2 : WkBuf) => ((fun (s3 : WkBuf) => ((fun (s4 : WkBuf) =>
+      ((fun (s5 : WkBuf) => ((fun (s6 : WkBuf) => ((fun (s7 : WkBuf) =>
+        cotRevSt (mkTl s7)
+          (wkCons (mkHd s7) (wkCons (mkHd s6) (wkCons (mkHd s5) (wkCons (mkHd s4)
+          (wkCons (mkHd s3) (wkCons (mkHd s2) (wkCons (mkHd s1) (wkCons (mkHd s0) d0)))))))))
+        (mkTl s6))) (mkTl s5))) (mkTl s4))) (mkTl s3))) (mkTl s2))) (mkTl s1))) (mkTl s0))
+def cotRevStep32 : WkBuf -> WkBuf -> CotRevSt :=
+  fun (src : WkBuf) (dst : WkBuf) =>
+    ((fun (a : CotRevSt) =>
+      ((fun (b : CotRevSt) =>
+        ((fun (c : CotRevSt) => cotRevStep8 (cvSrc c) (cvDst c))
+          (cotRevStep8 (cvSrc b) (cvDst b))))
+        (cotRevStep8 (cvSrc a) (cvDst a))))
+      (cotRevStep8 src dst))
+def cotRev4L : Word -> WkBuf -> WkBuf -> WkBuf :=
+  fun (nb : Word) (src : WkBuf) (dst0 : WkBuf) =>
+    cvDst
+      (elim (fun (u : Members) => CotRevSt)
+        (cotRevSt src dst0)
+        (fun (k : Key) (tl : Members) (ih : CotRevSt) =>
+          either (fun (u : Unit) => ih)
+            (fun (u : Unit) =>
+              elim (fun (v : WL) => CotRevSt)
+                ih
+                (fun (c : Word) (tl2 : WL) (ih2 : CotRevSt) => cotRevStep32 (cvSrc ih2) (cvDst ih2))
+                (cotOpenWL64Rev nb))
+            (wLt (cotKeyW k) nb))
+        (cotOpenMb16Rev nb))
+def cotApp4L : Word -> WkBuf -> WkBuf -> WkBuf :=
+  fun (nb : Word) (src : WkBuf) (tailOut : WkBuf) =>
+    cotRev4L nb (cotRev4L nb src wkNil) tailOut
+def cotExact1 : WkBuf -> Sum Unit Unit :=
+  fun (b : WkBuf) => sAnd (wEq (mkHas1 b) 0x80000000w) (wEq (mkIsNil (mkTl b)) 0x80000000w)
+def cotDropNwMinus1 : Word -> WkBuf -> WkBuf :=
+  fun (nb : Word) (b : WkBuf) =>
+    elim (fun (u : Members) => WkBuf)
+      (mkDrop8 (mkDrop7 b))
+      (fun (k : Key) (tl : Members) (ih : WkBuf) =>
+        either (fun (u : Unit) => ih)
+          (fun (u : Unit) => mkDrop8 (mkDrop8 ih))
+          (wLt (wAdd (cotKeyW k) 1w) nb))
+      (cotOpenMb16Rev nb)
+def cotDrop128 : WkBuf -> WkBuf :=
+  fun (b : WkBuf) => mkDrop32 (mkDrop32 (mkDrop32 (mkDrop32 b)))
+def cotDrop4LMinus1 : Word -> WkBuf -> WkBuf :=
+  fun (nb : Word) (b : WkBuf) =>
+    elim (fun (u : Members) => WkBuf)
+      (elim (fun (v : Members) => WkBuf)
+        (mkDrop32 (mkDrop32 (mkDrop32 (mkDrop8 (mkDrop8 (mkDrop8 (mkDrop7 b)))))))
+        (fun (j : Key) (tl2 : Members) (ih2 : WkBuf) =>
+          either (fun (z : Unit) => ih2) (fun (z : Unit) => cotDrop128 ih2) (wLt (cotKeyW j) 15w))
+        (cotOpenMb16Rev nb))
+      (fun (k : Key) (tl : Members) (ih : WkBuf) =>
+        either (fun (u : Unit) => ih)
+          (fun (u : Unit) =>
+            elim (fun (v : Members) => WkBuf)
+              ih
+              (fun (j : Key) (tl2 : Members) (ih2 : WkBuf) => cotDrop128 ih2)
+              (cotOpenMb16Rev nb))
+          (wLt (wAdd (cotKeyW k) 1w) nb))
+      (cotOpenMb16Rev nb)
+def cotDrop5SMinus1 : Word -> Word -> WkBuf -> WkBuf :=
+  fun (s : Word) (nb : Word) (b : WkBuf) =>
+    elim (fun (u : WL) => WkBuf)
+      (elim (fun (u : WL) => WkBuf)
+        (mkTl (mkDrop3 b))
+        (fun (k : Word) (tl : WL) (ih : WkBuf) =>
+          either (fun (v : Unit) => ih) (fun (v : Unit) => mkTl (mkTl (mkDrop3 ih))) (wLt (wAdd k 1w) s))
+        (cotOpenWL64Rev nb))
+      (fun (k : Word) (tl : WL) (ih : WkBuf) =>
+        either (fun (v : Unit) => ih) (fun (v : Unit) => mkTl (mkTl (mkDrop3 ih))) (wLt (wAdd (wAdd 64w k) 1w) s))
+      (cotOpenWL64Rev nb)
+def cotRev16 : Word -> WkBuf -> WkBuf :=
+  fun (nb : Word) (src : WkBuf) =>
+    cvDst
+      (elim (fun (u : Members) => CotRevSt)
+        (cotRevSt src wkNil)
+        (fun (k : Key) (tl : Members) (ih : CotRevSt) =>
+          either (fun (u : Unit) => ih)
+            (fun (u : Unit) =>
+              ((fun (a : CotRevSt) => cotRevStep8 (cvSrc a) (cvDst a))
+                (cotRevStep8 (cvSrc ih) (cvDst ih))))
+            (wLt (cotKeyW k) nb))
+        (cotOpenMb16Rev nb))
+def cotWMask : Word -> Word -> WkBuf -> CcSt -> CotWChk :=
+  fun (nb : Word) (s : Word) (w : WkBuf) (mr : CcSt) =>
+    elim (fun (u : Members) => CotWChk)
+      (cotWChk 1w w wkNil)
+      (fun (k : Key) (tl : Members) (ih : CotWChk) =>
+        ((fun (blk : Word) =>
+          either (fun (u : Unit) => ih)
+            (fun (u : Unit) =>
+              ((fun (a : CotRevSt) =>
+                ((fun (b8 : WkBuf) => ((fun (b9 : WkBuf) => ((fun (b10 : WkBuf) => ((fun (b11 : WkBuf) =>
+                  ((fun (b12 : WkBuf) => ((fun (b13 : WkBuf) => ((fun (b14 : WkBuf) => ((fun (b15 : WkBuf) =>
+                    ((fun (w12 : Word) (w13 : Word) (w14 : Word) (w15 : Word) (r16 : WkBuf) (d12 : WkBuf) =>
+                      either
+                        (fun (v : Unit) =>
+                          cotWChk (cwOk ih) r16 (wkCons w15 (wkCons w14 (wkCons w13 (wkCons w12 d12)))))
+                        (fun (v : Unit) =>
+                          either
+                            (fun (z : Unit) =>
+                              cotWChk
+                                (either (fun (q : Unit) => 0w) (fun (q : Unit) => cwOk ih)
+                                  (wEq (wOr (wOr w12 w13) (wOr w14 w15)) 0w))
+                                r16
+                                (wkCons (cc3 mr) (wkCons (cc2 mr) (wkCons (cc1 mr) (wkCons (cc0 mr) d12)))))
+                            (fun (z : Unit) =>
+                              cotWChk
+                                (either (fun (q : Unit) => 0w) (fun (q : Unit) => cwOk ih)
+                                  (wEq (wOr (wAnd w14 0xff000000w) w15) 0w))
+                                r16
+                                (wkCons (wOr (wShr (cc0 mr) 8w) (wShl (wAnd (cc1 mr) 0xffw) 24w))
+                                (wkCons (wOr w14 (wShl (wAnd (cc0 mr) 0xffw) 24w))
+                                (wkCons w13 (wkCons w12 d12)))))
+                            (wEq s 40w))
+                        (wEq (wAdd blk 1w) nb))
+                      (mkHd b12) (mkHd b13) (mkHd b14) (mkHd b15) (mkTl b15)
+                      (wkCons (mkHd b11) (wkCons (mkHd b10) (wkCons (mkHd b9) (wkCons (mkHd b8) (cvDst a)))))))
+                    (mkTl b14))) (mkTl b13))) (mkTl b12))) (mkTl b11)))
+                  (mkTl b10))) (mkTl b9))) (mkTl b8))) (cvSrc a)))
+                (cotRevStep8 (cwRest ih) (cwRev ih))))
+            (wLt blk nb))
+          (cotKeyW k)))
+      (cotOpenMb16Rev nb)
+def cotUBlkStep : Seed -> Seed -> Word -> CotUBlk -> CotUBlk :=
+  fun (s0 : Seed) (s1 : Seed) (ctr : Word) (ih : CotUBlk) =>
+    ((fun (c0 : CcSt) (c1 : CcSt) (r0 : WkBuf) =>
+      ((fun (r1 : WkBuf) => ((fun (r2 : WkBuf) => ((fun (r3 : WkBuf) => ((fun (r4 : WkBuf) =>
+      ((fun (r5 : WkBuf) => ((fun (r6 : WkBuf) => ((fun (r7 : WkBuf) => ((fun (r8 : WkBuf) =>
+      ((fun (r9 : WkBuf) => ((fun (r10 : WkBuf) => ((fun (r11 : WkBuf) => ((fun (r12 : WkBuf) =>
+      ((fun (r13 : WkBuf) => ((fun (r14 : WkBuf) => ((fun (r15 : WkBuf) =>
+        cotUBlk (mkTl r15)
+          (wkCons (wXor (wXor (cc0 c0) (cc0 c1)) (mkHd r15))
+          (wkCons (wXor (wXor (cc1 c0) (cc1 c1)) (mkHd r14))
+          (wkCons (wXor (wXor (cc2 c0) (cc2 c1)) (mkHd r13))
+          (wkCons (wXor (wXor (cc3 c0) (cc3 c1)) (mkHd r12))
+          (wkCons (wXor (wXor (cc4 c0) (cc4 c1)) (mkHd r11))
+          (wkCons (wXor (wXor (cc5 c0) (cc5 c1)) (mkHd r10))
+          (wkCons (wXor (wXor (cc6 c0) (cc6 c1)) (mkHd r9))
+          (wkCons (wXor (wXor (cc7 c0) (cc7 c1)) (mkHd r8))
+          (wkCons (wXor (wXor (cc8 c0) (cc8 c1)) (mkHd r7))
+          (wkCons (wXor (wXor (cc9 c0) (cc9 c1)) (mkHd r6))
+          (wkCons (wXor (wXor (cc10 c0) (cc10 c1)) (mkHd r5))
+          (wkCons (wXor (wXor (cc11 c0) (cc11 c1)) (mkHd r4))
+          (wkCons (wXor (wXor (cc12 c0) (cc12 c1)) (mkHd r3))
+          (wkCons (wXor (wXor (cc13 c0) (cc13 c1)) (mkHd r2))
+          (wkCons (wXor (wXor (cc14 c0) (cc14 c1)) (mkHd r1))
+          (wkCons (wXor (wXor (cc15 c0) (cc15 c1)) (mkHd r0))
+          (cuU ih)))))))))))))))))
+          (sdCons c0 (cuT0 ih)))
+        (mkTl r14))) (mkTl r13))) (mkTl r12))) (mkTl r11))) (mkTl r10))) (mkTl r9))) (mkTl r8)))
+        (mkTl r7))) (mkTl r6))) (mkTl r5))) (mkTl r4))) (mkTl r3))) (mkTl r2))) (mkTl r1))) (mkTl r0)))
+      (sdExpand s0 0x4f4f5343w ctr) (sdExpand s1 0x4f4f5343w ctr) (cuWRev ih))
+def cotR1Col : Seed -> Word -> Word -> Word -> WkBuf -> WkBuf -> CotUBlk :=
+  fun (sdS : Seed) (jCol : Word) (nb : Word) (btBase : Word) (wRev : WkBuf) (uAcc : WkBuf) =>
+    ((fun (ms : CcSt) =>
+      ((fun (s0 : Seed) (s1 : Seed) =>
+        ((fun (res : CotUBlk) =>
+          cotUBlk wkNil (cuU res) (cotRev16 nb (cuT0 res)))
+          (elim (fun (u : Members) => CotUBlk)
+            (cotUBlk wRev uAcc wkNil)
+            (fun (k : Key) (tl : Members) (ih : CotUBlk) =>
+              ((fun (blk : Word) =>
+                either (fun (u : Unit) => ih)
+                  (fun (u : Unit) => cotUBlkStep s0 s1 (wAdd btBase blk) ih)
+                  (wLt blk nb))
+                (cotKeyW k)))
+            (cotOpenMb16 nb))))
+        (mkSeedOf (mkCcLo ms)) (mkSeedOf (mkCcHi ms))))
+      (sdExpand sdS 0x424f544dw jCol))
+def cotR1HalfRun : Seed -> Word -> Word -> Word -> WkBuf -> WkBuf -> CotR1Half :=
+  fun (sdS : Seed) (jBase : Word) (nb : Word) (btBase : Word) (wRev : WkBuf) (uInit : WkBuf) =>
+    elim (fun (u : WL) => CotR1Half)
+      (cotR1Half uInit cotColsNil cotColsNil)
+      (fun (k : Word) (tl : WL) (ih : CotR1Half) =>
+        ((fun (res : CotUBlk) =>
+          either
+            (fun (v : Unit) => cotR1Half (cuU res) (crLo ih) (cotColsPush (cuT0 res) (crHi ih)))
+            (fun (v : Unit) => cotR1Half (cuU res) (cotColsPush (cuT0 res) (crLo ih)) (crHi ih))
+            (wLt k 32w))
+          (cotR1Col sdS (wAdd jBase k) nb btBase wRev (crU ih))))
+      (cotOpenWL64 nb)
+def cotR1 : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) =>
+    ((fun (sid : Mk32) (h8 : WkBuf) =>
+      ((fun (n : Word) (h9 : WkBuf) =>
+        ((fun (me : Word) (h10 : WkBuf) =>
+          ((fun (peer : Word) (h11 : WkBuf) =>
+            ((fun (bt : Word) (h12 : WkBuf) =>
+              ((fun (l : Word) (h13 : WkBuf) =>
+                ((fun (s : Word) (wBuf : WkBuf) =>
+                  ((fun (nb : Word) (nw : Word) =>
+                    either
+                      (fun (u : Unit) => reject WkBuf badShare)
+                      (fun (u : Unit) =>
+                        either
+                          (fun (v : Unit) => reject WkBuf badShare)
+                          (fun (v : Unit) =>
+                            ((fun (pc : Word) =>
+                              ((fun (mr : CcSt) =>
+                                ((fun (wchk : CotWChk) =>
+                                  either
+                                    (fun (q : Unit) => reject WkBuf badShare)
+                                    (fun (q : Unit) =>
+                                      ((fun (sdS : Seed) (j0 : Word) (btBase : Word) (wRev : WkBuf) (wFull : WkBuf) =>
+                                        ((fun (hi : CotR1Half) =>
+                                          ((fun (lo : CotR1Half) =>
+                                            ((fun (len4L : Word) (tAndW : WkBuf) =>
+                                              accept WkBuf
+                                                (wkCons 2w
+                                                  (wkCons peer (wkCons 1w (wkCons len4L
+                                                    (wkCons 0xfffffffew (wkCons 2w (wkCons (wAdd len4L nw)
+                                                      (cotApp4L nb (crU lo) tAndW)))))))))
+                                              (wShl l 2w)
+                                              (cotTransposeAll nb (crLo lo) (crHi lo) (crLo hi) (crHi hi) wFull)))
+                                            (cotR1HalfRun sdS j0 nb btBase wRev (crU hi))))
+                                          (cotR1HalfRun sdS (wAdd j0 64w) nb btBase wRev wkNil)))
+                                        (mkBotSdSend sd sid) (wShl pc 7w) (wMul bt nb) (cwRev wchk) (cotRev16 nb (cwRev wchk))))
+                                    (wEq (cwOk wchk) 1w))
+                                  (cotWMask nb s wBuf mr)))
+                                (sdExpand sd (wOr 0x4d520000w (wShl pc 8w)) bt)))
+                              (wAdd (wMul me n) peer)))
+                          (cotExact1 (cotDropNwMinus1 nb wBuf)))
+                      (sAnd (wEq (mkHas1 h13) 0x80000000w) (cotHdrOk n me peer bt l s))))
+                    (wShr l 9w) (wShr l 5w)))
+                  (mkHd h13) (mkTl h13)))
+                (mkHd h12) (mkTl h12)))
+              (mkHd h11) (mkTl h11)))
+            (mkHd h10) (mkTl h10)))
+          (mkHd h9) (mkTl h9)))
+        (mkHd h8) (mkTl h8)))
+      (mkTake32 inp) (mkDrop8 inp)
+def cotS1BlkStep : Seed -> Word -> Word -> CotS1Blk -> CotS1Blk :=
+  fun (mSd : Seed) (mask : Word) (ctr : Word) (ih : CotS1Blk) =>
+    ((fun (t : CcSt) (u0 : WkBuf) =>
+      ((fun (u1 : WkBuf) => ((fun (u2 : WkBuf) => ((fun (u3 : WkBuf) => ((fun (u4 : WkBuf) =>
+      ((fun (u5 : WkBuf) => ((fun (u6 : WkBuf) => ((fun (u7 : WkBuf) => ((fun (u8 : WkBuf) =>
+      ((fun (u9 : WkBuf) => ((fun (u10 : WkBuf) => ((fun (u11 : WkBuf) => ((fun (u12 : WkBuf) =>
+      ((fun (u13 : WkBuf) => ((fun (u14 : WkBuf) => ((fun (u15 : WkBuf) =>
+        cotS1Blk (mkTl u15)
+          (wkCons (wXor (wAnd mask (mkHd u15)) (cc15 t))
+          (wkCons (wXor (wAnd mask (mkHd u14)) (cc14 t))
+          (wkCons (wXor (wAnd mask (mkHd u13)) (cc13 t))
+          (wkCons (wXor (wAnd mask (mkHd u12)) (cc12 t))
+          (wkCons (wXor (wAnd mask (mkHd u11)) (cc11 t))
+          (wkCons (wXor (wAnd mask (mkHd u10)) (cc10 t))
+          (wkCons (wXor (wAnd mask (mkHd u9)) (cc9 t))
+          (wkCons (wXor (wAnd mask (mkHd u8)) (cc8 t))
+          (wkCons (wXor (wAnd mask (mkHd u7)) (cc7 t))
+          (wkCons (wXor (wAnd mask (mkHd u6)) (cc6 t))
+          (wkCons (wXor (wAnd mask (mkHd u5)) (cc5 t))
+          (wkCons (wXor (wAnd mask (mkHd u4)) (cc4 t))
+          (wkCons (wXor (wAnd mask (mkHd u3)) (cc3 t))
+          (wkCons (wXor (wAnd mask (mkHd u2)) (cc2 t))
+          (wkCons (wXor (wAnd mask (mkHd u1)) (cc1 t))
+          (wkCons (wXor (wAnd mask (mkHd u0)) (cc0 t))
+          (csQRev ih))))))))))))))))))
+        (mkTl u14))) (mkTl u13))) (mkTl u12))) (mkTl u11))) (mkTl u10))) (mkTl u9))) (mkTl u8)))
+        (mkTl u7))) (mkTl u6))) (mkTl u5))) (mkTl u4))) (mkTl u3))) (mkTl u2))) (mkTl u1))) (mkTl u0)))
+      (sdExpand mSd 0x4f4f5343w ctr) (csU ih))
+def cotS1Col : Seed -> Word -> Word -> Word -> WkBuf -> CotS1Blk :=
+  fun (mSd : Seed) (mask : Word) (nb : Word) (btBase : Word) (uIn : WkBuf) =>
+    elim (fun (u : Members) => CotS1Blk)
+      (cotS1Blk uIn wkNil)
+      (fun (k : Key) (tl : Members) (ih : CotS1Blk) =>
+        ((fun (blk : Word) =>
+          either (fun (u : Unit) => ih)
+            (fun (u : Unit) => cotS1BlkStep mSd mask (wAdd btBase blk) ih)
+            (wLt blk nb))
+          (cotKeyW k)))
+      (cotOpenMb16Rev nb)
+def cotS1HalfRun : Word -> Word -> Word -> Word -> WkBuf -> WkBuf -> CotS1Half :=
+  fun (rLo : Word) (rHi : Word) (nb : Word) (btBase : Word) (mIn : WkBuf) (uIn : WkBuf) =>
+    elim (fun (u : WL) => CotS1Half)
+      (cotS1Half mIn uIn cotColsNil cotColsNil)
+      (fun (k : Word) (tl : WL) (ih : CotS1Half) =>
+        ((fun (mSd : Seed) (mNext : WkBuf) (bCol : Word) =>
+          ((fun (res : CotS1Blk) =>
+            either
+              (fun (v : Unit) => cotS1Half mNext (csU res) (cshLo ih) (cotColsPush (csQRev res) (cshHi ih)))
+              (fun (v : Unit) => cotS1Half mNext (csU res) (cotColsPush (csQRev res) (cshLo ih)) (cshHi ih))
+              (wLt k 32w))
+            (cotS1Col mSd (wSub 0w bCol) nb btBase (cshU ih))))
+          (mkSeedOf (mkTake32 (cshM ih)))
+          (mkDrop8 (cshM ih))
+          (either
+            (fun (v : Unit) => wAnd (wShr rHi (wSub k 32w)) 1w)
+            (fun (v : Unit) => wAnd (wShr rLo k) 1w)
+            (wLt k 32w))))
+      (cotOpenWL64Rev nb)
+def cotS1 : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) =>
+    ((fun (n : Word) (h1 : WkBuf) =>
+      ((fun (me : Word) (h2 : WkBuf) =>
+        ((fun (peer : Word) (h3 : WkBuf) =>
+          ((fun (bt : Word) (h4 : WkBuf) =>
+            ((fun (l : Word) (h5 : WkBuf) =>
+              ((fun (s : Word) (mBuf : WkBuf) =>
+                ((fun (nb : Word) (len4L : Word) =>
+                  either
+                    (fun (u : Unit) => reject WkBuf badShare)
+                    (fun (u : Unit) =>
+                      ((fun (uBuf : WkBuf) =>
+                        either
+                          (fun (v : Unit) => reject WkBuf badShare)
+                          (fun (v : Unit) =>
+                            ((fun (pc : Word) (rDel : WkBlk) =>
+                              ((fun (btBase : Word) (chs : Mk32) =>
+                                ((fun (lo : CotS1Half) =>
+                                  ((fun (hi : CotS1Half) =>
+                                    ((fun (qRows : WkBuf) =>
+                                      accept WkBuf
+                                        (wkCons 2w
+                                          (wkCons peer (wkCons 3w (wkCons 8w
+                                            (wkCons 0xfffffffew (wkCons 4w (wkCons len4L
+                                              (mk32Cons chs qRows)))))))))
+                                      (cotTransposeAll nb
+                                        (cotColsRev (cshLo lo)) (cotColsRev (cshHi lo))
+                                        (cotColsRev (cshLo hi)) (cotColsRev (cshHi hi)) wkNil)))
+                                    (cotS1HalfRun (wb2 rDel) (wb3 rDel) nb btBase (cshM lo) (cshU lo))))
+                                  (cotS1HalfRun (wb0 rDel) (wb1 rDel) nb btBase mBuf uBuf)))
+                                (wMul bt nb)
+                                (mkCcLo (sdExpand sd (wOr 0x4f4b0000w (wShl pc 8w)) bt))))
+                              (wAdd (wMul peer n) me) (cotRDel sd)))
+                          (cotExact1 (cotDrop4LMinus1 nb uBuf)))
+                        (elim (fun (v : WL) => WkBuf)
+                          (elim (fun (v : WL) => WkBuf) mBuf (fun (k : Word) (tl : WL) (ih : WkBuf) => mkDrop8 ih) (cotOpenWL64Rev nb))
+                          (fun (k : Word) (tl : WL) (ih : WkBuf) => mkDrop8 ih)
+                          (cotOpenWL64Rev nb))))
+                    (sAnd (wEq (mkHas1 h5) 0x80000000w) (cotHdrOk n me peer bt l s))))
+                  (wShr l 9w) (wShl l 2w)))
+                (mkHd h5) (mkTl h5)))
+              (mkHd h4) (mkTl h4)))
+            (mkHd h3) (mkTl h3)))
+          (mkHd h2) (mkTl h2)))
+        (mkHd h1) (mkTl h1)))
+      (mkHd inp) (mkTl inp)
+def cotParity32 : Word -> Word :=
+  fun (p0 : Word) =>
+    ((fun (p1 : Word) => ((fun (p2 : Word) => ((fun (p3 : Word) => ((fun (p4 : Word) =>
+      wAnd (wXor p4 (wShr p4 1w)) 1w)
+      (wXor p3 (wShr p3 2w)))) (wXor p2 (wShr p2 4w)))) (wXor p1 (wShr p1 8w)))) (wXor p0 (wShr p0 16w)))
+def cotXorRow1 : Word -> CotRowSt -> CotRowSt :=
+  fun (bit : Word) (st : CotRowSt) =>
+    ((fun (mask : Word) (r0 : WkBuf) =>
+      ((fun (r1 : WkBuf) => ((fun (r2 : WkBuf) => ((fun (r3 : WkBuf) =>
+        cotRowSt (mkTl r3)
+          (wXor (crA0 st) (wAnd mask (mkHd r0)))
+          (wXor (crA1 st) (wAnd mask (mkHd r1)))
+          (wXor (crA2 st) (wAnd mask (mkHd r2)))
+          (wXor (crA3 st) (wAnd mask (mkHd r3))))
+        (mkTl r2))) (mkTl r1))) (mkTl r0)))
+      (wSub 0w (wAnd bit 1w)) (crR st))
+def cotXorRow4 : Word -> CotRowSt -> CotRowSt :=
+  fun (xw : Word) (st : CotRowSt) =>
+    cotXorRow1 (wShr xw 3w) (cotXorRow1 (wShr xw 2w) (cotXorRow1 (wShr xw 1w) (cotXorRow1 xw st)))
+def cotXorRow8 : Word -> CotRowSt -> CotRowSt :=
+  fun (xw : Word) (st : CotRowSt) =>
+    cotXorRow4 (wShr xw 4w) (cotXorRow4 xw st)
+def cotXorRow32 : Word -> CotRowSt -> CotRowSt :=
+  fun (xw : Word) (st : CotRowSt) =>
+    cotXorRow8 (wShr xw 24w) (cotXorRow8 (wShr xw 16w) (cotXorRow8 (wShr xw 8w) (cotXorRow8 xw st)))
+def cotXEff : Word -> Word -> Word -> Word -> Word -> Word -> Word :=
+  fun (s : Word) (nw : Word) (tgtW : Word) (tgtM : Word) (wIdx : Word) (xw : Word) =>
+    ((fun (clr : Word) =>
+      either (fun (u : Unit) => clr) (fun (u : Unit) => wOr clr tgtM) (wEq wIdx tgtW))
+      (either
+        (fun (u : Unit) =>
+          either (fun (v : Unit) => 0w) (fun (v : Unit) => xw) (wLt wIdx (wSub nw 4w)))
+        (fun (u : Unit) =>
+          either
+            (fun (v : Unit) =>
+              either (fun (z : Unit) => 0w) (fun (z : Unit) => wAnd xw 0x00ffffffw) (wEq wIdx (wSub nw 2w)))
+            (fun (v : Unit) => xw)
+            (wLt wIdx (wSub nw 2w)))
+        (wEq s 40w)))
+def cotAccOne : Seed -> Word -> Word -> Word -> Word -> Word -> WkBuf -> WkBuf -> CotChkSt :=
+  fun (chSd : Seed) (nb : Word) (nw : Word) (m : Word) (s : Word) (l : Word) (rowsBuf : WkBuf) (wBuf : WkBuf) =>
+    ((fun (tgtW : Word) (tgtM : Word) (lBase : Word) =>
+      elim (fun (u : Members) => CotChkSt)
+        (cotChkSt wkNil rowsBuf wBuf (wkBlk 0w 0w 0w 0w) 0w)
+        (fun (k : Key) (tl : Members) (ih : CotChkSt) =>
+          ((fun (blk : Word) =>
+            either (fun (u : Unit) => ih)
+              (fun (u : Unit) =>
+                ((fun (xList : WkBuf) =>
+                  elim (fun (v : Members) => CotChkSt)
+                    (cotChkSt xList (ckR ih) (ckW ih) (ckT ih) (ckWb ih))
+                    (fun (jk : Key) (tl2 : Members) (ih2 : CotChkSt) =>
+                      ((fun (j : Word) (xw : Word) =>
+                        ((fun (xe : Word) (t0 : WkBlk) =>
+                          ((fun (rs : CotRowSt) =>
+                            cotChkSt (mkTl (ckX ih2)) (crR rs) (mkTl (ckW ih2))
+                              (wkBlk (crA0 rs) (crA1 rs) (crA2 rs) (crA3 rs))
+                              (wXor (ckWb ih2) (cotParity32 (wAnd xe (mkHd (ckW ih2))))))
+                            (cotXorRow32 xe (cotRowSt (ckR ih2) (wb0 t0) (wb1 t0) (wb2 t0) (wb3 t0)))))
+                          (cotXEff s nw tgtW tgtM (wAdd (wShl blk 4w) j) xw) (ckT ih2)))
+                        (cotKeyW jk) (mkHd (ckX ih2))))
+                    (cotOpenMb16Rev nb))
+                  (sdCons (sdExpand chSd 0x4f4b5856w (wAdd lBase blk)) wkNil)))
+              (wLt blk nb))
+            (cotKeyW k)))
+        (cotOpenMb16Rev nb))
+      (wShr (wAdd m l) 5w) (wShl 1w (wAnd (wAdd m l) 31w)) (wMul l nb))
+def cotSkip4L : Word -> WkBuf -> WkBuf :=
+  fun (nb : Word) (b : WkBuf) =>
+    elim (fun (u : Members) => WkBuf)
+      b
+      (fun (k : Key) (tl : Members) (ih : WkBuf) =>
+        either (fun (u : Unit) => ih)
+          (fun (u : Unit) =>
+            elim (fun (v : Members) => WkBuf)
+              ih
+              (fun (j : Key) (tl2 : Members) (ih2 : WkBuf) =>
+                mkDrop32 (mkDrop32 (mkDrop32 (mkDrop32 ih2))))
+              (cotOpenMb16Rev nb))
+          (wLt (cotKeyW k) nb))
+      (cotOpenMb16Rev nb)
+def cotR2Half : Seed -> Word -> Word -> Word -> Word -> Word -> WkBuf -> WkBuf -> WkBuf -> WkBuf :=
+  fun (chSd : Seed) (nb : Word) (nw : Word) (m : Word) (s : Word) (lOff : Word) (tBuf : WkBuf) (wBuf : WkBuf) (acc0 : WkBuf) =>
+    elim (fun (u : WL) => WkBuf)
+      acc0
+      (fun (k : Word) (tl : WL) (ih : WkBuf) =>
+        ((fun (l : Word) =>
+          either (fun (u : Unit) => ih)
+            (fun (u : Unit) =>
+              ((fun (res : CotChkSt) =>
+                cotBlkCons (ckT res) (wkCons (ckWb res) ih))
+                (cotAccOne chSd nb nw m s l tBuf wBuf)))
+            (wLt l s))
+          (wAdd lOff k)))
+      (cotOpenWL64 nb)
+def cotR2 : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) =>
+    ((fun (n : Word) (h1 : WkBuf) =>
+      ((fun (me : Word) (h2 : WkBuf) =>
+        ((fun (peer : Word) (h3 : WkBuf) =>
+          ((fun (bt : Word) (h4 : WkBuf) =>
+            ((fun (l : Word) (h5 : WkBuf) =>
+              ((fun (s : Word) (h6 : WkBuf) =>
+                ((fun (nb : Word) (nw : Word) =>
+                  either
+                    (fun (u : Unit) => reject WkBuf badShare)
+                    (fun (u : Unit) =>
+                      ((fun (chSd : Seed) (tBuf : WkBuf) (m : Word) =>
+                        ((fun (wBuf : WkBuf) =>
+                          either
+                            (fun (v : Unit) => reject WkBuf badShare)
+                            (fun (v : Unit) =>
+                              ((fun (ck : WkBuf) =>
+                                accept WkBuf (wkCons 1w (wkCons peer (wkCons 5w (wkCons (wMul 5w s) ck)))))
+                                (cotR2Half chSd nb nw m s 0w tBuf wBuf
+                                  (cotR2Half chSd nb nw m s 64w tBuf wBuf wkNil))))
+                            (cotExact1 (cotDropNwMinus1 nb wBuf)))
+                          (cotSkip4L nb tBuf)))
+                        (mkSeedOf (mkTake32 h6)) (mkDrop8 h6) (wSub l s)))
+                    (sAnd (wEq (mkHas1 h5) 0x80000000w) (cotHdrOk n me peer bt l s))))
+                  (wShr l 9w) (wShr l 5w)))
+                (mkHd h5) (mkTl h5)))
+              (mkHd h4) (mkTl h4)))
+            (mkHd h3) (mkTl h3)))
+          (mkHd h2) (mkTl h2)))
+        (mkHd h1) (mkTl h1)))
+      (mkHd inp) (mkTl inp)
+def cotS2Half : Seed -> WkBlk -> Word -> Word -> Word -> Word -> Word -> WkBuf -> CotS2St -> CotS2St :=
+  fun (chSd : Seed) (rDel : WkBlk) (nb : Word) (nw : Word) (m : Word) (s : Word) (lOff : Word) (qBuf : WkBuf) (st0 : CotS2St) =>
+    elim (fun (u : WL) => CotS2St)
+      st0
+      (fun (k : Word) (tl : WL) (ih : CotS2St) =>
+        ((fun (l : Word) =>
+          either (fun (u : Unit) => ih)
+            (fun (u : Unit) =>
+              ((fun (ck0 : WkBuf) => ((fun (ck1 : WkBuf) => ((fun (ck2 : WkBuf) => ((fun (ck3 : WkBuf) => ((fun (ck4 : WkBuf) =>
+                ((fun (t0 : Word) (t1 : Word) (t2 : Word) (t3 : Word) (wl : Word) (ql : WkBlk) =>
+                  ((fun (mask : Word) =>
+                    ((fun (diff : Word) =>
+                      cotS2St (mkTl ck4)
+                        (either (fun (v : Unit) => 0w) (fun (v : Unit) => cs2Ok ih)
+                          (sAnd (wLt wl 2w) (wEq diff 0w))))
+                      (wOr
+                        (wOr (wXor (wXor t0 (wb0 ql)) (wAnd mask (wb0 rDel)))
+                             (wXor (wXor t1 (wb1 ql)) (wAnd mask (wb1 rDel))))
+                        (wOr (wXor (wXor t2 (wb2 ql)) (wAnd mask (wb2 rDel)))
+                             (wXor (wXor t3 (wb3 ql)) (wAnd mask (wb3 rDel)))))))
+                    (wSub 0w wl)))
+                  (mkHd ck0) (mkHd ck1) (mkHd ck2) (mkHd ck3) (mkHd ck4)
+                  (ckT (cotAccOne chSd nb nw m s l qBuf wkNil))))
+                (mkTl ck3))) (mkTl ck2))) (mkTl ck1))) (mkTl ck0))) (cs2Ck ih)))
+            (wLt l s))
+          (wAdd lOff k)))
+      (cotOpenWL64Rev nb)
+def cotS2 : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) =>
+    ((fun (n : Word) (h1 : WkBuf) =>
+      ((fun (me : Word) (h2 : WkBuf) =>
+        ((fun (peer : Word) (h3 : WkBuf) =>
+          ((fun (bt : Word) (h4 : WkBuf) =>
+            ((fun (l : Word) (h5 : WkBuf) =>
+              ((fun (s : Word) (h6 : WkBuf) =>
+                ((fun (nb : Word) (nw : Word) =>
+                  either
+                    (fun (u : Unit) => reject WkBuf badShare)
+                    (fun (u : Unit) =>
+                      ((fun (chSd : Seed) (qBuf : WkBuf) (m : Word) (rDel : WkBlk) =>
+                        ((fun (ck0 : WkBuf) =>
+                          either
+                            (fun (v : Unit) => reject WkBuf badShare)
+                            (fun (v : Unit) =>
+                              ((fun (st2 : CotS2St) =>
+                                either
+                                  (fun (z : Unit) => reject WkBuf badShare)
+                                  (fun (z : Unit) => accept WkBuf (wkCons m wkNil))
+                                  (wEq (cs2Ok st2) 1w))
+                                (cotS2Half chSd rDel nb nw m s 64w qBuf
+                                  (cotS2Half chSd rDel nb nw m s 0w qBuf (cotS2St ck0 1w)))))
+                            (cotExact1 (cotDrop5SMinus1 s nb ck0)))
+                          (cotSkip4L nb qBuf)))
+                        (mkSeedOf (mkTake32 h6)) (mkDrop8 h6) (wSub l s) (cotRDel sd)))
+                    (sAnd (wEq (mkHas1 h5) 0x80000000w) (cotHdrOk n me peer bt l s))))
+                  (wShr l 9w) (wShr l 5w)))
+                (mkHd h5) (mkTl h5)))
+              (mkHd h4) (mkTl h4)))
+            (mkHd h3) (mkTl h3)))
+          (mkHd h2) (mkTl h2)))
+        (mkHd h1) (mkTl h1)))
+      (mkHd inp) (mkTl inp)
+-- S14b3 U3 (U1-design Sec. 4.1, D-pin-fig416 Sec. 1): F_Commit (Keccak256,
+-- pad byte 0x01), F_Rand coin streams. wkSegs slots: 6 = CM, 7 = OP.
+-- tnMvK k src dst (k <= 64) moves the first k Words of src onto dst, one at
+-- a time, so cvDst holds them in reverse order before dst and cvSrc is the
+-- rest of src. A second tnMvK over that reversed run restores the order.
+def tnMv1 : CotRevSt -> CotRevSt :=
+  fun (a : CotRevSt) => cotRevSt (mkTl (cvSrc a)) (wkCons (mkHd (cvSrc a)) (cvDst a))
+def tnMvK : Word -> WkBuf -> WkBuf -> CotRevSt :=
+  fun (k : Word) (src : WkBuf) (dst : WkBuf) =>
+    elim (fun (u : WL) => CotRevSt)
+      (cotRevSt src dst)
+      (fun (i : Word) (tl : WL) (ih : CotRevSt) =>
+        either (fun (u : Unit) => ih) (fun (u : Unit) => tnMv1 ih) (wLt i k))
+      (cotOpenWL64Rev k)
+-- TnAbS is the absorb state of tnAbsorb: the Keccak state, the next rate
+-- Word taPos and the input Words that are left.
+family TnAbS := tnAbS (taKs : KState) (taPos : Word) (taRest : WkBuf)
+-- tnAbStep xors the next input Word into the rate Word taPos and applies
+-- keccakF when the 34-Word block (rate 136) is full.
+def tnAbStep : TnAbS -> TnAbS :=
+  fun (a : TnAbS) =>
+    (fun (s1 : KState) (p1 : Word) =>
+      either
+        (fun (u : Unit) => tnAbS s1 p1 (mkTl (taRest a)))
+        (fun (u : Unit) => tnAbS (keccakF s1) 0w (mkTl (taRest a)))
+        (wEq p1 34w))
+    (kxXor (taKs a) (taPos a) (mkHd (taRest a))) (wAdd (taPos a) 1w)
+-- tnAbWalk off nw a absorbs the input Words off + i for i < 64 and
+-- off + i < nw (non-function-motive walk, nw is the open guard).
+def tnAbWalk : Word -> Word -> TnAbS -> TnAbS :=
+  fun (off : Word) (nw : Word) (a : TnAbS) =>
+    elim (fun (u : WL) => TnAbS)
+      a
+      (fun (i : Word) (tl : WL) (ih : TnAbS) =>
+        either (fun (u : Unit) => ih) (fun (u : Unit) => tnAbStep ih) (wLt (wAdd off i) nw))
+      (cotOpenWL64Rev nw)
+-- tnAbsorb nw ws is the Keccak256 state after the absorb of the 4 * nw bytes
+-- of ws (0 < nw <= 128) and the pad: byte 0x01 at byte 4 * nw of the last
+-- block, byte 0x80 at byte 135 (pad10*1, rate 136).
+def tnAbsorb : Word -> WkBuf -> KState :=
+  fun (nw : Word) (ws : WkBuf) =>
+    (fun (a : TnAbS) => keccakF (kxXor (kxXor (taKs a) (taPos a) 0x01w) 33w 0x80000000w))
+      (tnAbWalk 64w nw (tnAbWalk 0w nw (tnAbS kxZero 0w ws)))
+def tnKc : Word -> WkBuf -> Mk32 :=
+  fun (nw : Word) (ws : WkBuf) => kxOut32 (tnAbsorb nw ws)
+def tnEq32 : Mk32 -> Mk32 -> Sum Unit Unit :=
+  fun (a : Mk32) (b : Mk32) =>
+    wEq (wOr (wOr (wOr (wXor (ma0 a) (ma0 b)) (wXor (ma1 a) (ma1 b))) (wOr (wXor (ma2 a) (ma2 b)) (wXor (ma3 a) (ma3 b))))
+             (wOr (wOr (wXor (ma4 a) (ma4 b)) (wXor (ma5 a) (ma5 b))) (wOr (wXor (ma6 a) (ma6 b)) (wXor (ma7 a) (ma7 b))))) 0w
+def tnHdrOk : Word -> Word -> Sum Unit Unit :=
+  fun (n : Word) (me : Word) => sAnd (wLt 1w n) (sAnd (wLt n 5w) (wLt me n))
+-- tnCmHash p k revV r = Keccak256 (v || LE32 (p) || r), revV = v reversed.
+def tnCmHash : Word -> Word -> WkBuf -> Mk32 -> Mk32 :=
+  fun (p : Word) (k : Word) (revV : WkBuf) (r : Mk32) =>
+    tnKc (wAdd k 9w) (cvDst (tnMvK k revV (wkCons p (mk32Cons r wkNil))))
+-- tnCommitOut: wkSegs [2, all, CM, 8, self, OP, k + 8] ++ c ++ v ++ r.
+def tnCommitOut : Word -> Word -> WkBuf -> Mk32 -> WkBuf :=
+  fun (me : Word) (k : Word) (revV : WkBuf) (r : Mk32) =>
+    wkCons 2w (wkCons 0xffffffffw (wkCons 6w (wkCons 8w
+      (wkCons 0xfffffffew (wkCons 7w (wkCons (wAdd k 8w)
+        (mk32Cons (tnCmHash me k revV r) (cvDst (tnMvK k revV (mk32Cons r wkNil))))))))))
+def tnCmR : Seed -> Word -> Mk32 :=
+  fun (sd : Seed) (ctr : Word) => mkCcLo (sdExpand sd 0x434d0000w ctr)
+def tnCommit : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) =>
+    ((fun (h8 : WkBuf) =>
+      ((fun (n : Word) (h9 : WkBuf) =>
+        ((fun (me : Word) (h10 : WkBuf) =>
+          ((fun (ctr : Word) (h11 : WkBuf) =>
+            ((fun (k : Word) (vb : WkBuf) =>
+              either
+                (fun (u : Unit) => reject WkBuf badShare)
+                (fun (u : Unit) =>
+                  either
+                    (fun (v : Unit) => reject WkBuf badShare)
+                    (fun (v : Unit) =>
+                      accept WkBuf (tnCommitOut me k (cvDst (tnMvK k vb wkNil)) (tnCmR sd ctr)))
+                    (cotExact1 (cvSrc (tnMvK (wSub k 1w) vb wkNil))))
+                (sAnd (wEq (mkHas1 vb) 0x80000000w)
+                (sAnd (tnHdrOk n me) (sAnd (wLt 0w k) (wLt k 65w)))))
+              (mkHd h11) (mkTl h11)))
+            (mkHd h10) (mkTl h10)))
+          (mkHd h9) (mkTl h9)))
+        (mkHd h8) (mkTl h8)))
+      (mkDrop8 inp))
+def tnOpen : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) =>
+    ((fun (h8 : WkBuf) =>
+      ((fun (n : Word) (h9 : WkBuf) =>
+        ((fun (me : Word) (h10 : WkBuf) =>
+          ((fun (from : Word) (h11 : WkBuf) =>
+            ((fun (k : Word) (cb : WkBuf) =>
+              either
+                (fun (u : Unit) => reject WkBuf badShare)
+                (fun (u : Unit) =>
+                  ((fun (st : CotRevSt) =>
+                    either
+                      (fun (v : Unit) => reject WkBuf badShare)
+                      (fun (v : Unit) =>
+                        either
+                          (fun (q : Unit) => reject WkBuf badShare)
+                          (fun (q : Unit) => accept WkBuf (cvDst (tnMvK k (cvDst st) wkNil)))
+                          (tnEq32 (mkTake32 cb) (tnCmHash from k (cvDst st) (mkTake32 (cvSrc st)))))
+                      (cotExact1 (mkDrop7 (cvSrc st))))
+                    (tnMvK k (mkDrop8 cb) wkNil)))
+                (sAnd (wEq (mkHas1 cb) 0x80000000w)
+                (sAnd (tnHdrOk n me)
+                (sAnd (wLt from n) (sAnd (wLt 0w k) (wLt k 65w))))))
+              (mkHd (mkTl h11)) (mkTl (mkTl h11))))
+            (mkHd h10) (mkTl h10)))
+          (mkHd h9) (mkTl h9)))
+        (mkHd h8) (mkTl h8)))
+      (mkDrop8 inp))
+-- tnCoins: [kind, k0, cnt] ++ seed (8 W) -> cnt Words of the public stream
+-- (0x43480000w | kind) of mkSeedOf seed from Word k0 (k0, cnt multiples of
+-- 16, 16 <= cnt <= 1024; kind 1 = chi, 2 = cut-and-choose, 3 = bucketing).
+def tnCoins : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) =>
+    ((fun (kind : Word) (h1 : WkBuf) =>
+      ((fun (k0 : Word) (h2 : WkBuf) =>
+        ((fun (cnt : Word) (sb : WkBuf) =>
+          either
+            (fun (u : Unit) => reject WkBuf badShare)
+            (fun (u : Unit) =>
+              ((fun (ps : Seed) (tg : Word) (ix0 : Word) (nb : Word) =>
+                accept WkBuf
+                  (elim (fun (u : WL) => WkBuf)
+                    wkNil
+                    (fun (blk : Word) (tl : WL) (ih : WkBuf) =>
+                      either (fun (u : Unit) => ih)
+                        (fun (u : Unit) => sdCons (sdExpand ps tg (wAdd ix0 blk)) ih)
+                        (wLt blk nb))
+                    (cotOpenWL64 nb)))
+                (mkSeedOf (mkTake32 sb)) (wOr 0x43480000w kind) (wShr k0 4w) (wShr cnt 4w)))
+            (sAnd (cotExact1 (mkDrop7 sb))
+            (sAnd (wLt 0w kind)
+            (sAnd (wLt kind 4w)
+            (sAnd (wEq (wAnd k0 15w) 0w)
+            (sAnd (wLt 0w cnt)
+            (sAnd (wEq (wAnd cnt 15w) 0w) (wLt cnt 1025w))))))))
+          (mkHd h2) (mkTl h2)))
+        (mkHd h1) (mkTl h1)))
+      (mkHd inp) (mkTl inp))
+-- S14b3 U3 items 4-11: Pi_Open, Fig. 4.16 authenticated-bit check, raw triples.
+-- Slots: 6 = CM, 7 = OP, 8 = OB, 9 = D, 10 = UB, 11 = WB.
+def tnBlkZ : WkBlk := wkBlk 0w 0w 0w 0w
+def tnTakeBlk : WkBuf -> WkBlk :=
+  fun (b0 : WkBuf) =>
+    ((fun (b1 : WkBuf) =>
+      ((fun (b2 : WkBuf) =>
+        ((fun (b3 : WkBuf) => wkBlk (mkHd b0) (mkHd b1) (mkHd b2) (mkHd b3))
+          (mkTl b2)))
+        (mkTl b1)))
+      (mkTl b0))
+def tnDrop4 : WkBuf -> WkBuf :=
+  fun (b : WkBuf) => mkTl (mkTl (mkTl (mkTl b)))
+def tnEqBlk : WkBlk -> WkBlk -> Sum Unit Unit :=
+  fun (a : WkBlk) (b : WkBlk) =>
+    sAnd (wEq (wb0 a) (wb0 b))
+    (sAnd (wEq (wb1 a) (wb1 b))
+    (sAnd (wEq (wb2 a) (wb2 b)) (wEq (wb3 a) (wb3 b))))
+def tnSelBlk : Word -> WkBlk -> WkBlk :=
+  fun (bit : Word) (a : WkBlk) =>
+    ((fun (m : Word) => wkBlk (wAnd m (wb0 a)) (wAnd m (wb1 a)) (wAnd m (wb2 a)) (wAnd m (wb3 a)))
+      (wSub 0w (wAnd bit 1w)))
+def tnCntOk : Word -> Sum Unit Unit :=
+  fun (cnt : Word) =>
+    sAnd (wLt 0w cnt) (sAnd (wEq (wAnd cnt 31w) 0w) (wLt cnt 513w))
+def tnPeerOk : Word -> Word -> Word -> Sum Unit Unit :=
+  fun (n : Word) (me : Word) (p : Word) =>
+    sAnd (wLt p n) (sNot (wEq p me))
+def tnDrop128k : Word -> WkBuf -> WkBuf :=
+  fun (nw : Word) (b : WkBuf) =>
+    elim (fun (u : Members) => WkBuf)
+      b
+      (fun (k : Key) (tl : Members) (ih : WkBuf) =>
+        either (fun (u : Unit) => ih) (fun (u : Unit) => cotDrop128 ih) (wLt (cotKeyW k) nw))
+      (cotOpenMb16Rev nw)
+def tnDrop127 : WkBuf -> WkBuf :=
+  fun (b : WkBuf) => mkDrop32 (mkDrop32 (mkDrop32 (mkDrop8 (mkDrop8 (mkDrop8 (mkDrop7 b))))))
+def tnDrop128kM1 : Word -> WkBuf -> WkBuf :=
+  fun (nw : Word) (b : WkBuf) => tnDrop127 (tnDrop128k (wSub nw 1w) b)
+def tnRev128k : Word -> WkBuf -> WkBuf -> CotRevSt :=
+  fun (nw : Word) (src : WkBuf) (dst : WkBuf) =>
+    ((fun (n32 : Word) =>
+      elim (fun (u : WL) => CotRevSt)
+        (cotRevSt src dst)
+        (fun (k : Word) (tl : WL) (ih : CotRevSt) =>
+          either (fun (u : Unit) => ih)
+            (fun (u : Unit) => cotRevStep32 (cvSrc ih) (cvDst ih))
+            (wLt k n32))
+        (cotOpenWL64Rev n32))
+      (wShl nw 2w))
+def tnApp128k : Word -> WkBuf -> WkBuf -> WkBuf :=
+  fun (nw : Word) (src : WkBuf) (tl : WkBuf) =>
+    cvDst (tnRev128k nw (cvDst (tnRev128k nw src wkNil)) tl)
+-- tnOpenOut: [n, me, cnt, to] ++ bits (nw W) ++ MACs_per_recipient (4*cnt W
+-- each; 1 block if to < n and to != me, n-1 blocks in ascending peer order
+-- if to == 0xffffffffw). Emits wkSegs slot 8 (OB) with (bits, M_peer^me).
+def tnOpenOut : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) =>
+    ((fun (n : Word) (h1 : WkBuf) =>
+      ((fun (me : Word) (h2 : WkBuf) =>
+        ((fun (cnt : Word) (h3 : WkBuf) =>
+          ((fun (to : Word) (bitsB : WkBuf) =>
+            either
+              (fun (u : Unit) => reject WkBuf badShare)
+              (fun (u : Unit) =>
+                ((fun (nw : Word) (segLen : Word) =>
+                  ((fun (stB : CotRevSt) =>
+                    ((fun (revBits : WkBuf) (m0 : WkBuf) =>
+                      either
+                        (fun (v : Unit) =>
+                          either
+                            (fun (q : Unit) => reject WkBuf badShare)
+                            (fun (q : Unit) =>
+                              accept WkBuf
+                                (wkCons 1w (wkCons to (wkCons 8w (wkCons segLen bitsB)))))
+                            (sAnd (tnPeerOk n me to) (cotExact1 (tnDrop128kM1 nw m0))))
+                        (fun (v : Unit) =>
+                          ((fun (m1 : WkBuf) =>
+                            ((fun (m2 : WkBuf) =>
+                              either
+                                (fun (q : Unit) => reject WkBuf badShare)
+                                (fun (q : Unit) =>
+                                  ((fun (p0 : Word) (p1 : Word) (p2 : Word) =>
+                                    ((fun (tail2 : WkBuf) =>
+                                      ((fun (tail1 : WkBuf) =>
+                                        ((fun (body : WkBuf) =>
+                                          accept WkBuf
+                                            (either
+                                              (fun (z : Unit) =>
+                                                either
+                                                  (fun (w : Unit) =>
+                                                    wkCons 3w (wkCons p0 (wkCons 8w (wkCons segLen
+                                                      (wkCons p1 (wkCons 8w (wkCons segLen
+                                                        (wkCons p2 (wkCons 8w (wkCons segLen body))))))))))
+                                                  (fun (w : Unit) =>
+                                                    wkCons 2w (wkCons p0 (wkCons 8w (wkCons segLen
+                                                      (wkCons p1 (wkCons 8w (wkCons segLen body)))))))
+                                                  (wEq n 3w))
+                                              (fun (z : Unit) =>
+                                                wkCons 1w (wkCons p0 (wkCons 8w (wkCons segLen body))))
+                                              (wEq n 2w)))
+                                          (cvDst (tnMvK nw revBits (tnApp128k nw m0 tail1)))))
+                                        (either (fun (z : Unit) => wkNil)
+                                          (fun (z : Unit) => cvDst (tnMvK nw revBits (tnApp128k nw m1 tail2)))
+                                          (wLt 2w n))))
+                                      (either (fun (z : Unit) => wkNil)
+                                        (fun (z : Unit) => cvDst (tnMvK nw revBits m2))
+                                        (wLt 3w n))))
+                                    (either (fun (z : Unit) => 0w) (fun (z : Unit) => 1w) (wEq me 0w))
+                                    (either (fun (z : Unit) => 2w) (fun (z : Unit) => 1w) (wLt 1w me))
+                                    (either (fun (z : Unit) => 3w) (fun (z : Unit) => 2w) (wEq me 3w))))
+                                (cotExact1
+                                  (tnDrop128kM1 nw
+                                    (either
+                                      (fun (z : Unit) => either (fun (w : Unit) => m2) (fun (w : Unit) => m1) (wEq n 3w))
+                                      (fun (z : Unit) => m0)
+                                      (wEq n 2w)))))
+                              (either (fun (z : Unit) => wkNil) (fun (z : Unit) => tnDrop128k nw m1) (wLt 3w n))))
+                            (either (fun (z : Unit) => wkNil) (fun (z : Unit) => tnDrop128k nw m0) (wLt 2w n))))
+                        (wEq to 0xffffffffw))
+                      (cvDst stB) (cvSrc stB)))
+                    (tnMvK nw bitsB wkNil)))
+                  (wShr cnt 5w) (wAdd (wShr cnt 5w) (wShl cnt 2w))))
+              (sAnd (wEq (mkHas1 bitsB) 0x80000000w)
+              (sAnd (tnHdrOk n me) (tnCntOk cnt))))
+            (mkHd h3) (mkTl h3)))
+          (mkHd h2) (mkTl h2)))
+        (mkHd h1) (mkTl h1)))
+      (mkHd inp) (mkTl inp))
+-- tnOpenChk: [n, me, from, cnt] ++ OB (nw + 4*cnt W) ++ K_from^me (4*cnt W).
+-- Verifies M_i == K_i XOR (bit_i ? R_me : 0) for all i < cnt (0 wkGfMul).
+family TnOpenS := tnOpenS (toB : WkBuf) (toM : WkBuf) (toK : WkBuf) (toDiff : Word)
+def tnOpenChkWord : WkBlk -> Word -> Word -> TnOpenS -> TnOpenS :=
+  fun (rMe : WkBlk) (bw : Word) (g : Word) (st0 : TnOpenS) =>
+    elim (fun (u : WL) => TnOpenS)
+      st0
+      (fun (bi : Word) (tl : WL) (ih : TnOpenS) =>
+        either (fun (u : Unit) => ih)
+          (fun (u : Unit) =>
+            ((fun (m : WkBlk) (k : WkBlk) (bit : Word) =>
+              ((fun (want : WkBlk) =>
+                tnOpenS (toB ih) (tnDrop4 (toM ih)) (tnDrop4 (toK ih))
+                  (wOr (toDiff ih)
+                    (wOr (wXor (wb0 m) (wb0 want))
+                    (wOr (wXor (wb1 m) (wb1 want))
+                    (wOr (wXor (wb2 m) (wb2 want))
+                         (wXor (wb3 m) (wb3 want)))))))
+                (wkXor k (tnSelBlk bit rMe))))
+              (tnTakeBlk (toM ih)) (tnTakeBlk (toK ih)) (wAnd (wShr bw bi) 1w)))
+          (wLt bi 32w))
+      (cotOpenWL64Rev g)
+def tnOpenChk : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) =>
+    ((fun (n : Word) (h1 : WkBuf) =>
+      ((fun (me : Word) (h2 : WkBuf) =>
+        ((fun (from : Word) (h3 : WkBuf) =>
+          ((fun (cnt : Word) (obB : WkBuf) =>
+            either
+              (fun (u : Unit) => reject WkBuf badShare)
+              (fun (u : Unit) =>
+                ((fun (nw : Word) =>
+                  ((fun (stB : CotRevSt) =>
+                    ((fun (revBits : WkBuf) (mStart : WkBuf) =>
+                      ((fun (kStart : WkBuf) =>
+                        either
+                          (fun (v : Unit) => reject WkBuf badShare)
+                          (fun (v : Unit) =>
+                            ((fun (rMe : WkBlk) =>
+                              ((fun (fin : TnOpenS) =>
+                                either
+                                  (fun (q : Unit) => reject WkBuf badShare)
+                                  (fun (q : Unit) => accept WkBuf (cvDst (tnMvK nw revBits wkNil)))
+                                  (wEq (toDiff fin) 0w))
+                                (elim (fun (u : Members) => TnOpenS)
+                                  (tnOpenS obB mStart kStart 0w)
+                                  (fun (mk : Key) (tl : Members) (ih : TnOpenS) =>
+                                    either (fun (z : Unit) => ih)
+                                      (fun (z : Unit) =>
+                                        tnOpenChkWord rMe (mkHd (toB ih)) nw
+                                          (tnOpenS (mkTl (toB ih)) (toM ih) (toK ih) (toDiff ih)))
+                                      (wLt (cotKeyW mk) nw))
+                                  (cotOpenMb16Rev nw))))
+                              (cotRDel sd)))
+                          (cotExact1 (tnDrop128kM1 nw kStart)))
+                        (tnDrop128k nw mStart)))
+                      (cvDst stB) (cvSrc stB)))
+                    (tnMvK nw obB wkNil)))
+                  (wShr cnt 5w)))
+              (sAnd (wEq (mkHas1 obB) 0x80000000w)
+              (sAnd (tnHdrOk n me)
+              (sAnd (tnPeerOk n me from) (tnCntOk cnt)))))
+            (mkHd h3) (mkTl h3)))
+          (mkHd h2) (mkTl h2)))
+        (mkHd h1) (mkTl h1)))
+      (mkHd inp) (mkTl inp))
+-- tnBitAcc: [n, me, k0, cnt, isMask] ++ seed (8 W) ++ acc (4 + 8*(n-1) W) ++
+-- records (cnt records, each [x_l (1 W, 0 or 1), (M_p, K_p) for p != me]).
+-- cnt multiple of 4, 4 <= cnt <= 256; k0 multiple of 4 (k0 + cnt <= 128 when
+-- isMask == 1). Expands chi_l from CH|1 (isMask == 0) or X^h (isMask == 1).
+family Tn4Blk := tn4Blk (tb0 : WkBlk) (tb1 : WkBlk) (tb2 : WkBlk) (tb3 : WkBlk)
+family TnAcc := tnAcc (tnaC : WkBlk) (tnaM0 : WkBlk) (tnaK0 : WkBlk) (tnaM1 : WkBlk) (tnaK1 : WkBlk) (tnaM2 : WkBlk) (tnaK2 : WkBlk) (tnaRest : WkBuf) (tnaOk : Word)
+def tnWL4Rev : WL := wlCons 3w (wlCons 2w (wlCons 1w (wlCons 0w wlNil)))
+def tnOpenWL4Rev : Word -> WL :=
+  fun (g : Word) => either (fun (u : Unit) => wlNil) (fun (u : Unit) => tnWL4Rev) (wLt 0w g)
+def tnPowX : Word -> WkBlk :=
+  fun (h : Word) =>
+    ((fun (q : Word) (m : Word) =>
+      wkBlk
+        (either (fun (u : Unit) => 0w) (fun (u : Unit) => m) (wEq q 0w))
+        (either (fun (u : Unit) => 0w) (fun (u : Unit) => m) (wEq q 1w))
+        (either (fun (u : Unit) => 0w) (fun (u : Unit) => m) (wEq q 2w))
+        (either (fun (u : Unit) => 0w) (fun (u : Unit) => m) (wEq q 3w)))
+      (wShr h 5w) (wShl 1w (wAnd h 31w)))
+def tnPick4 : Tn4Blk -> Word -> WkBlk :=
+  fun (b : Tn4Blk) (i : Word) =>
+    either
+      (fun (u : Unit) =>
+        either (fun (v : Unit) => tb3 b) (fun (v : Unit) => tb2 b) (wEq i 2w))
+      (fun (u : Unit) =>
+        either (fun (v : Unit) => tb1 b) (fun (v : Unit) => tb0 b) (wEq i 0w))
+      (wLt i 2w)
+def tnBitAcc1 : Word -> WkBlk -> TnAcc -> TnAcc :=
+  fun (n : Word) (chi : WkBlk) (a : TnAcc) =>
+    ((fun (x : Word) (r0 : WkBuf) =>
+      ((fun (m0 : WkBlk) (r0k : WkBuf) =>
+        ((fun (k0b : WkBlk) (r1 : WkBuf) (has0 : Word) =>
+          ((fun (cNew : WkBlk) (m0New : WkBlk) (k0New : WkBlk) (ok0 : Word) =>
+            either
+              (fun (u : Unit) =>
+                tnAcc cNew m0New k0New (tnaM1 a) (tnaK1 a) (tnaM2 a) (tnaK2 a) r1 ok0)
+              (fun (u : Unit) =>
+                ((fun (m1 : WkBlk) (r1k : WkBuf) =>
+                  ((fun (k1b : WkBlk) (r2 : WkBuf) (has1 : Word) =>
+                    ((fun (m1New : WkBlk) (k1New : WkBlk) (ok1 : Word) =>
+                      either
+                        (fun (v : Unit) =>
+                          tnAcc cNew m0New k0New m1New k1New (tnaM2 a) (tnaK2 a) r2 ok1)
+                        (fun (v : Unit) =>
+                          ((fun (m2 : WkBlk) (r2k : WkBuf) =>
+                            ((fun (k2b : WkBlk) (r3 : WkBuf) (has2 : Word) =>
+                              tnAcc cNew m0New k0New m1New k1New
+                                (wkXor (tnaM2 a) (wkGfMul chi m2))
+                                (wkXor (tnaK2 a) (wkGfMul chi k2b))
+                                r3 (wAnd ok1 (wAnd has2 0x80000000w)))
+                              (tnTakeBlk r2k) (tnDrop4 r2k) (mkHas1 (mkDrop3 r2k))))
+                            (tnTakeBlk r2) (tnDrop4 r2)))
+                        (wLt 3w n))
+                      (wkXor (tnaM1 a) (wkGfMul chi m1))
+                      (wkXor (tnaK1 a) (wkGfMul chi k1b))
+                      (wAnd ok0 (wAnd has1 0x80000000w))))
+                    (tnTakeBlk r1k) (tnDrop4 r1k) (mkHas1 (mkDrop3 r1k))))
+                  (tnTakeBlk r1) (tnDrop4 r1)))
+              (wLt 2w n))
+            (wkXor (tnaC a) (tnSelBlk x chi))
+            (wkXor (tnaM0 a) (wkGfMul chi m0))
+            (wkXor (tnaK0 a) (wkGfMul chi k0b))
+            (wAnd (tnaOk a)
+              (wAnd (either (fun (z : Unit) => 0w) (fun (z : Unit) => 0x80000000w) (wLt x 2w))
+                (wAnd has0 0x80000000w)))))
+          (tnTakeBlk r0k) (tnDrop4 r0k) (mkHas1 (mkDrop3 r0k))))
+        (tnTakeBlk r0) (tnDrop4 r0)))
+      (mkHd (tnaRest a)) (mkTl (tnaRest a)))
+def tnAccOut : Word -> TnAcc -> WkBuf :=
+  fun (n : Word) (a : TnAcc) =>
+    cotBlkCons (tnaC a)
+      (cotBlkCons (tnaM0 a)
+        (cotBlkCons (tnaK0 a)
+          (either (fun (u : Unit) => wkNil)
+            (fun (u : Unit) =>
+              cotBlkCons (tnaM1 a)
+                (cotBlkCons (tnaK1 a)
+                  (either (fun (v : Unit) => wkNil)
+                    (fun (v : Unit) => cotBlkCons (tnaM2 a) (cotBlkCons (tnaK2 a) wkNil))
+                    (wLt 3w n))))
+            (wLt 2w n))))
+def tnBitAcc : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) =>
+    ((fun (n : Word) (h1 : WkBuf) =>
+      ((fun (me : Word) (h2 : WkBuf) =>
+        ((fun (k0 : Word) (h3 : WkBuf) =>
+          ((fun (cnt : Word) (h4 : WkBuf) =>
+            ((fun (isMask : Word) (sb : WkBuf) =>
+              either
+                (fun (u : Unit) => reject WkBuf badShare)
+                (fun (u : Unit) =>
+                  ((fun (ps : Seed) (ab0 : WkBuf) (nb : Word) (ix0 : Word) =>
+                    ((fun (c0 : WkBlk) (ab1 : WkBuf) =>
+                      ((fun (m0 : WkBlk) (ab2 : WkBuf) =>
+                        ((fun (k0b : WkBlk) (ab3 : WkBuf) =>
+                          ((fun (m1 : WkBlk) (k1b : WkBlk) (ab4 : WkBuf) =>
+                            ((fun (m2 : WkBlk) (k2b : WkBlk) (recs : WkBuf) =>
+                              ((fun (fin : TnAcc) =>
+                                either
+                                  (fun (v : Unit) => reject WkBuf badShare)
+                                  (fun (v : Unit) => accept WkBuf (tnAccOut n fin))
+                                  (sAnd (wEq (tnaOk fin) 0x80000000w)
+                                    (wEq (mkIsNil (tnaRest fin)) 0x80000000w)))
+                                (elim (fun (u : WL) => TnAcc)
+                                  (tnAcc c0 m0 k0b m1 k1b m2 k2b recs 0x80000000w)
+                                  (fun (blk : Word) (tl : WL) (ih : TnAcc) =>
+                                    either (fun (v : Unit) => ih)
+                                      (fun (v : Unit) =>
+                                        ((fun (chis : Tn4Blk) =>
+                                          elim (fun (w : WL) => TnAcc)
+                                            ih
+                                            (fun (sub : Word) (tl2 : WL) (ih2 : TnAcc) =>
+                                              tnBitAcc1 n (tnPick4 chis sub) ih2)
+                                            (tnOpenWL4Rev nb))
+                                          (either
+                                            (fun (z : Unit) =>
+                                              ((fun (h : Word) =>
+                                                tn4Blk (tnPowX h) (tnPowX (wAdd h 1w))
+                                                  (tnPowX (wAdd h 2w)) (tnPowX (wAdd h 3w)))
+                                                (wAdd k0 (wShl blk 2w))))
+                                            (fun (z : Unit) =>
+                                              ((fun (cc : CcSt) =>
+                                                tn4Blk (sdBlk0 cc) (sdBlk1 cc) (sdBlk2 cc) (sdBlk3 cc))
+                                                (sdExpand ps 0x43480001w (wAdd ix0 blk))))
+                                            (wEq isMask 0w))))
+                                      (wLt blk nb))
+                                  (cotOpenWL64Rev nb))))
+                              (either (fun (v : Unit) => tnBlkZ) (fun (v : Unit) => tnTakeBlk ab4) (wLt 3w n))
+                              (either (fun (v : Unit) => tnBlkZ) (fun (v : Unit) => tnTakeBlk (tnDrop4 ab4)) (wLt 3w n))
+                              (either (fun (v : Unit) => ab4) (fun (v : Unit) => mkDrop8 ab4) (wLt 3w n))))
+                            (either (fun (v : Unit) => tnBlkZ) (fun (v : Unit) => tnTakeBlk ab3) (wLt 2w n))
+                            (either (fun (v : Unit) => tnBlkZ) (fun (v : Unit) => tnTakeBlk (tnDrop4 ab3)) (wLt 2w n))
+                            (either (fun (v : Unit) => ab3) (fun (v : Unit) => mkDrop8 ab3) (wLt 2w n))))
+                          (tnTakeBlk ab2) (tnDrop4 ab2)))
+                        (tnTakeBlk ab1) (tnDrop4 ab1)))
+                      (tnTakeBlk ab0) (tnDrop4 ab0)))
+                    (mkSeedOf (mkTake32 sb)) (mkDrop8 sb) (wShr cnt 2w) (wShr k0 2w)))
+                (sAnd (wEq (mkHas1 sb) 0x80000000w)
+                (sAnd (tnHdrOk n me)
+                (sAnd (wEq (wAnd k0 3w) 0w)
+                (sAnd (wLt 0w cnt)
+                (sAnd (wEq (wAnd cnt 3w) 0w)
+                (sAnd (wLt cnt 257w)
+                (sAnd (wLt isMask 2w)
+                  (sOr (wEq isMask 0w)
+                    (sAnd (wLt k0 128w) (wLt (wAdd k0 cnt) 129w)))))))))))
+              (mkHd h4) (mkTl h4)))
+            (mkHd h3) (mkTl h3)))
+          (mkHd h2) (mkTl h2)))
+        (mkHd h1) (mkTl h1)))
+      (mkHd inp) (mkTl inp))
+-- tnBitZ: [sid (8), n, me, ctr] ++ C (4 W) ++ C_me (4 W) ++ acc_MK (8*(n-1) W).
+-- Binding Fig. 4.16 3(f): Z_j = M_j^me(C) (j != me);
+-- Z_me = XOR_{j != me} K_j^me(C) XOR wkGfMul (C XOR C_me) R_me.
+-- Commits (C_me, Z_0..Z_{n-1}) (4*(n+1) W <= 20 W) via single-walk Keccak256
+-- (identical digest to tnCommit; verifiable by wkTnOpen).
+def tnAbsorb64 : Word -> WkBuf -> KState :=
+  fun (nw : Word) (ws : WkBuf) =>
+    (fun (a : TnAbS) => keccakF (kxXor (kxXor (taKs a) (taPos a) 0x01w) 33w 0x80000000w))
+      (tnAbWalk 0w nw (tnAbS kxZero 0w ws))
+def tnKc64 : Word -> WkBuf -> Mk32 :=
+  fun (nw : Word) (ws : WkBuf) => kxOut32 (tnAbsorb64 nw ws)
+def tnBitZPick : Word -> Word -> WkBlk -> WkBlk -> WkBlk -> WkBlk -> WkBlk :=
+  fun (j : Word) (me : Word) (zMe : WkBlk) (m0 : WkBlk) (m1 : WkBlk) (m2 : WkBlk) =>
+    either
+      (fun (u : Unit) =>
+        ((fun (sl : Word) =>
+          either (fun (v : Unit) => m2)
+            (fun (v : Unit) => either (fun (w : Unit) => m1) (fun (w : Unit) => m0) (wEq sl 0w))
+            (wLt sl 2w))
+          (either (fun (v : Unit) => wSub j 1w) (fun (v : Unit) => j) (wLt j me))))
+      (fun (u : Unit) => zMe)
+      (wEq j me)
+def tnBitZBody : Word -> WkBlk -> WkBlk -> WkBlk -> WkBlk -> WkBlk -> WkBuf -> WkBuf :=
+  fun (n : Word) (cMe : WkBlk) (z0 : WkBlk) (z1 : WkBlk) (z2 : WkBlk) (z3 : WkBlk) (tl : WkBuf) =>
+    cotBlkCons cMe (cotBlkCons z0 (cotBlkCons z1
+      (either (fun (u : Unit) => tl)
+        (fun (u : Unit) =>
+          cotBlkCons z2 (either (fun (v : Unit) => tl) (fun (v : Unit) => cotBlkCons z3 tl) (wLt 3w n)))
+        (wLt 2w n))))
+def tnBitZ : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) =>
+    ((fun (h8 : WkBuf) =>
+      ((fun (n : Word) (h9 : WkBuf) =>
+        ((fun (me : Word) (h10 : WkBuf) =>
+          ((fun (ctr : Word) (b0 : WkBuf) =>
+            either
+              (fun (u : Unit) => reject WkBuf badShare)
+              (fun (u : Unit) =>
+                ((fun (cTot : WkBlk) (b1 : WkBuf) =>
+                  ((fun (cMe : WkBlk) (b2 : WkBuf) =>
+                    ((fun (m0 : WkBlk) (b2k : WkBuf) =>
+                      ((fun (k0b : WkBlk) (b3 : WkBuf) (has0 : Word) =>
+                        ((fun (m1 : WkBlk) (k1b : WkBlk) (b4 : WkBuf) (has1 : Word) =>
+                          ((fun (m2 : WkBlk) (k2b : WkBlk) (b5 : WkBuf) (has2 : Word) =>
+                            either
+                              (fun (v : Unit) => reject WkBuf badShare)
+                              (fun (v : Unit) =>
+                                ((fun (rMe : WkBlk) (r : Mk32) (k : Word) =>
+                                  ((fun (zMe : WkBlk) =>
+                                    ((fun (z0 : WkBlk) (z1 : WkBlk) (z2 : WkBlk) (z3 : WkBlk) =>
+                                      ((fun (cDig : Mk32) (opBuf : WkBuf) =>
+                                        accept WkBuf
+                                          (wkCons 2w (wkCons 0xffffffffw (wkCons 6w (wkCons 8w
+                                            (wkCons 0xfffffffew (wkCons 7w (wkCons (wAdd k 8w)
+                                              (mk32Cons cDig opBuf)))))))))
+                                        (tnKc64 (wAdd k 9w)
+                                          (tnBitZBody n cMe z0 z1 z2 z3 (wkCons me (mk32Cons r wkNil))))
+                                        (tnBitZBody n cMe z0 z1 z2 z3 (mk32Cons r wkNil))))
+                                      (tnBitZPick 0w me zMe m0 m1 m2)
+                                      (tnBitZPick 1w me zMe m0 m1 m2)
+                                      (tnBitZPick 2w me zMe m0 m1 m2)
+                                      (tnBitZPick 3w me zMe m0 m1 m2)))
+                                    (wkXor (wkXor (wkXor k0b k1b) k2b) (wkGfMul (wkXor cTot cMe) rMe))))
+                                  (cotRDel sd) (tnCmR sd ctr) (wShl (wAdd n 1w) 2w)))
+                              (sAnd (wEq (mkIsNil b5) 0x80000000w)
+                                (wEq (wAnd has0 (wAnd has1 has2)) 0x80000000w)))
+                            (either (fun (v : Unit) => tnBlkZ) (fun (v : Unit) => tnTakeBlk b4) (wLt 3w n))
+                            (either (fun (v : Unit) => tnBlkZ) (fun (v : Unit) => tnTakeBlk (tnDrop4 b4)) (wLt 3w n))
+                            (either (fun (v : Unit) => b4) (fun (v : Unit) => mkDrop8 b4) (wLt 3w n))
+                            (either (fun (v : Unit) => 0x80000000w) (fun (v : Unit) => mkHas1 (mkDrop7 b4)) (wLt 3w n))))
+                          (either (fun (v : Unit) => tnBlkZ) (fun (v : Unit) => tnTakeBlk b3) (wLt 2w n))
+                          (either (fun (v : Unit) => tnBlkZ) (fun (v : Unit) => tnTakeBlk (tnDrop4 b3)) (wLt 2w n))
+                          (either (fun (v : Unit) => b3) (fun (v : Unit) => mkDrop8 b3) (wLt 2w n))
+                          (either (fun (v : Unit) => 0x80000000w) (fun (v : Unit) => mkHas1 (mkDrop7 b3)) (wLt 2w n))))
+                        (tnTakeBlk b2k) (tnDrop4 b2k) (mkHas1 (mkDrop3 b2k))))
+                      (tnTakeBlk b2) (tnDrop4 b2)))
+                    (tnTakeBlk b1) (tnDrop4 b1)))
+                  (tnTakeBlk b0) (tnDrop4 b0)))
+              (sAnd (wEq (mkHas1 b0) 0x80000000w) (tnHdrOk n me)))
+            (mkHd h10) (mkTl h10)))
+          (mkHd h9) (mkTl h9)))
+        (mkHd h8) (mkTl h8)))
+      (mkDrop8 inp))
+-- tnBitChk: [n, me] ++ opened (C^i, Z_0^i..Z_{n-1}^i) for i = 0..n-1 ++
+-- K_j^me(C) for j != me ascending. Verifies (i) XOR_i Z_j^i == 0 for all j
+-- and (ii) Z_me^j == K_j^me(C) XOR wkGfMul C^j R_me for all j != me.
+family TnChkP := tnChkP (tpC : WkBlk) (tpZ0 : WkBlk) (tpZ1 : WkBlk) (tpZ2 : WkBlk) (tpZ3 : WkBlk) (tpRest : WkBuf)
+def tnReadChkP : Word -> WkBuf -> TnChkP :=
+  fun (n : Word) (b0 : WkBuf) =>
+    ((fun (c : WkBlk) (b1 : WkBuf) =>
+      ((fun (z0 : WkBlk) (b2 : WkBuf) =>
+        ((fun (z1 : WkBlk) (b3 : WkBuf) =>
+          ((fun (z2 : WkBlk) (b4 : WkBuf) =>
+            ((fun (z3 : WkBlk) (b5 : WkBuf) => tnChkP c z0 z1 z2 z3 b5)
+              (either (fun (u : Unit) => tnBlkZ) (fun (u : Unit) => tnTakeBlk b4) (wLt 3w n))
+              (either (fun (u : Unit) => b4) (fun (u : Unit) => tnDrop4 b4) (wLt 3w n))))
+            (either (fun (u : Unit) => tnBlkZ) (fun (u : Unit) => tnTakeBlk b3) (wLt 2w n))
+            (either (fun (u : Unit) => b3) (fun (u : Unit) => tnDrop4 b3) (wLt 2w n))))
+          (tnTakeBlk b2) (tnDrop4 b2)))
+        (tnTakeBlk b1) (tnDrop4 b1)))
+      (tnTakeBlk b0) (tnDrop4 b0))
+def tnPickZ : TnChkP -> Word -> WkBlk :=
+  fun (p : TnChkP) (me : Word) =>
+    either
+      (fun (u : Unit) =>
+        either (fun (v : Unit) => tpZ3 p) (fun (v : Unit) => tpZ2 p) (wEq me 2w))
+      (fun (u : Unit) =>
+        either (fun (v : Unit) => tpZ1 p) (fun (v : Unit) => tpZ0 p) (wEq me 0w))
+      (wLt me 2w)
+def tnPickK : Word -> Word -> WkBlk -> WkBlk -> WkBlk -> WkBlk :=
+  fun (j : Word) (me : Word) (k0 : WkBlk) (k1 : WkBlk) (k2 : WkBlk) =>
+    ((fun (sl : Word) =>
+      either (fun (u : Unit) => k2)
+        (fun (u : Unit) => either (fun (v : Unit) => k1) (fun (v : Unit) => k0) (wEq sl 0w))
+        (wLt sl 2w))
+      (either (fun (u : Unit) => wSub j 1w) (fun (u : Unit) => j) (wLt j me)))
+def tnChkOne : Word -> Word -> WkBlk -> TnChkP -> WkBlk -> WkBlk -> WkBlk -> Sum Unit Unit :=
+  fun (j : Word) (me : Word) (rMe : WkBlk) (p : TnChkP) (k0 : WkBlk) (k1 : WkBlk) (k2 : WkBlk) =>
+    either
+      (fun (u : Unit) =>
+        tnEqBlk (tnPickZ p me) (wkXor (tnPickK j me k0 k1 k2) (wkGfMul (tpC p) rMe)))
+      (fun (u : Unit) => inr unit)
+      (wEq j me)
+def tnBitChk : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) =>
+    ((fun (n : Word) (h1 : WkBuf) =>
+      ((fun (me : Word) (b0 : WkBuf) =>
+        either
+          (fun (u : Unit) => reject WkBuf badShare)
+          (fun (u : Unit) =>
+            ((fun (p0 : TnChkP) =>
+              ((fun (p1 : TnChkP) =>
+                ((fun (p2 : TnChkP) =>
+                  ((fun (p3 : TnChkP) =>
+                    ((fun (kb0 : WkBuf) =>
+                      ((fun (k0b : WkBlk) (kb1 : WkBuf) (has0 : Word) =>
+                        ((fun (k1b : WkBlk) (kb2 : WkBuf) (has1 : Word) =>
+                          ((fun (k2b : WkBlk) (kb3 : WkBuf) (has2 : Word) =>
+                            ((fun (rMe : WkBlk) =>
+                              either
+                                (fun (v : Unit) => reject WkBuf badShare)
+                                (fun (v : Unit) => accept WkBuf (wkCons 1w wkNil))
+                                (sAnd (wEq (mkIsNil kb3) 0x80000000w)
+                                (sAnd (wEq (wAnd has0 (wAnd has1 has2)) 0x80000000w)
+                                (sAnd (tnEqBlk (wkXor (wkXor (tpZ0 p0) (tpZ0 p1)) (wkXor (tpZ0 p2) (tpZ0 p3))) tnBlkZ)
+                                (sAnd (tnEqBlk (wkXor (wkXor (tpZ1 p0) (tpZ1 p1)) (wkXor (tpZ1 p2) (tpZ1 p3))) tnBlkZ)
+                                (sAnd (tnEqBlk (wkXor (wkXor (tpZ2 p0) (tpZ2 p1)) (wkXor (tpZ2 p2) (tpZ2 p3))) tnBlkZ)
+                                (sAnd (tnEqBlk (wkXor (wkXor (tpZ3 p0) (tpZ3 p1)) (wkXor (tpZ3 p2) (tpZ3 p3))) tnBlkZ)
+                                (sAnd (tnChkOne 0w me rMe p0 k0b k1b k2b)
+                                (sAnd (tnChkOne 1w me rMe p1 k0b k1b k2b)
+                                (sAnd (sOr (wLt n 3w) (tnChkOne 2w me rMe p2 k0b k1b k2b))
+                                      (sOr (wLt n 4w) (tnChkOne 3w me rMe p3 k0b k1b k2b))))))))))))
+                              (cotRDel sd)))
+                            (either (fun (v : Unit) => tnBlkZ) (fun (v : Unit) => tnTakeBlk kb2) (wLt 3w n))
+                            (either (fun (v : Unit) => kb2) (fun (v : Unit) => tnDrop4 kb2) (wLt 3w n))
+                            (either (fun (v : Unit) => 0x80000000w) (fun (v : Unit) => mkHas1 (mkDrop3 kb2)) (wLt 3w n))))
+                          (either (fun (v : Unit) => tnBlkZ) (fun (v : Unit) => tnTakeBlk kb1) (wLt 2w n))
+                          (either (fun (v : Unit) => kb1) (fun (v : Unit) => tnDrop4 kb1) (wLt 2w n))
+                          (either (fun (v : Unit) => 0x80000000w) (fun (v : Unit) => mkHas1 (mkDrop3 kb1)) (wLt 2w n))))
+                        (tnTakeBlk kb0) (tnDrop4 kb0) (mkHas1 (mkDrop3 kb0))))
+                      (tpRest p3)))
+                    (either (fun (v : Unit) => tnChkP tnBlkZ tnBlkZ tnBlkZ tnBlkZ tnBlkZ (tpRest p2))
+                      (fun (v : Unit) => tnReadChkP n (tpRest p2)) (wLt 3w n))))
+                  (either (fun (v : Unit) => tnChkP tnBlkZ tnBlkZ tnBlkZ tnBlkZ tnBlkZ (tpRest p1))
+                    (fun (v : Unit) => tnReadChkP n (tpRest p1)) (wLt 2w n))))
+                (tnReadChkP n (tpRest p0))))
+              (tnReadChkP n b0)))
+          (sAnd (wEq (mkHas1 b0) 0x80000000w) (tnHdrOk n me)))
+        (mkHd h1) (mkTl h1)))
+      (mkHd inp) (mkTl inp))
+-- triD: [n, me, peer, g0, cnt] ++ K (4*cnt W) ++ y (nw W).
+-- pc = peer*n + me, tag = 0x48540000 | pc, H_g(B) = bit 0 of wb0 (wkHash B 0 g tag).
+-- u = H_g(K), v = H_g(K XOR R_me), d = u XOR v XOR y. Emits peer slot 9 (D) and self slot 10 (UB).
+family TnTriD1 := tnTriD1 (tdK : WkBuf) (tdU : Word) (tdD : Word)
+family TnTriDS := tnTriDS (tdsK : WkBuf) (tdsY : WkBuf) (tdsURev : WkBuf) (tdsDRev : WkBuf)
+def tnHg : WkBlk -> Word -> Word -> Word :=
+  fun (b : WkBlk) (g : Word) (tg : Word) => wAnd (wb0 (wkHash b tnBlkZ g tg)) 1w
+def triDWord : WkBlk -> Word -> Word -> Word -> Word -> TnTriD1 -> TnTriD1 :=
+  fun (rMe : WkBlk) (gBase : Word) (tg : Word) (yw : Word) (nw : Word) (st0 : TnTriD1) =>
+    elim (fun (u : WL) => TnTriD1)
+      st0
+      (fun (bi : Word) (tl : WL) (ih : TnTriD1) =>
+        either (fun (u : Unit) => ih)
+          (fun (u : Unit) =>
+            ((fun (kb : WkBlk) (g : Word) =>
+              ((fun (ub : Word) (vb : Word) (yb : Word) =>
+                tnTriD1 (tnDrop4 (tdK ih))
+                  (wOr (tdU ih) (wShl ub bi))
+                  (wOr (tdD ih) (wShl (wXor (wXor ub vb) yb) bi)))
+                (tnHg kb g tg) (tnHg (wkXor kb rMe) g tg) (wAnd (wShr yw bi) 1w)))
+              (tnTakeBlk (tdK ih)) (wAdd gBase bi)))
+          (wLt bi 32w))
+      (cotOpenWL64Rev nw)
+def triD : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) =>
+    ((fun (n : Word) (h1 : WkBuf) =>
+      ((fun (me : Word) (h2 : WkBuf) =>
+        ((fun (peer : Word) (h3 : WkBuf) =>
+          ((fun (g0 : Word) (h4 : WkBuf) =>
+            ((fun (cnt : Word) (kStart : WkBuf) =>
+              either
+                (fun (u : Unit) => reject WkBuf badShare)
+                (fun (u : Unit) =>
+                  ((fun (nw : Word) (tg : Word) (rMe : WkBlk) =>
+                    ((fun (yStart : WkBuf) =>
+                      either
+                        (fun (v : Unit) => reject WkBuf badShare)
+                        (fun (v : Unit) =>
+                          ((fun (fin : TnTriDS) =>
+                            accept WkBuf
+                              (wkCons 2w (wkCons peer (wkCons 9w (wkCons nw
+                                (wkCons 0xfffffffew (wkCons 10w (wkCons nw
+                                  (cvDst (tnMvK nw (tdsDRev fin)
+                                    (cvDst (tnMvK nw (tdsURev fin) wkNil))))))))))))
+                            (elim (fun (u : Members) => TnTriDS)
+                              (tnTriDS kStart yStart wkNil wkNil)
+                              (fun (mk : Key) (tl : Members) (ih : TnTriDS) =>
+                                ((fun (wi : Word) =>
+                                  either (fun (z : Unit) => ih)
+                                    (fun (z : Unit) =>
+                                      ((fun (w1 : TnTriD1) =>
+                                        tnTriDS (tdK w1) (mkTl (tdsY ih))
+                                          (wkCons (tdU w1) (tdsURev ih))
+                                          (wkCons (tdD w1) (tdsDRev ih)))
+                                        (triDWord rMe (wAdd g0 (wShl wi 5w)) tg (mkHd (tdsY ih)) nw
+                                          (tnTriD1 (tdsK ih) 0w 0w))))
+                                    (wLt wi nw))
+                                  (cotKeyW mk)))
+                              (cotOpenMb16Rev nw))))
+                        (cotExact1 (cvSrc (tnMvK (wSub nw 1w) yStart wkNil))))
+                      (tnDrop128k nw kStart)))
+                    (wShr cnt 5w) (wOr 0x48540000w (wAdd (wMul peer n) me)) (cotRDel sd)))
+                (sAnd (wEq (mkHas1 kStart) 0x80000000w)
+                (sAnd (tnHdrOk n me)
+                (sAnd (tnPeerOk n me peer) (tnCntOk cnt)))))
+              (mkHd h4) (mkTl h4)))
+            (mkHd h3) (mkTl h3)))
+          (mkHd h2) (mkTl h2)))
+        (mkHd h1) (mkTl h1)))
+      (mkHd inp) (mkTl inp))
+-- triW: [n, me, peer, g0, cnt] ++ M (4*cnt W) ++ x (nw W) ++ d (nw W).
+-- pc = me*n + peer, w = H_g(M) XOR (x AND d). Emits self slot 11 (WB).
+def triWWord : Word -> Word -> Word -> TnTriD1 -> TnTriD1 :=
+  fun (gBase : Word) (tg : Word) (nw : Word) (st0 : TnTriD1) =>
+    elim (fun (u : WL) => TnTriD1)
+      st0
+      (fun (bi : Word) (tl : WL) (ih : TnTriD1) =>
+        either (fun (u : Unit) => ih)
+          (fun (u : Unit) =>
+            tnTriD1 (tnDrop4 (tdK ih))
+              (wOr (tdU ih) (wShl (tnHg (tnTakeBlk (tdK ih)) (wAdd gBase bi) tg) bi))
+              0w)
+          (wLt bi 32w))
+      (cotOpenWL64Rev nw)
+def triW : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) =>
+    ((fun (n : Word) (h1 : WkBuf) =>
+      ((fun (me : Word) (h2 : WkBuf) =>
+        ((fun (peer : Word) (h3 : WkBuf) =>
+          ((fun (g0 : Word) (h4 : WkBuf) =>
+            ((fun (cnt : Word) (mStart : WkBuf) =>
+              either
+                (fun (u : Unit) => reject WkBuf badShare)
+                (fun (u : Unit) =>
+                  ((fun (nw : Word) (tg : Word) =>
+                    ((fun (xStart : WkBuf) =>
+                      ((fun (dStart : WkBuf) =>
+                        either
+                          (fun (v : Unit) => reject WkBuf badShare)
+                          (fun (v : Unit) =>
+                            ((fun (fin : TnTriDS) =>
+                              accept WkBuf
+                                (wkCons 1w (wkCons 0xfffffffew (wkCons 11w (wkCons nw
+                                  (cvDst (tnMvK nw (tdsDRev fin) wkNil)))))))
+                              (elim (fun (u : Members) => TnTriDS)
+                                (tnTriDS mStart xStart dStart wkNil)
+                                (fun (mk : Key) (tl : Members) (ih : TnTriDS) =>
+                                  ((fun (wi : Word) =>
+                                    either (fun (z : Unit) => ih)
+                                      (fun (z : Unit) =>
+                                        ((fun (w1 : TnTriD1) =>
+                                          tnTriDS (tdK w1) (mkTl (tdsY ih)) (mkTl (tdsURev ih))
+                                            (wkCons (wXor (tdU w1) (wAnd (mkHd (tdsY ih)) (mkHd (tdsURev ih))))
+                                              (tdsDRev ih)))
+                                          (triWWord (wAdd g0 (wShl wi 5w)) tg nw (tnTriD1 (tdsK ih) 0w 0w))))
+                                      (wLt wi nw))
+                                    (cotKeyW mk)))
+                                (cotOpenMb16Rev nw))))
+                          (cotExact1 (cvSrc (tnMvK (wSub nw 1w) dStart wkNil))))
+                        (cvSrc (tnMvK nw xStart wkNil))))
+                      (tnDrop128k nw mStart)))
+                    (wShr cnt 5w) (wOr 0x48540000w (wAdd (wMul me n) peer))))
+                (sAnd (wEq (mkHas1 mStart) 0x80000000w)
+                (sAnd (tnHdrOk n me)
+                (sAnd (tnPeerOk n me peer) (tnCntOk cnt)))))
+              (mkHd h4) (mkTl h4)))
+            (mkHd h3) (mkTl h3)))
+          (mkHd h2) (mkTl h2)))
+        (mkHd h1) (mkTl h1)))
+      (mkHd inp) (mkTl inp))
+-- triZ: [n, me, cnt] ++ x (nw W) ++ y (nw W) ++ w_per_peer ((n-1)*nw W) ++
+-- u_per_peer ((n-1)*nw W). Returns z = (x AND y) XOR_{j != me} (w_j XOR u_j).
+family TnTriZS := tnTriZS (tzX : WkBuf) (tzY : WkBuf) (tzS0 : WkBuf) (tzS1 : WkBuf) (tzS2 : WkBuf) (tzS3 : WkBuf) (tzS4 : WkBuf) (tzS5 : WkBuf) (tzOut : WkBuf)
+def triZ : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) =>
+    ((fun (n : Word) (h1 : WkBuf) =>
+      ((fun (me : Word) (h2 : WkBuf) =>
+        ((fun (cnt : Word) (x0 : WkBuf) =>
+          either
+            (fun (u : Unit) => reject WkBuf badShare)
+            (fun (u : Unit) =>
+              ((fun (nw : Word) =>
+                ((fun (y0 : WkBuf) =>
+                  ((fun (s0 : WkBuf) =>
+                    ((fun (s1 : WkBuf) =>
+                      ((fun (s2 : WkBuf) =>
+                        ((fun (s3 : WkBuf) =>
+                          ((fun (s4 : WkBuf) =>
+                            ((fun (s5 : WkBuf) =>
+                              either
+                                (fun (v : Unit) => reject WkBuf badShare)
+                                (fun (v : Unit) =>
+                                  ((fun (fin : TnTriZS) =>
+                                    accept WkBuf (cvDst (tnMvK nw (tzOut fin) wkNil)))
+                                    (elim (fun (u : Members) => TnTriZS)
+                                      (tnTriZS x0 y0 s0 s1 s2 s3 s4 s5 wkNil)
+                                      (fun (mk : Key) (tl : Members) (ih : TnTriZS) =>
+                                        either (fun (z : Unit) => ih)
+                                          (fun (z : Unit) =>
+                                            ((fun (zw : Word) =>
+                                              tnTriZS (mkTl (tzX ih)) (mkTl (tzY ih))
+                                                (mkTl (tzS0 ih)) (mkTl (tzS1 ih))
+                                                (mkTl (tzS2 ih)) (mkTl (tzS3 ih))
+                                                (mkTl (tzS4 ih)) (mkTl (tzS5 ih))
+                                                (wkCons zw (tzOut ih)))
+                                              (wXor (wAnd (mkHd (tzX ih)) (mkHd (tzY ih)))
+                                                (wXor (wXor (mkHd (tzS0 ih)) (mkHd (tzS1 ih)))
+                                                  (wXor
+                                                    (either (fun (w : Unit) => 0w)
+                                                      (fun (w : Unit) => wXor (mkHd (tzS2 ih)) (mkHd (tzS3 ih)))
+                                                      (wLt 2w n))
+                                                    (either (fun (w : Unit) => 0w)
+                                                      (fun (w : Unit) => wXor (mkHd (tzS4 ih)) (mkHd (tzS5 ih)))
+                                                      (wLt 3w n)))))))
+                                          (wLt (cotKeyW mk) nw))
+                                      (cotOpenMb16Rev nw))))
+                                (cotExact1
+                                  (cvSrc (tnMvK (wSub nw 1w)
+                                    (either
+                                      (fun (z : Unit) => either (fun (w : Unit) => s5) (fun (w : Unit) => s3) (wEq n 3w))
+                                      (fun (z : Unit) => s1)
+                                      (wEq n 2w))
+                                    wkNil))))
+                              (either (fun (v : Unit) => wkNil) (fun (v : Unit) => cvSrc (tnMvK nw s4 wkNil)) (wLt 3w n))))
+                            (either (fun (v : Unit) => wkNil) (fun (v : Unit) => cvSrc (tnMvK nw s3 wkNil)) (wLt 3w n))))
+                          (either (fun (v : Unit) => wkNil) (fun (v : Unit) => cvSrc (tnMvK nw s2 wkNil)) (wLt 2w n))))
+                        (either (fun (v : Unit) => wkNil) (fun (v : Unit) => cvSrc (tnMvK nw s1 wkNil)) (wLt 2w n))))
+                      (cvSrc (tnMvK nw s0 wkNil))))
+                    (cvSrc (tnMvK nw y0 wkNil))))
+                  (cvSrc (tnMvK nw x0 wkNil))))
+                (wShr cnt 5w)))
+            (sAnd (wEq (mkHas1 x0) 0x80000000w)
+            (sAnd (tnHdrOk n me) (tnCntOk cnt))))
+          (mkHd h2) (mkTl h2)))
+        (mkHd h1) (mkTl h1)))
+      (mkHd inp) (mkTl inp))
+-- S14b3 U4 (U1-design Sec. 4.6, HSS17 Fig. 4.17): triple bucketing linear core.
+-- One pair view per call. A record run R = bits (nw W, cnt = 32 nw) ++
+-- M_me->peer (4 cnt W) ++ K_peer->me (4 cnt W). bqLin forms
+-- R1 XOR R2 XOR d R3 XOR e R4 XOR (d AND e) for public packed bits d, e:
+-- the constant flips the bit at P_0 and XORs R_me into K when peer = 0.
+family BqBox := bqBox (bqUnbox : WkBuf)
+family BqRec := bqRec (bqrB bqrM bqrK bqrRest : WkBuf)
+family BqS := bqS (bqB1 bqB2 bqB3 bqB4 bqDv bqEv : WkBuf) (bqM1 bqM2 bqM3 bqM4 bqK1 bqK2 bqK3 bqK4 : WkBuf) (bqOB bqOM bqOK : WkBuf)
+def bqWL32Rev : WL :=
+  cotWL8Rev 24w (cotWL8Rev 16w (cotWL8Rev 8w (cotWL8Rev 0w wlNil)))
+def bqOpenWL32Rev : Word -> WL :=
+  fun (g : Word) => either (fun (u : Unit) => wlNil) (fun (u : Unit) => bqWL32Rev) (wLt 0w g)
+def bqRevBlk : WkBlk -> WkBuf -> WkBuf :=
+  fun (b : WkBlk) (t : WkBuf) => wkCons (wb3 b) (wkCons (wb2 b) (wkCons (wb1 b) (wkCons (wb0 b) t)))
+def bqSplitRec : Word -> WkBuf -> BqRec :=
+  fun (nw : Word) (p : WkBuf) =>
+    elim (fun (u : CotRevSt) => BqRec)
+      (fun (m : WkBuf) (d : WkBuf) =>
+        elim (fun (v : BqBox) => BqRec)
+          (fun (k : WkBuf) => bqRec p m k (tnDrop128k nw k))
+          (bqBox (tnDrop128k nw m)))
+      (tnMvK nw p wkNil)
+def bqSplitLast : Word -> WkBuf -> BqRec :=
+  fun (nw : Word) (p : WkBuf) =>
+    elim (fun (u : CotRevSt) => BqRec)
+      (fun (m : WkBuf) (d : WkBuf) =>
+        elim (fun (v : BqBox) => BqRec)
+          (fun (k : WkBuf) => bqRec p m k (tnDrop128kM1 nw k))
+          (bqBox (tnDrop128k nw m)))
+      (tnMvK nw p wkNil)
+def bqWord : WkBlk -> Word -> Word -> Word -> Word -> BqS -> BqS :=
+  fun (rMe : WkBlk) (kf : Word) (dw : Word) (ew : Word) (g : Word) (st0 : BqS) =>
+    elim (fun (u : WL) => BqS)
+      st0
+      (fun (bi : Word) (tl : WL) (ih : BqS) =>
+        elim (fun (v : BqS) => BqS)
+          (fun (b1 b2 b3 b4 dv ev m1 m2 m3 m4 k1 k2 k3 k4 ob om ok : WkBuf) =>
+            ((fun (db : Word) (eb : Word) =>
+              bqS b1 b2 b3 b4 dv ev
+                (tnDrop4 m1) (tnDrop4 m2) (tnDrop4 m3) (tnDrop4 m4)
+                (tnDrop4 k1) (tnDrop4 k2) (tnDrop4 k3) (tnDrop4 k4)
+                ob
+                (bqRevBlk
+                  (wkXor (wkXor (tnTakeBlk m1) (tnTakeBlk m2))
+                    (wkXor (tnSelBlk db (tnTakeBlk m3)) (tnSelBlk eb (tnTakeBlk m4))))
+                  om)
+                (bqRevBlk
+                  (wkXor (wkXor (tnTakeBlk k1) (tnTakeBlk k2))
+                    (wkXor (wkXor (tnSelBlk db (tnTakeBlk k3)) (tnSelBlk eb (tnTakeBlk k4)))
+                      (tnSelBlk (wAnd kf (wAnd db eb)) rMe)))
+                  ok))
+              (wAnd (wShr dw bi) 1w) (wAnd (wShr ew bi) 1w)))
+          ih)
+      (bqOpenWL32Rev g)
+def bqFinish : Word -> BqS -> WkBuf :=
+  fun (nw : Word) (fin : BqS) =>
+    elim (fun (u : BqS) => WkBuf)
+      (fun (b1 b2 b3 b4 dv ev m1 m2 m3 m4 k1 k2 k3 k4 ob om ok : WkBuf) =>
+        elim (fun (v : CotRevSt) => WkBuf)
+          (fun (s1 : WkBuf) (okF : WkBuf) =>
+            elim (fun (w : CotRevSt) => WkBuf)
+              (fun (s2 : WkBuf) (omkF : WkBuf) => cvDst (tnMvK nw ob omkF))
+              (tnRev128k nw om okF))
+          (tnRev128k nw ok wkNil))
+      fin
+def bqRun : Seed -> Word -> Word -> Word -> BqS -> WkBuf :=
+  fun (sd : Seed) (me : Word) (peer : Word) (nw : Word) (st0 : BqS) =>
+    ((fun (rMe : WkBlk) (kf : Word) (f0 : Word) =>
+      bqFinish nw
+        (elim (fun (u : Members) => BqS)
+          st0
+          (fun (mk : Key) (tl : Members) (ih : BqS) =>
+            either (fun (z : Unit) => ih)
+              (fun (z : Unit) =>
+                elim (fun (v : BqS) => BqS)
+                  (fun (b1 b2 b3 b4 dv ev m1 m2 m3 m4 k1 k2 k3 k4 ob om ok : WkBuf) =>
+                    ((fun (dw : Word) (ew : Word) =>
+                      bqWord rMe kf dw ew nw
+                        (bqS (mkTl b1) (mkTl b2) (mkTl b3) (mkTl b4) (mkTl dv) (mkTl ev)
+                          m1 m2 m3 m4 k1 k2 k3 k4
+                          (wkCons
+                            (wXor (wXor (mkHd b1) (mkHd b2))
+                              (wXor (wXor (wAnd dw (mkHd b3)) (wAnd ew (mkHd b4)))
+                                (wAnd f0 (wAnd dw ew))))
+                            ob)
+                          om ok))
+                      (mkHd dv) (mkHd ev)))
+                  ih)
+              (wLt (cotKeyW mk) nw))
+          (cotOpenMb16Rev nw)))
+      (cotRDel sd)
+      (either (fun (z : Unit) => 0w)
+        (fun (z : Unit) => either (fun (w : Unit) => 1w) (fun (w : Unit) => 0w) (wEq me 0w))
+        (wEq peer 0w))
+      (either (fun (z : Unit) => 0w) (fun (z : Unit) => 0xffffffffw) (wEq me 0w)))
+-- bqLin takes nrec (2 = DE, 3 = Comb, 4 = F) and [n, me, peer, cnt] ++ d (nrec >= 3)
+-- ++ e (nrec = 4) ++ R1 .. R_nrec; rejects badShare on a bad header or length.
+def bqLin : Seed -> Word -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (nrec : Word) (inp : WkBuf) =>
+    ((fun (n : Word) (h1 : WkBuf) =>
+      ((fun (me : Word) (h2 : WkBuf) =>
+        ((fun (peer : Word) (h3 : WkBuf) =>
+          ((fun (cnt : Word) (p0 : WkBuf) =>
+            either
+              (fun (v : Unit) => reject WkBuf badShare)
+              (fun (v : Unit) =>
+                ((fun (nw : Word) =>
+                  either
+                    (fun (z : Unit) =>
+                      elim (fun (u : CotRevSt) => Verdict WkBuf)
+                        (fun (afterD : WkBuf) (dRev : WkBuf) =>
+                          either
+                            (fun (w : Unit) =>
+                              elim (fun (u1 : CotRevSt) => Verdict WkBuf)
+                                (fun (afterE : WkBuf) (eRev : WkBuf) =>
+                                  elim (fun (u2 : BqRec) => Verdict WkBuf)
+                                    (fun (b1 m1 k1 p2 : WkBuf) =>
+                                      elim (fun (u3 : BqRec) => Verdict WkBuf)
+                                        (fun (b2 m2 k2 p3 : WkBuf) =>
+                                          elim (fun (u4 : BqRec) => Verdict WkBuf)
+                                            (fun (b3 m3 k3 p4 : WkBuf) =>
+                                              elim (fun (u5 : BqRec) => Verdict WkBuf)
+                                                (fun (b4 m4 k4 tail1 : WkBuf) =>
+                                                  either
+                                                    (fun (q : Unit) => reject WkBuf badShare)
+                                                    (fun (q : Unit) => accept WkBuf (bqRun sd me peer nw (bqS b1 b2 b3 b4 p0 afterD m1 m2 m3 m4 k1 k2 k3 k4 wkNil wkNil wkNil)))
+                                                    (cotExact1 tail1))
+                                                (bqSplitLast nw p4))
+                                            (bqSplitRec nw p3))
+                                        (bqSplitRec nw p2))
+                                    (bqSplitRec nw afterE))
+                                (tnMvK nw afterD wkNil))
+                            (fun (w : Unit) =>
+                              elim (fun (u2 : BqRec) => Verdict WkBuf)
+                                (fun (b1 m1 k1 p2 : WkBuf) =>
+                                  elim (fun (u3 : BqRec) => Verdict WkBuf)
+                                    (fun (b2 m2 k2 p3 : WkBuf) =>
+                                      elim (fun (u4 : BqRec) => Verdict WkBuf)
+                                        (fun (b3 m3 k3 tail1 : WkBuf) =>
+                                          either
+                                            (fun (q : Unit) => reject WkBuf badShare)
+                                            (fun (q : Unit) => accept WkBuf (bqRun sd me peer nw (bqS b1 b2 b3 wkNil p0 wkNil m1 m2 m3 wkNil k1 k2 k3 wkNil wkNil wkNil wkNil)))
+                                            (cotExact1 tail1))
+                                        (bqSplitLast nw p3))
+                                    (bqSplitRec nw p2))
+                                (bqSplitRec nw afterD))
+                            (wEq nrec 3w))
+                        (tnMvK nw p0 wkNil))
+                    (fun (z : Unit) =>
+                      elim (fun (u2 : BqRec) => Verdict WkBuf)
+                        (fun (b1 m1 k1 p2 : WkBuf) =>
+                          elim (fun (u3 : BqRec) => Verdict WkBuf)
+                            (fun (b2 m2 k2 tail1 : WkBuf) =>
+                              either
+                                (fun (q : Unit) => reject WkBuf badShare)
+                                (fun (q : Unit) => accept WkBuf (bqRun sd me peer nw (bqS b1 b2 wkNil wkNil wkNil wkNil m1 m2 wkNil wkNil k1 k2 wkNil wkNil wkNil wkNil wkNil)))
+                                (cotExact1 tail1))
+                            (bqSplitLast nw p2))
+                        (bqSplitRec nw p0))
+                    (wEq nrec 2w))
+                  (wShr cnt 5w)))
+              (sAnd (sAnd (tnHdrOk n me) (tnPeerOk n me peer)) (tnCntOk cnt)))
+            (mkHd h3) (mkTl h3)))
+          (mkHd h2) (mkTl h2)))
+        (mkHd h1) (mkTl h1)))
+      (mkHd inp) (mkTl inp))

@@ -20,8 +20,9 @@ These files make the language and its Wasm target:
 - the tests: `test/parse/`, `test/check/`, `test/eval/`, `test/ir/`,
   `test/notrap/`, `test/barterd/`, `test/json/`, `test/noir/`, `test/tfhe/`,
   `test/bristol/`, `test/review.sh`, `test/fronttool.c`, `test/pathtool.c`,
-  `test/notraptool.c`, `test/barterdtool.c`, `test/pricetool.c`,
-  `test/reporttool.c`, `test/tfhetool.c` and `test/bristoltool.c`
+  `test/notraptool.c`, `test/barterdtool.c`, `test/wrktool.c`,
+  `test/pricetool.c`, `test/reporttool.c`, `test/tfhetool.c` and
+  `test/bristoltool.c`
 - the Noir packages and offline runner: `noir/barter/`, `noir/intent/`,
   `noir/cross/`, `noir/elig/`, `noir/share/` and `noir/make.sh`
 - the differential files: `test/grid.awk` and `test/run-wasm.mjs`. They
@@ -44,16 +45,16 @@ make check-clang
 `build` runs `tcc -run gen/embed.c` to copy `domain/domain.lang` into
 `build/domain.c`. Then it builds `build/langc`, `build/barterd` and the
 test tools (`build/fronttool`, `build/pathtool`, `build/notraptool`,
-`build/barterdtool`, `build/pricetool`, `build/reporttool`,
-`build/cryptotool`, `build/tfhetool`, `build/bristoltool`,
-`build/poseidongen` and `build/pairinggen`) with
+`build/barterdtool`, `build/wrktool`, `build/wrkparamtool`, `build/pricetool`,
+`build/reporttool`, `build/cryptotool`, `build/tfhetool`,
+`build/bristoltool`, `build/poseidongen` and `build/pairinggen`) with
 `tcc -std=c99 -Wall -Werror`. The domain is part of `build/langc`.
-`build/barterd`, `build/barterdtool` and `build/pricetool` link no file
-of `src/crypto/` or `src/front/`.
+`build/barterd`, `build/barterdtool`, `build/wrktool` and
+`build/pricetool` link no file of `src/crypto/` or `src/front/`.
 `check-clang` compiles the same sources with
 `cc -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only`.
 `check` does both steps, then runs `test/gate.sh`, `test/review.sh`,
-`build/fronttool` and `build/pathtool`.
+`build/fronttool`, `build/pathtool` and `build/wrkparamtool`.
 The gate needs `node`, `wasm-validate`, `wasm-objdump` and `wat2wasm` on
 the `PATH`.
 `PIN` records the tool versions of the last GREEN gate.
@@ -417,16 +418,19 @@ JavaScript engine.
 `make build` builds `build/barterd` from `src/barterd/` (`wasm_interp.c`,
 `log.c`, `replay.c`, `report.c`, `price.c` and `main.c`) with
 `tcc -std=c99 -Wall -Werror`, together with `build/barterdtool`,
-`build/pricetool` and `build/reporttool`. `make check-clang` compiles the
-same sources with
+`build/wrktool`, `build/pricetool` and `build/reporttool`. `make
+check-clang` compiles the same sources with
 `cc -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only`.
 
-Per Q-S0-17 (b), `src/barterd/`, `test/barterdtool.c`, `test/pricetool.c`,
-`test/reporttool.c` and `test/barterd/` contain no crypto code, no
-`#include` of `crypto/` and no crypto identifiers; `src/barterd/` and
+Per Q-S0-17 (b) and D-4, `src/barterd/`, `test/barterdtool.c`,
+`test/wrktool.c`, `test/pricetool.c`, `test/reporttool.c` and
+`test/barterd/` contain no crypto code, no `#include` of `crypto/` and no
+crypto identifiers; `src/barterd/`, `test/wrktool.c` and
 `test/reporttool.c` contain no `#include` of `front/` or `crypto/`; and
-`BARTERD_*`, `PRICE_*` and `REPORT_*` Makefile lists name no file of
-`src/crypto/` or `src/front/`. All cryptography runs
+`BARTERD_*`, `WRK_TOOL`, `PRICE_*` and `REPORT_*` Makefile lists name no
+file of `src/crypto/` or `src/front/`. `build/wrktool` links libc and
+`src/barterd/wasm_interp.c` only and provides five preprocessing modes:
+`cot`, `bits`, `rawtriples`, `prep`, and `abort`. All cryptography runs
 inside the Wasm module on the 37-opcode interpreter of `src/wasmop.h`.
 The interpreter decodes each function body once, checks memory and stack
 bounds, refuses imports, custom section 0 and Data sections, and enforces
@@ -545,7 +549,7 @@ fill|amend|deposit|withdraw [OFF:W,W,... ...]
 | `fmt not canonical: 1 checked` | `fmt --check` refuses `test/fmt/check.lang` at line 3 |
 | `fmt usage: 1 checked` | an unknown `fmt` argument is a usage error (exit 2) |
 | `evals: 193 checked` | `langc eval` gives each result in `test/eval/expect.txt` (including 9 S9d lockstep rows) |
-| `crypto oracle: 1246 rows, 0 mismatches` | `build/cryptotool` (`test/cryptotool.c`, with NIST ACVP FIPS 203 vectors in `test/mlkem_acvp.h`) prints one row for each oracle value: a kit file (including `test/crypto/wrk.lang` and `test/crypto/mlkem.lang`), a def, its arguments and the result. `langc --kit eval` gives the result of each row |
+| `crypto oracle: 1355 rows, 0 mismatches` | `build/cryptotool` (`test/cryptotool.c`, with NIST ACVP FIPS 203 vectors in `test/mlkem_acvp.h`) prints one row for each oracle value: a kit file (including `test/crypto/wrk.lang` with 249 rows and `test/crypto/mlkem.lang` with 105 rows), a def, its arguments and the result. `langc --kit eval` gives the result of each row |
 | `pairing fuel: prPccFuel exit 1, EVAL_FUEL` | on the arguments of the first `prPcc0` row, `langc --kit eval test/crypto/pairing.lang prPccFuel` (57 pairs) exits 1 with `EVAL_FUEL`: the check of the file uses 2169939 of the 160000000 steps, thus one call of `pairingCheckC` can then do 55 pairs at most |
 | `pairing fuel: prF3And exit 1, EVAL_FUEL` | on the same arguments, `langc --kit eval test/crypto/pairing.lang prF3And` exits 1 with `EVAL_FUEL`: `prF3And` is `sAnd (inl unit) X` (X is the 57 pair call of `prPccFuel`) and an `sAnd` argument is a value at the call, thus the eval does X |
 | `pairing fuel: prF3All exit 0, value 0` | on the same arguments, `langc --kit eval test/crypto/pairing.lang prF3All` exits 0 and prints 0: `prF3All` is `feAll (inl unit) (fun (u : Unit) => X)` and the `feAll` tail is a function, thus the eval does not do X |
@@ -571,8 +575,11 @@ fill|amend|deposit|withdraw [OFF:W,W,... ...]
 | `barterd differential: 1846 cases, 0 mismatches` | `build/barterd call MODULE -` agrees with `langc eval` and Node on all 1846 grid cases across 40 modules (Q-S10-7 (a)) |
 | `t1 barterd rows: 74 run, 0 mismatches` | `build/barterd call` agrees with Node and pinned wants on all 52 D and 22 G rows of `domain/t1.lang` (Q-S10-7 (a)) |
 | `t1 rows: 52 diff, 22 golden, 4 abi, 9 ir, 4 locals, 0 mismatches` | the host rows of `domain/t1.lang` (`test/ir/t1-rows.txt`, 91 rows, 1526 pages, 42/64 helpers): two builds give the same bytes, and the module exports `memory`. Covers `sdExpandT1` (RFC 8439, 36 Wasm locals), `gsAmendT1` (`slot 7597 out 1 err 1`, 86 Wasm locals, 46703 heap words, certificate and untrusted `Params` golden rows), `settleT1` (`slot 29253 out 1 err 1`, 9668 Wasm locals, 12446967 heap words, 9 cheap D rejects, 8 full-verify G rows) and `govStepT1` (`slot 31558 out 2 err 1`, 9671 Wasm locals, 12457782 heap words, 23 pinned-want D rows, 3 bound/tag G rows, 4 full-verify fill G rows including `fiNext` above `ssAt` with `ssNext != ssCur`). When a D row carries a non-empty want (Q-S9d-U5-1 (a)), `hostrows` checks eval (and thus Node) against that want as well |
-| `wrk barterd rows: 64 run, 0 mismatches` | `build/barterd call` agrees with Node and pinned wants on all 56 D and 8 G rows of `domain/wrk.lang` (Q-S14b-4 (a), Q-S14b2-3 (a) to Q-S14b2-7 (a)) |
-| `wrk rows: 56 diff, 8 golden, 10 abi, 28 ir, 10 locals, 0 mismatches` | the host rows of `domain/wrk.lang` (`test/ir/wrk-rows.txt`, 112 rows, 3459 pages, 10 entries, 33 helpers): two builds give the same bytes, and the module exports `memory`. Covers wide-out ABI entries (`wkEchoT1`, `wkStepProbeT1`, `wkConsT1`), WRK base primitive entries (`wkHashT1`, `wkStreamT1`, `wkTransposeT1`, `wkGfMulT1`), and ML-KEM-768 BDDMN17 base OT entries (`wkBotRecv1`, `wkBotSend`, `wkBotRecv2`) |
+| `wrk barterd rows: 126 run, 0 mismatches` | `build/barterd call` agrees with Node and pinned wants on all 118 D and 8 G rows of `domain/wrk.lang` (Q-S14b-4 (a), Q-S14b2-3 (a) to Q-S14b2-7 (a), Q-S14b3-1 (a) to Q-S14b3-9 (a)) |
+| `wrk rows: 118 diff, 8 golden, 30 abi, 68 ir, 30 locals, 0 mismatches` | the host rows of `domain/wrk.lang` (`test/ir/wrk-rows.txt`, 254 rows, 3459 pages, 30 entries, 33 helpers): two builds give the same bytes, and the module exports `memory`. Covers wide-out ABI entries (`wkEchoT1`, `wkStepProbeT1`, `wkConsT1`), WRK base primitive entries (`wkHashT1`, `wkStreamT1`, `wkTransposeT1`, `wkGfMulT1`), ML-KEM-768 BDDMN17 base OT entries (`wkBotRecv1`, `wkBotSend`, `wkBotRecv2`), OOS17 binary COT entries (`wkCotInit`, `wkTnRand`, `wkCotR1`, `wkCotS1`, `wkCotR2`, `wkCotS2`), `F_Commit`/`F_Rand`/`Pi_Open` entries (`wkTnCommit`, `wkTnOpen`, `wkTnCoins`, `wkTnOpenOut`, `wkTnOpenChk`), Fig. 4.16 bits check entries (`wkTnBitAcc`, `wkTnBitZ`, `wkTnBitChk`), raw AND triple entries (`wkTriD`, `wkTriW`, `wkTriZ`), and `Pi_TripleBucketing` entries (`wkBkDE`, `wkBkF`, `wkBkComb`) |
+| `wrktool prep n=3 and=15 in=6 B=9 c=9 L=4096 s=40: triples 15, bits 21, clear ok, tri_bad 0, mac_bad 0, calls 810, steps 14802893889` | `build/wrktool prep 3 1/1` runs full 3-party HSS17 preprocessing on `build/wrk.wasm` and checks all 15 triples and 21 wire bits in the clear (Q-S14b3-7 (a)) |
+| `wrktool prep n=3 and=159 in=21 B=6 c=6 L=4096 s=40: triples 159, bits 180, clear ok, tri_bad 0, mac_bad 0, calls 1198, steps 26926619018` | `build/wrktool prep 3 4/3` runs full 3-party HSS17 preprocessing on `build/wrk.wasm` and checks all 159 triples and 180 wire bits in the clear (Q-S14b3-7 (a)) |
+| `wrktool abort n=3: 6/6 rejected (COT CM OB BITS CC SAC)` | `build/wrktool abort 3` injects one fault in each check family (`COT`, `CM`, `OB`, `BITS`, `CC`, `SAC`) and confirms honest-party status-2 rejection (`build/wrktool` modes: `cot`, `bits`, `rawtriples`, `prep`, `abort`) |
 | `slot barterd rows: 80 run, 0 mismatches` | `build/barterd call` agrees with Node and wants on all 59 D and 21 G rows of `test/ir/slot.lang` |
 | `slot rows: 59 diff, 21 golden, 9 abi, 5 ir, 2 locals, 0 mismatches` | the same checks for `test/ir/slot.lang` (20 host-form entries, `test/ir/slot-rows.txt`): D rows for each entry, with full lists of 1024 cells for `pSpent` and `pBkCan`; `pShare` (`slot 5723 out 1 err 1`) nested `WLL`/`WL` rows (0/1/2 cells, outer 44/45, inner 64/65, partial chunks); G rows for RFC 8439 sections 2.3.2 and 2.4.2, the 128-bit `decayTest` and the one-word `Amount` bound; an ir row for a `reset` loop; locals rows `ccBlockT1` 38 and `pBkCan` 36 |
 | `kernel barterd rows: 51 run, 0 mismatches` | `build/barterd call` agrees with Node and wants on all 38 D and 13 G rows of `test/ir/kernel.lang` |

@@ -210,8 +210,8 @@ while IFS= read -r line; do
   esac
 done <"$tmp/crypto.txt"
 echo "crypto oracle: $crypto rows, $cryptobad mismatches"
-# The crypto row count (S8c2 u10, S8d + 34 ChaCha20 + 9 MPC + 7 S13b bind rows, S14b1 + 111 WRK base rows, S14b2 U2 + 93 ML-KEM/SHA3 rows, S14b2 U3 + 12 ML-KEM-768 ACVP KAT rows, S14b2 U4 + 21 base-OT rows, review + 8 high-index PRG/OT rows): a lost row or a new row is a FAIL.
-[ "$crypto" = "1246" ] || { echo "FAIL crypto rows: want 1246, got $crypto"; fail=$((fail + 1)); }
+# The crypto row count (S8c2 u10, S8d + 34 ChaCha20 + 9 MPC + 7 S13b bind rows, S14b1 + 111 WRK base rows, S14b2 U2 + 93 ML-KEM/SHA3 rows, S14b2 U3 + 12 ML-KEM-768 ACVP KAT rows, S14b2 U4 + 21 base-OT rows, review + 8 high-index PRG/OT rows, S14b3 U2 + 32 OOS17/COT/tag rows, S14b3 U3 + 60 F_Commit/F_Rand/Pi_Open/bits/triples rows, S14b3 U4 + 17 bucketing rows): a lost row or a new row is a FAIL.
+[ "$crypto" = "1355" ] || { echo "FAIL crypto rows: want 1355, got $crypto"; fail=$((fail + 1)); }
 
 # The fuel row of the pairing rows (S8c u4): prPccFuel has 57 pairs. In the
 # 160000000 steps of `langc eval` (S8c2 u6), the check of pairing.lang uses
@@ -847,6 +847,25 @@ hostrows() {
 }
 hostrows t1 domain/t1.lang test/ir/t1-rows.txt
 hostrows wrk domain/wrk.lang test/ir/wrk-rows.txt
+# S14b3 U4 (Q-S14b3-7 (a)): wrktool preprocessing gate rows (n = 3: 1/1, 4/3, abort 6/6).
+for wt_case in "1/1:triples 15, bits 21, clear ok, tri_bad 0, mac_bad 0" "4/3:triples 159, bits 180, clear ok, tri_bad 0, mac_bad 0"; do
+  wt_circ=${wt_case%%:*}
+  wt_want=${wt_case#*:}
+  wt_status=0
+  build/wrktool prep 3 "$wt_circ" --wasm "$tmp/wrk.wasm" >"$tmp/wt.out" 2>"$tmp/wt.err" || wt_status=$?
+  wt_line=$(tail -n 1 "$tmp/wt.out")
+  case "$wt_status|$wt_line" in
+    "0|wrktool prep n=3 "*" $wt_want"*) echo "$wt_line" ;;
+    *) echo "FAIL wrktool prep 3 $wt_circ: exit $wt_status: $wt_line $(head -n 1 "$tmp/wt.err")"; fail=$((fail + 1)) ;;
+  esac
+done
+wt_status=0
+build/wrktool abort 3 --wasm "$tmp/wrk.wasm" >"$tmp/wt.out" 2>"$tmp/wt.err" || wt_status=$?
+wt_line=$(tail -n 1 "$tmp/wt.out")
+case "$wt_status|$wt_line" in
+  "0|wrktool abort n=3: 6/6 rejected (COT CM OB BITS CC SAC)") echo "$wt_line" ;;
+  *) echo "FAIL wrktool abort 3: exit $wt_status: $wt_line $(head -n 1 "$tmp/wt.err")"; fail=$((fail + 1)) ;;
+esac
 hostrows slot test/ir/slot.lang test/ir/slot-rows.txt
 hostrows kernel test/ir/kernel.lang test/ir/kernel-rows.txt
 hostrows pairing test/ir/pairing.lang test/ir/pairing-rows.txt

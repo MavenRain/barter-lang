@@ -13,6 +13,8 @@ PATH_TOOL = test/pathtool.c $(filter-out src/front/front.c src/front/lower.c,$(F
 NOTRAP_TOOL = test/notraptool.c
 BARTERD_SRC = src/barterd/wasm_interp.c src/barterd/log.c src/barterd/replay.c src/barterd/report.c src/barterd/price.c src/barterd/main.c
 BARTERD_TOOL = test/barterdtool.c src/barterd/wasm_interp.c src/barterd/log.c src/barterd/replay.c src/barterd/report.c
+WRK_TOOL = test/wrktool.c src/barterd/wasm_interp.c
+WRK_PARAM_TOOL = test/wrkparamtool.c src/barterd/wasm_interp.c
 PRICE_TOOL = test/pricetool.c src/barterd/price.c src/barterd/log.c src/barterd/replay.c
 REPORT_TOOL = test/reporttool.c
 # The T3 simulator: test/tfhetool.c has no code of the emitter and no
@@ -32,7 +34,7 @@ HEADERS = $(wildcard src/*.h src/front/*.h src/crypto/*.h src/barterd/*.h)
 
 .PHONY: build check check-clang clean
 
-build: build/langc build/fronttool build/pathtool build/notraptool build/barterd build/barterdtool build/pricetool build/reporttool build/tfhetool build/bristoltool build/cryptotool build/poseidongen build/pairinggen
+build: build/langc build/fronttool build/pathtool build/notraptool build/barterd build/barterdtool build/wrktool build/wrkparamtool build/pricetool build/reporttool build/tfhetool build/bristoltool build/cryptotool build/poseidongen build/pairinggen
 
 build/domain.c: domain/domain.lang gen/embed.c
 	mkdir -p build
@@ -60,6 +62,14 @@ build/barterd: $(BARTERD_SRC) $(BARTERD_HDR)
 build/barterdtool: $(BARTERD_TOOL) $(BARTERD_HDR)
 	@mkdir -p build
 	$(TCC) $(CFLAGS) -o build/barterdtool $(BARTERD_TOOL)
+
+build/wrktool: $(WRK_TOOL) $(BARTERD_HDR)
+	@mkdir -p build
+	$(TCC) $(CFLAGS) -o build/wrktool $(WRK_TOOL)
+
+build/wrkparamtool: $(WRK_PARAM_TOOL) test/wrktool.c $(BARTERD_HDR)
+	@mkdir -p build
+	$(TCC) $(CFLAGS) -o build/wrkparamtool $(WRK_PARAM_TOOL)
 
 build/pricetool: $(PRICE_TOOL) $(BARTERD_HDR)
 	@mkdir -p build
@@ -104,17 +114,20 @@ check-clang: build/domain.c
 	$(CC) $(CLANG_FLAGS) $(NOTRAP_TOOL)
 	$(CC) $(CLANG_FLAGS) $(BARTERD_SRC)
 	$(CC) $(CLANG_FLAGS) $(BARTERD_TOOL)
+	$(CC) $(CLANG_FLAGS) $(WRK_TOOL)
+	$(CC) $(CLANG_FLAGS) $(WRK_PARAM_TOOL)
 	$(CC) $(CLANG_FLAGS) $(PRICE_TOOL)
 	$(CC) $(CLANG_FLAGS) $(REPORT_TOOL)
 	$(CC) $(CLANG_FLAGS) $(TFHE_TOOL)
 	$(CC) $(CLANG_FLAGS) $(BRISTOL_TOOL)
 	$(CC) $(CLANG_FLAGS) $(CRYPTO_TOOL)
 
-check: build/langc build/fronttool build/pathtool build/notraptool build/barterd build/barterdtool build/pricetool build/reporttool build/tfhetool build/bristoltool build/cryptotool build/poseidongen build/pairinggen check-clang
+check: build/langc build/fronttool build/pathtool build/notraptool build/barterd build/barterdtool build/wrktool build/wrkparamtool build/pricetool build/reporttool build/tfhetool build/bristoltool build/cryptotool build/poseidongen build/pairinggen check-clang
 	sh test/gate.sh
 	sh test/review.sh
 	build/fronttool
 	build/pathtool
+	build/wrkparamtool
 
 clean:
 	rm -rf build

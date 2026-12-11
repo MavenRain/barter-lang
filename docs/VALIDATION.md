@@ -489,8 +489,9 @@ ir, 1 locals, 0 mismatches` (23), `honk rows: 68 diff, 6 golden, 25 abi,
 33 ir, 25 locals, 0 mismatches` (157). Review, domain and path
 regressions pass. S14b1 later added `domain/wrk.lang` to the gate loop,
 increasing IR lowerings from 13 to 14, valid Wasm modules from 50 to 51,
-and crypto oracle rows to 1112; S14b2 later increased crypto oracle rows to
-1246 (see the S14b1 and S14b2 sections below).
+and crypto oracle rows to 1112; S14b2 increased crypto oracle rows to
+1246; S14b3 increased crypto oracle rows to 1355 (see the S14b1, S14b2,
+and S14b3 sections below).
 
 ## The mutants of the S9d rows (S9d)
 
@@ -619,9 +620,10 @@ gate lines (22 and 11 rows) and expanded `barterd no crypto` from 4
 paths to 5 paths plus Makefile lists and include checks (see the S11
 section below). S14b1 later added `domain/wrk.lang`, increasing
 `barterd check` from 50 to 51 modules and adding `wrk barterd rows` (40
-run, 0 mismatches) and `wrk rows`; S14b2 later expanded `wrk barterd rows`
-to 64 run and `wrk rows` to 112 rows (see the S14b1 and S14b2 sections
-below).
+run, 0 mismatches) and `wrk rows`; S14b2 expanded `wrk barterd rows`
+to 64 run and `wrk rows` to 112 rows; S14b3 expanded `wrk barterd rows`
+to 126 run, `wrk rows` to 254 rows, and added three `build/wrktool` gate
+rows (see the S14b1, S14b2, and S14b3 sections below).
 
 ## The mutants of the S10 rows (S10)
 
@@ -1081,9 +1083,10 @@ form and checked. The domain has 24 law definitions, as before.
   are in `test/crypto/share.lang`: `zkShareOkRow`, `zkShareBadItRow`,
   `zkShareOnePubRow`, `zkShareThreePubRow`, and `zkCheckShareTwoRow`.
   `noir guest parity` has 4 rows (`katShareIt` is new). S14b1 later
-  increased the crypto oracle to 1112 rows, and S14b2 increased it to 1246
-  rows with scratch-arena reclamation during type checking (see the S14b1
-  and S14b2 sections below).
+  increased the crypto oracle to 1112 rows, S14b2 increased it to 1246
+  rows with scratch-arena reclamation during type checking, and S14b3
+  increased it to 1355 rows (see the S14b1, S14b2, and S14b3 sections
+  below).
 
 Fuel and arena use of the largest `langc --kit eval` rows:
 
@@ -1384,3 +1387,99 @@ Validation after the review fix:
   `ok funcs=44 exports=11 globals=1 pages=3459 max_ctrl=201`.
 - `t1.wasm` retains its D-3 size and sha256 above. `sh test/review.sh`,
   `build/fronttool`, and `build/pathtool` pass.
+
+## S14b3 OOS17 binary COT, HSS17 n-TinyOT preprocessing, and wrktool
+
+S14b3 adds 20 guest host entries to `domain/wrk.lang` (30 total) and 1784
+new lines to `domain/domain.lang` (0 deleted lines, 0 `src/front/` edits,
+0 `src/barterd/` edits): OOS17 binary COT (`wkCotInit`, `wkTnRand`,
+`wkCotR1`, `wkCotS1`, `wkCotR2`, `wkCotS2`) with D-7 pair separation,
+`F_Commit`/`F_Rand`/`Pi_Open` (`wkTnCommit`, `wkTnOpen`, `wkTnCoins`,
+`wkTnOpenOut`, `wkTnOpenChk`), the Fig. 4.16 bits check (`wkTnBitAcc`,
+`wkTnBitZ`, `wkTnBitChk`), raw AND triples (`wkTriD`, `wkTriW`, `wkTriZ`),
+and `Pi_TripleBucketing` (`wkBkDE`, `wkBkF`, `wkBkComb`) using guest-only
+`BqBox`/`BqRec` destructuring to avoid the `family_elim` `2^depth` lowering
+blowup. It adds `build/wrktool` (`test/wrktool.c`, libc and
+`src/barterd/wasm_interp.h` only; modes `cot`, `bits`, `rawtriples`,
+`prep`, `abort`), 109 new independent C oracle rows in `test/cryptotool.c`
+and `test/crypto/wrk.lang` (raising the gate pin from 1246 to 1355, with
+249 `test/crypto/wrk` rows), 142 new host rows in `test/ir/wrk-rows.txt`
+(254 total), and three `build/wrktool` gate rows (`Q-S14b-12 (a)`,
+`Q-S14b3-1 (a)` to `Q-S14b3-9 (a)`, `Q-S14b3-U6-1 (a)`).
+
+- Full sequential close gate (`make -B -j 1 build`, `make -B -j 1
+  check-clang`, `make -B -j 1 build/wrk.wasm`, `sh test/gate.sh`,
+  `sh test/review.sh`, `build/fronttool`, `build/pathtool`): `gate: 0
+  failures` (81 summary lines, 0 stderr bytes, wall 8114.4 s, peak
+  4844.3 MiB physical / 2008.1 MiB resident under the Q-S14b-10 (a) 8 GiB
+  cap for `sh test/gate.sh`; all other steps under the 4 GiB physical RSS
+  cap, peak 1629.1 MiB RSS / 4565.8 MiB physical on `d5_wrk_oracle`). Run 1
+  of the close gate caught one `#` comment line at line 227 of
+  `test/ir/wrk-rows.txt` rejected by `hostrows()` (`bad kind`); per
+  `Q-S14b3-U6-1 (a)` and `Q-S14b3-U6-2 (a)`, that line was removed and the
+  full close gate was rerun to `gate: 0 failures`.
+- Key close gate lines:
+  - `crypto oracle: 1355 rows, 0 mismatches` (up from 1246; adds 109 rows
+    in `test/crypto/wrk.lang`: 32 OOS17 COT/tag, 60 commit/open/bits/triple,
+    17 bucketing; 249 `test/crypto/wrk` rows total)
+  - `wrk barterd rows: 126 run, 0 mismatches` (up from 64)
+  - `wrk rows: 118 diff, 8 golden, 30 abi, 68 ir, 30 locals, 0 mismatches`
+    (up from 112 to 254 rows in `test/ir/wrk-rows.txt`)
+  - `wrktool prep n=3 and=15 in=6 B=9 c=9 L=4096 s=40: triples 15, bits 21, clear ok, tri_bad 0, mac_bad 0, calls 810, steps 14802893889`
+  - `wrktool prep n=3 and=159 in=21 B=6 c=6 L=4096 s=40: triples 159, bits 180, clear ok, tri_bad 0, mac_bad 0, calls 1198, steps 26926619018`
+  - `wrktool abort n=3: 6/6 rejected (COT CM OB BITS CC SAC)`
+- Offline `64/32` preprocessing benchmark (`build/wrktool prep 3 64/32`,
+  `n = 3`, `and = 24676`, `in = 288`, `B = 4`, `c = 4`, `L = 4096`,
+  `s = 40`, `m' = 394820`): PASS (`rc = 0`), `24,676` triples, `24,964`
+  bits, `clear ok`, `tri_bad 0`, `mac_bad 0`, `64,038` calls,
+  `1,233,621,225,811` (`1.234e12`) steps, wall `9297.61 s`, max RSS
+  `461.6 MiB` (`529.0 MiB` peak memory footprint).
+- Final D-checks (D-3 to D-7):
+  - D-3: `t1.wasm` stays byte-identical (3828409 bytes, sha256
+    `08deace4ba98b7f27c0cce5646294538626dafc09a63e7d8cad28dce4c0319bf`,
+    `barterd check` = `ok funcs=84 exports=5 globals=1 pages=1539 max_ctrl=79`,
+    4/4 `t1` ABI lines unchanged, guarded paths including `src/front`
+    untouched).
+  - D-4: `sh test/review.sh` passes (`review regressions: passed`),
+    `git diff --stat -- src/barterd` is 0 lines, `rg 'src/(crypto|front)'`
+    reports 0 matches in `src/barterd` and `test/wrktool.c`,
+    `build/fronttool` and `build/pathtool` pass, and `make -B -j 1
+    check-clang` exits 0 under `-Werror`.
+  - D-5: `build/cryptotool` emits 1355 rows (249 `test/crypto/wrk`
+    including 29 `bot*` and 10 `cotTagD`, 105 `test/crypto/mlkem`); all
+    249 `test/crypto/wrk` eval rows pass with 0 mismatches under the 4 GiB
+    RSS cap (`871.57 s`, `1629.1 MiB` RSS / `4565.8 MiB` physical).
+  - D-6: all 25 `Verdict` entries of `domain/wrk.lang` have status-2 reject
+    rows in `test/ir/wrk-rows.txt` (51 rows: 51/51 pass on eval, `barterd`,
+    and Node), `build/wrktool abort 3` rejects `6/6` check families
+    (`COT CM OB BITS CC SAC`), and `build/wrk.wasm` (12,765,464 bytes,
+    deterministic across two builds, sha256
+    `e761388924302568521522496444e3afa492eac4c6a3bc2ff9df66e8249642a3`,
+    `ok funcs=64 exports=31 globals=1 pages=3459 max_ctrl=201`, 30 entries,
+    33/64 helpers) passes `wasm-validate` and `build/notraptool`.
+  - D-7: all 5 `wkCot*` entries derive base-OT index `j` internally from
+    `(n, me, peer)` (`j in [128 * pc, 128 * pc + 128)`); `test/wrktool.c`
+    uses `j0 = (pc << 7) + (half << 6)` at all 3 base-OT sites; all 12
+    directed pairs at `n = 4` have disjoint `j` ranges in `[0, 2048)`;
+    `wkCotR1` lines 127 and 128 at `(0 -> 1)` and `(0 -> 2)` with identical
+    `sd`, `bt`, `w` produce distinct `u` payloads (4112 words, verified on
+    eval, `barterd`, and Node); all 10 `cotTagD` oracle rows pass.
+- U5 mutation campaign in an isolated scratch copy (4 GiB RSS cap, peak
+  2541 MiB, wall 2206 s, 0 R edits): clean control `m0` passes 7/7, and
+  9 of 9 single-line mutants are killed by value or reject-status mismatch
+  with 0 eval errors (`k1` skips `wkCotS2` check compare, `k2` drops
+  `w * R` in `cotS2Half`, `k3` drops masking rows in `cotR1`, `p1` ignores
+  `pc` in `cotR1` D-7 `j` base, `o1` skips `tnOpenChk` MAC compare, `c1`
+  skips `tnOpen` hash compare, `t1` drops `x * d` in `triW`, `b1` drops
+  `e [x]` in `bqLin` for `wkBkF`, `b2` drops `d [x']` in `bqLin` for
+  `wkBkComb`).
+
+The staged review additionally checks `wrktool` CLI count arithmetic before
+loading a module. COT rejects requests outside its 32-bit stream index
+range and counts checked rows with 64 bits. Preprocessing checks raw pool
+products, padding, MAC offsets, and stream indices before allocation.
+`build/wrkparamtool`, run by `make check`, covers eight oversized requests
+and five valid boundaries or circuit presets without loading Wasm. The
+eight rejection cases fail on the original driver; all 13 pass with the
+review fix. The full gate and guest artifact hashes above describe the
+unchanged guest code; affected host checks are rerun after this fix.

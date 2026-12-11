@@ -6102,6 +6102,1263 @@ static void bot_rows(unsigned *bad) {
   }
 }
 
+/* S14b3 U2 (D-5): independent C99 OOS17 binary COT, wkCotInit, wkTnRand, and
+   tag/D-7 pair-separation reference. */
+static uint32_t cot_words_dig_r(const uint32_t *w, size_t n) {
+  uint32_t d = 0x811c9dc5u;
+  size_t i;
+  for (i = n; i > 0u; i--)
+    d = wk_fn(d, w[i - 1u]);
+  return d;
+}
+
+static void cot_gen_seed(uint32_t s, uint32_t out[8]) {
+  uint32_t k;
+  for (k = 0u; k < 8u; k++)
+    out[k] = (s + k) * 0x9e3779b1u;
+}
+
+static void cot_expand_w(const uint32_t key[8], uint32_t tag, uint32_t ix, uint32_t out[16]) {
+  uint32_t nonce[3] = {0u, 0u, 0u};
+  nonce[0] = tag;
+  cc_block(key, ix, nonce, out);
+}
+
+static void cot_rdel(const uint32_t sd[8], uint32_t r[4]) {
+  uint32_t blk[16];
+  cot_expand_w(sd, 0x5244454cu, 0u, blk);
+  memcpy(r, blk, 4u * sizeof(uint32_t));
+}
+
+static void cot_sd_send(const uint32_t sd[8], const uint32_t sid[8], uint32_t out[8]) {
+  uint8_t sd_b[32], sid_b[32], sub_b[32];
+  uint32_t i;
+  for (i = 0u; i < 8u; i++) {
+    mk_store_le32(sd_b + 4u * i, sd[i]);
+    mk_store_le32(sid_b + 4u * i, sid[i]);
+  }
+  bot_sd_sub(sd_b, sid_b, 0x53u, sub_b);
+  for (i = 0u; i < 8u; i++)
+    out[i] = mk_load_le32(sub_b + 4u * i);
+}
+
+static void cot_gen_w512(uint32_t wseed, uint32_t s, uint32_t w[16]) {
+  uint32_t i;
+  for (i = 0u; i < 16u; i++)
+    w[i] = (wseed + i) * 0x9e3779b1u;
+  if (s == 40u) {
+    w[14] &= 0x00ffffffu;
+    w[15] = 0u;
+  } else {
+    w[12] = 0u;
+    w[13] = 0u;
+    w[14] = 0u;
+    w[15] = 0u;
+  }
+}
+
+static void cot_init_ref(const uint32_t sd[8], uint32_t out[132]) {
+  uint32_t r[4];
+  uint32_t k;
+  cot_rdel(sd, r);
+  for (k = 0u; k < 128u; k++)
+    out[k] = (r[k >> 5] >> (k & 31u)) & 1u;
+  for (k = 0u; k < 4u; k++)
+    out[128u + k] = r[k];
+}
+
+static void cot_tnrand_ref(const uint32_t sd[8], uint32_t purp, uint32_t k0,
+                           uint32_t cnt, uint32_t *out) {
+  uint32_t nb = cnt >> 9;
+  uint32_t b;
+  for (b = 0u; b < nb; b++)
+    cot_expand_w(sd, 0x54520000u | purp, (k0 >> 9) + b, out + 16u * b);
+}
+
+/* Independent C99 OOS17 L=512 reference (1 block per column). */
+static void cot_r1_512(const uint32_t sd_r[8], const uint32_t sid[8],
+                       uint32_t n, uint32_t me, uint32_t peer, uint32_t bt,
+                       uint32_t s, const uint32_t w_in[16],
+                       uint32_t u_out[2048], uint32_t t_out[2048],
+                       uint32_t w_full[16], uint32_t segs_out[4119]) {
+  uint32_t pc = me * n + peer;
+  uint32_t j0 = pc << 7;
+  uint32_t mr[16], sd_s[8], t0_col[128][16];
+  uint32_t col, i, g, q, c, r;
+  cot_expand_w(sd_r, 0x4d520000u | (pc << 8), bt, mr);
+  memcpy(w_full, w_in, 16u * sizeof(uint32_t));
+  if (s == 40u) {
+    w_full[14] |= (mr[0] & 0xffu) << 24;
+    w_full[15] = (mr[0] >> 8) | ((mr[1] & 0xffu) << 24);
+  } else {
+    w_full[12] = mr[0];
+    w_full[13] = mr[1];
+    w_full[14] = mr[2];
+    w_full[15] = mr[3];
+  }
+  cot_sd_send(sd_r, sid, sd_s);
+  for (col = 0u; col < 128u; col++) {
+    uint32_t ms[16], c0[16], c1[16];
+    cot_expand_w(sd_s, 0x424f544du, j0 + col, ms);
+    cot_expand_w(ms, 0x4f4f5343u, bt, c0);
+    cot_expand_w(ms + 8u, 0x4f4f5343u, bt, c1);
+    for (i = 0u; i < 16u; i++) {
+      t0_col[col][i] = c0[i];
+      u_out[col * 16u + i] = c0[i] ^ c1[i] ^ w_full[i];
+    }
+  }
+  for (g = 0u; g < 16u; g++) {
+    for (q = 0u; q < 4u; q++) {
+      uint32_t mat_in[32], mat_out[32];
+      for (c = 0u; c < 32u; c++)
+        mat_in[c] = t0_col[32u * q + c][g];
+      wk_transpose(mat_in, mat_out);
+      for (r = 0u; r < 32u; r++)
+        t_out[4u * (32u * g + r) + q] = mat_out[r];
+    }
+  }
+  segs_out[0] = 2u;
+  segs_out[1] = peer;
+  segs_out[2] = 1u;
+  segs_out[3] = 2048u;
+  segs_out[4] = 0xfffffffeu;
+  segs_out[5] = 2u;
+  segs_out[6] = 2064u;
+  memcpy(segs_out + 7u, u_out, 2048u * sizeof(uint32_t));
+  memcpy(segs_out + 2055u, t_out, 2048u * sizeof(uint32_t));
+  memcpy(segs_out + 4103u, w_full, 16u * sizeof(uint32_t));
+}
+
+static void cot_s1_512(const uint32_t sd_s_party[8], const uint32_t m_in[128][8],
+                       uint32_t n, uint32_t me, uint32_t peer, uint32_t bt,
+                       const uint32_t u_in[2048], uint32_t chs_out[8],
+                       uint32_t q_out[2048], uint32_t segs_out[2063]) {
+  uint32_t pc = peer * n + me;
+  uint32_t r_me[4], ch_blk[16], q_col[128][16];
+  uint32_t col, i, g, q, c, r;
+  cot_rdel(sd_s_party, r_me);
+  cot_expand_w(sd_s_party, 0x4f4b0000u | (pc << 8), bt, ch_blk);
+  memcpy(chs_out, ch_blk, 8u * sizeof(uint32_t));
+  for (col = 0u; col < 128u; col++) {
+    uint32_t b_col = (r_me[col >> 5] >> (col & 31u)) & 1u;
+    uint32_t mask = 0u - b_col;
+    uint32_t t[16];
+    cot_expand_w(m_in[col], 0x4f4f5343u, bt, t);
+    for (i = 0u; i < 16u; i++)
+      q_col[col][i] = (mask & u_in[col * 16u + i]) ^ t[i];
+  }
+  for (g = 0u; g < 16u; g++) {
+    for (q = 0u; q < 4u; q++) {
+      uint32_t mat_in[32], mat_out[32];
+      for (c = 0u; c < 32u; c++)
+        mat_in[c] = q_col[32u * q + c][g];
+      wk_transpose(mat_in, mat_out);
+      for (r = 0u; r < 32u; r++)
+        q_out[4u * (32u * g + r) + q] = mat_out[r];
+    }
+  }
+  segs_out[0] = 2u;
+  segs_out[1] = peer;
+  segs_out[2] = 3u;
+  segs_out[3] = 8u;
+  segs_out[4] = 0xfffffffeu;
+  segs_out[5] = 4u;
+  segs_out[6] = 2048u;
+  memcpy(segs_out + 7u, chs_out, 8u * sizeof(uint32_t));
+  memcpy(segs_out + 15u, q_out, 2048u * sizeof(uint32_t));
+}
+
+static void cot_r2_512(uint32_t peer, uint32_t s, const uint32_t chs[8],
+                       const uint32_t t_rows[2048], const uint32_t w_full[16],
+                       uint32_t *ck_out, uint32_t *segs_out) {
+  uint32_t m = 512u - s;
+  uint32_t l, i, q;
+  for (l = 0u; l < s; l++) {
+    uint32_t x[16];
+    uint32_t acc[4] = {0u, 0u, 0u, 0u};
+    uint32_t aw = 0u;
+    cot_expand_w(chs, 0x4f4b5856u, l, x);
+    for (i = 0u; i < m; i++) {
+      if ((x[i >> 5] >> (i & 31u)) & 1u) {
+        for (q = 0u; q < 4u; q++)
+          acc[q] ^= t_rows[4u * i + q];
+        aw ^= (w_full[i >> 5] >> (i & 31u)) & 1u;
+      }
+    }
+    for (q = 0u; q < 4u; q++)
+      acc[q] ^= t_rows[4u * (m + l) + q];
+    aw ^= (w_full[(m + l) >> 5] >> ((m + l) & 31u)) & 1u;
+    for (q = 0u; q < 4u; q++)
+      ck_out[5u * l + q] = acc[q];
+    ck_out[5u * l + 4u] = aw;
+  }
+  segs_out[0] = 1u;
+  segs_out[1] = peer;
+  segs_out[2] = 5u;
+  segs_out[3] = 5u * s;
+  memcpy(segs_out + 4u, ck_out, (5u * s) * sizeof(uint32_t));
+}
+
+static int cot_s2_512(const uint32_t sd_s_party[8], uint32_t s,
+                      const uint32_t chs[8], const uint32_t q_rows[2048],
+                      const uint32_t *ck) {
+  uint32_t m = 512u - s;
+  uint32_t r_me[4];
+  uint32_t l, i, q;
+  cot_rdel(sd_s_party, r_me);
+  for (l = 0u; l < s; l++) {
+    uint32_t x[16];
+    uint32_t acc[4] = {0u, 0u, 0u, 0u};
+    uint32_t wl = ck[5u * l + 4u];
+    uint32_t mask;
+    if (wl >= 2u)
+      return 0;
+    mask = 0u - wl;
+    cot_expand_w(chs, 0x4f4b5856u, l, x);
+    for (i = 0u; i < m; i++) {
+      if ((x[i >> 5] >> (i & 31u)) & 1u) {
+        for (q = 0u; q < 4u; q++)
+          acc[q] ^= q_rows[4u * i + q];
+      }
+    }
+    for (q = 0u; q < 4u; q++)
+      acc[q] ^= q_rows[4u * (m + l) + q];
+    for (q = 0u; q < 4u; q++) {
+      if ((ck[5u * l + q] ^ acc[q]) != (mask & r_me[q]))
+        return 0;
+    }
+  }
+  return 1;
+}
+
+static void cot_make_m128(const uint32_t sd_r[8], const uint32_t sd_s_party[8],
+                          const uint32_t sid[8], uint32_t n, uint32_t a,
+                          uint32_t b, uint32_t m_out[128][8]) {
+  uint32_t pc = a * n + b;
+  uint32_t j0 = pc << 7;
+  uint32_t sd_s[8], r_b[4];
+  uint32_t col;
+  cot_sd_send(sd_r, sid, sd_s);
+  cot_rdel(sd_s_party, r_b);
+  for (col = 0u; col < 128u; col++) {
+    uint32_t ms[16];
+    uint32_t bit = (r_b[col >> 5] >> (col & 31u)) & 1u;
+    cot_expand_w(sd_s, 0x424f544du, j0 + col, ms);
+    memcpy(m_out[col], bit ? (ms + 8u) : ms, 8u * sizeof(uint32_t));
+  }
+}
+
+static void cot_self_checks(unsigned *bad) {
+  static const uint32_t TAGS[10] = {
+    0x5244454cu, /* RDEL */
+    0x4f4f5343u, /* OOSC */
+    0x4f4b0100u, /* OK | pc=1 */
+    0x4f4b5856u, /* OKXV */
+    0x4d520100u, /* MR | pc=1 */
+    0x54520001u, /* TR | purpose=1 */
+    0x434d0000u, /* CM */
+    0x43480001u, /* CH | kind=1 */
+    0x46524e44u, /* FRND */
+    0x48540001u  /* HT | pc=1 */
+  };
+  uint32_t sd0[8], sd1[8], sid[8], blks[10][16];
+  uint8_t seen_j[2048];
+  uint32_t i, k, a, b, s_idx;
+  cot_gen_seed(10u, sd0);
+  cot_gen_seed(20u, sd1);
+  cot_gen_seed(1u, sid);
+  /* Tag distinctness: numerically and under ChaCha20 on same (sd, ix). */
+  for (i = 0u; i < 10u; i++) {
+    cot_expand_w(sd0, TAGS[i], 0u, blks[i]);
+    for (k = 0u; k < i; k++) {
+      if (TAGS[i] == TAGS[k] || memcmp(blks[i], blks[k], sizeof blks[i]) == 0)
+        (*bad)++;
+    }
+  }
+  /* D-7 j-range disjointness across all 12 directed pairs at n = 4. */
+  memset(seen_j, 0, sizeof seen_j);
+  for (a = 0u; a < 4u; a++) {
+    for (b = 0u; b < 4u; b++) {
+      uint32_t pc, j0, col;
+      if (a == b)
+        continue;
+      pc = a * 4u + b;
+      j0 = pc << 7;
+      for (col = 0u; col < 128u; col++) {
+        uint32_t j = j0 + col;
+        if (j >= 2048u || seen_j[j] != 0u)
+          (*bad)++;
+        else
+          seen_j[j] = 1u;
+      }
+    }
+  }
+  /* Full OOS17 L=512 self-check for s=40 and s=128 (correlation + fault reject + pair sep). */
+  for (s_idx = 0u; s_idx < 2u; s_idx++) {
+    uint32_t s = s_idx == 0u ? 40u : 128u;
+    uint32_t w_in[16], w_full[16], u1[2048], t1[2048], seg_r1[4119];
+    uint32_t u2[2048], t2[2048], w_full2[16], seg_r1_b[4119];
+    uint32_t m_in[128][8], chs[8], q1[2048], seg_s1[2063];
+    uint32_t ck[640], seg_r2[644], r_b[4];
+    uint32_t row_i, q;
+    cot_gen_w512(7u, s, w_in);
+    cot_r1_512(sd0, sid, 3u, 0u, 1u, 0u, s, w_in, u1, t1, w_full, seg_r1);
+    cot_r1_512(sd0, sid, 3u, 0u, 2u, 0u, s, w_in, u2, t2, w_full2, seg_r1_b);
+    if (memcmp(u1, u2, sizeof u1) == 0)
+      (*bad)++;
+    cot_make_m128(sd0, sd1, sid, 3u, 0u, 1u, m_in);
+    cot_s1_512(sd1, m_in, 3u, 1u, 0u, 0u, u1, chs, q1, seg_s1);
+    cot_rdel(sd1, r_b);
+    for (row_i = 0u; row_i < 512u; row_i++) {
+      uint32_t wi = (w_full[row_i >> 5] >> (row_i & 31u)) & 1u;
+      uint32_t mask = 0u - wi;
+      for (q = 0u; q < 4u; q++) {
+        if (q1[4u * row_i + q] != (t1[4u * row_i + q] ^ (mask & r_b[q])))
+          (*bad)++;
+      }
+    }
+    cot_r2_512(1u, s, chs, t1, w_full, ck, seg_r2);
+    if (!cot_s2_512(sd1, s, chs, q1, ck))
+      (*bad)++;
+    /* Flip 1 bit in t^(0) -> must reject. */
+    ck[0] ^= 1u;
+    if (cot_s2_512(sd1, s, chs, q1, ck))
+      (*bad)++;
+    ck[0] ^= 1u;
+    /* Flip 1 bit in w^(0) -> must reject. */
+    ck[4] ^= 1u;
+    if (cot_s2_512(sd1, s, chs, q1, ck))
+      (*bad)++;
+    ck[4] ^= 1u;
+    /* Flip 1 bit in u in a column where b_col == 1 -> S1 + S2 must reject. */
+    {
+      uint32_t fcol = 0u;
+      while (fcol < 128u && (((r_b[fcol >> 5] >> (fcol & 31u)) & 1u) == 0u))
+        fcol++;
+      if (fcol == 128u) {
+        (*bad)++;
+      } else {
+        uint32_t m_row = 512u - s;
+        u1[fcol * 16u + (m_row >> 5)] ^= (1u << (m_row & 31u));
+        cot_s1_512(sd1, m_in, 3u, 1u, 0u, 0u, u1, chs, q1, seg_s1);
+        cot_r2_512(1u, s, chs, t1, w_full, ck, seg_r2);
+        if (cot_s2_512(sd1, s, chs, q1, ck))
+          (*bad)++;
+      }
+    }
+  }
+}
+
+static void cot_rows(unsigned *bad) {
+  static const uint32_t TAG_CASES[10][3] = {
+    {10u, 0x5244454cu, 0u},
+    {10u, 0x4f4f5343u, 0u},
+    {10u, 0x4f4b0100u, 0u},
+    {10u, 0x4f4b5856u, 0u},
+    {10u, 0x4d520100u, 0u},
+    {10u, 0x54520001u, 0u},
+    {10u, 0x434d0000u, 0u},
+    {10u, 0x43480001u, 0u},
+    {10u, 0x46524e44u, 0u},
+    {10u, 0x48540001u, 0u}
+  };
+  static const uint32_t INIT_CASES[3][3] = {
+    {10u, 2u, 0u},
+    {20u, 3u, 1u},
+    {30u, 4u, 3u}
+  };
+  static const uint32_t RAND_CASES[3][4] = {
+    {10u, 1u, 0u, 512u},
+    {20u, 2u, 512u, 1024u},
+    {30u, 3u, 4096u, 512u}
+  };
+  static const uint32_t R1_CASES[4][8] = {
+    {10u, 1u, 3u, 0u, 1u, 0u, 40u, 7u},
+    {10u, 1u, 3u, 0u, 2u, 0u, 40u, 7u},
+    {20u, 2u, 3u, 1u, 2u, 3u, 128u, 13u},
+    {30u, 3u, 4u, 3u, 0u, 1u, 40u, 29u}
+  };
+  static const uint32_t BATCH_CASES[2][9] = {
+    {10u, 20u, 1u, 3u, 0u, 1u, 0u, 40u, 7u},
+    {20u, 30u, 2u, 3u, 1u, 2u, 3u, 128u, 13u}
+  };
+  uint32_t k;
+  cot_self_checks(bad);
+  /* 10 tag distinctness rows. */
+  for (k = 0u; k < 10u; k++) {
+    uint32_t sd[8], blk[16];
+    cot_gen_seed(TAG_CASES[k][0], sd);
+    cot_expand_w(sd, TAG_CASES[k][1], TAG_CASES[k][2], blk);
+    wk_put_row("cotTagD", TAG_CASES[k], 3u, cot_words_dig_r(blk, 16u));
+  }
+  /* 3 wkCotInit accept rows + 1 reject row. */
+  for (k = 0u; k < 3u; k++) {
+    uint32_t sd[8], out[132];
+    cot_gen_seed(INIT_CASES[k][0], sd);
+    cot_init_ref(sd, out);
+    wk_put_row("cotInitD", INIT_CASES[k], 3u, cot_words_dig_r(out, 132u));
+  }
+  {
+    uint32_t bad_init[3] = {10u, 3u, 3u};
+    wk_put_row("cotInitD", bad_init, 3u, 0xdeadbeefu);
+  }
+  /* 3 wkTnRand accept rows + 1 reject row. */
+  for (k = 0u; k < 3u; k++) {
+    uint32_t sd[8], out[32];
+    uint32_t nw = RAND_CASES[k][3] >> 5;
+    cot_gen_seed(RAND_CASES[k][0], sd);
+    cot_tnrand_ref(sd, RAND_CASES[k][1], RAND_CASES[k][2], RAND_CASES[k][3], out);
+    wk_put_row("cotTnRandD", RAND_CASES[k], 4u, cot_words_dig_r(out, nw));
+  }
+  {
+    uint32_t bad_rand[4] = {10u, 1u, 32u, 512u};
+    wk_put_row("cotTnRandD", bad_rand, 4u, 0xdeadbeefu);
+  }
+  /* 4 wkCotR1 accept rows (incl. pair separation 0->1 vs 0->2) + 2 mask-bit reject rows. */
+  for (k = 0u; k < 4u; k++) {
+    uint32_t sd_r[8], sid[8], w_in[16], w_full[16], u[2048], t[2048], segs[4119];
+    cot_gen_seed(R1_CASES[k][0], sd_r);
+    cot_gen_seed(R1_CASES[k][1], sid);
+    cot_gen_w512(R1_CASES[k][7], R1_CASES[k][6], w_in);
+    cot_r1_512(sd_r, sid, R1_CASES[k][2], R1_CASES[k][3], R1_CASES[k][4],
+               R1_CASES[k][5], R1_CASES[k][6], w_in, u, t, w_full, segs);
+    wk_put_row("cotR1D", R1_CASES[k], 8u, cot_words_dig_r(segs, 4119u));
+  }
+  {
+    uint32_t bad40[8] = {10u, 1u, 3u, 0u, 1u, 0u, 40u, 7u};
+    uint32_t bad128[8] = {20u, 2u, 3u, 1u, 2u, 3u, 128u, 13u};
+    wk_put_row("cotR1MaskRejD", bad40, 8u, 0xdeadbeefu);
+    wk_put_row("cotR1MaskRejD", bad128, 8u, 0xdeadbeefu);
+  }
+  /* 2 full OOS17 batches (s=40 and s=128): S1, R2, S2 accept, S2 bad-CK reject. */
+  for (k = 0u; k < 2u; k++) {
+    uint32_t sd_r[8], sd_s[8], sid[8], w_in[16], w_full[16];
+    uint32_t u[2048], t[2048], seg_r1[4119];
+    uint32_t m_in[128][8], chs[8], q[2048], seg_s1[2063];
+    uint32_t ck[640], seg_r2[644];
+    uint32_t n = BATCH_CASES[k][3], a = BATCH_CASES[k][4], b = BATCH_CASES[k][5];
+    uint32_t bt = BATCH_CASES[k][6], s = BATCH_CASES[k][7], ws = BATCH_CASES[k][8];
+    uint32_t m_val = 512u - s;
+    cot_gen_seed(BATCH_CASES[k][0], sd_r);
+    cot_gen_seed(BATCH_CASES[k][1], sd_s);
+    cot_gen_seed(BATCH_CASES[k][2], sid);
+    cot_gen_w512(ws, s, w_in);
+    cot_r1_512(sd_r, sid, n, a, b, bt, s, w_in, u, t, w_full, seg_r1);
+    cot_make_m128(sd_r, sd_s, sid, n, a, b, m_in);
+    cot_s1_512(sd_s, m_in, n, b, a, bt, u, chs, q, seg_s1);
+    cot_r2_512(b, s, chs, t, w_full, ck, seg_r2);
+    if (!cot_s2_512(sd_s, s, chs, q, ck))
+      (*bad)++;
+    wk_put_row("cotS1D", BATCH_CASES[k], 9u, cot_words_dig_r(seg_s1, 2063u));
+    wk_put_row("cotR2D", BATCH_CASES[k], 9u, cot_words_dig_r(seg_r2, 4u + 5u * s));
+    wk_put_row("cotS2D", BATCH_CASES[k], 9u, cot_words_dig_r(&m_val, 1u));
+    wk_put_row("cotS2RejD", BATCH_CASES[k], 9u, 0xdeadbeefu);
+  }
+}
+
+/* S14b3 U3 (D-5): independent C99 references for F_Commit/Open and F_Rand. */
+static void tn_kc_words(const uint32_t *w, size_t nw, uint32_t out[8]) {
+  uint8_t msg[512];
+  unsigned char d[32];
+  size_t i;
+  for (i = 0u; i < nw; i++)
+    mk_store_le32(msg + 4u * i, w[i]);
+  keccak256(msg, 4u * nw, d);
+  for (i = 0u; i < 8u; i++)
+    out[i] = mk_load_le32(d + 4u * i);
+}
+
+static void tn_commit_ref(const uint32_t sd[8], uint32_t me, uint32_t ctr,
+                          const uint32_t *v, uint32_t k, uint32_t *out) {
+  uint32_t blk[16], msg[73], c[8], i;
+  cot_expand_w(sd, 0x434d0000u, ctr, blk);
+  for (i = 0u; i < k; i++)
+    msg[i] = v[i];
+  msg[k] = me;
+  for (i = 0u; i < 8u; i++)
+    msg[k + 1u + i] = blk[i];
+  tn_kc_words(msg, (size_t)k + 9u, c);
+  out[0] = 2u;
+  out[1] = 0xffffffffu;
+  out[2] = 6u;
+  out[3] = 8u;
+  out[4] = 0xfffffffeu;
+  out[5] = 7u;
+  out[6] = k + 8u;
+  for (i = 0u; i < 8u; i++)
+    out[7u + i] = c[i];
+  for (i = 0u; i < k; i++)
+    out[15u + i] = v[i];
+  for (i = 0u; i < 8u; i++)
+    out[15u + k + i] = blk[i];
+}
+
+static void tn_rows(unsigned *bad) {
+  static const uint32_t KC_NWS[7] = {1u, 33u, 34u, 35u, 64u, 68u, 73u};
+  static const uint32_t CM_CASES[5][6] = {
+    {10u, 3u, 0u, 0u, 1u, 0x100u},
+    {11u, 3u, 1u, 1u, 25u, 0x200u},
+    {12u, 3u, 2u, 2u, 26u, 0x300u},
+    {13u, 4u, 3u, 5u, 56u, 0x400u},
+    {14u, 2u, 1u, 9u, 64u, 0x500u}
+  };
+  static const uint32_t OPEN_CASES[5][7] = {
+    {10u, 3u, 0u, 0u, 1u, 0x100u, 0u},
+    {12u, 3u, 2u, 2u, 26u, 0x300u, 0u},
+    {14u, 2u, 1u, 9u, 64u, 0x500u, 0u},
+    {10u, 3u, 0u, 0u, 1u, 0x100u, 1u},
+    {14u, 2u, 1u, 9u, 64u, 0x500u, 0x80000000u}
+  };
+  static const uint32_t COINS_ACC[3][4] = {
+    {21u, 1u, 0u, 16u},
+    {22u, 2u, 16u, 32u},
+    {23u, 3u, 48u, 64u}
+  };
+  static const uint32_t COINS_REJ[4][4] = {
+    {21u, 0u, 0u, 16u},
+    {21u, 4u, 0u, 16u},
+    {21u, 1u, 0u, 1040u},
+    {21u, 1u, 8u, 16u}
+  };
+  uint32_t k;
+  (void)bad;
+  /* 7 tnKc rows across Keccak rate-34-Word and walk-64-Word boundaries. */
+  for (k = 0u; k < 7u; k++) {
+    uint32_t nw = KC_NWS[k], b = 0x11110000u + k * 0x100u;
+    uint32_t k1 = nw <= 64u ? nw : 64u, k2 = nw - k1;
+    uint32_t w[128], d[8], args[3], i;
+    for (i = 0u; i < nw; i++)
+      w[i] = b + i;
+    tn_kc_words(w, nw, d);
+    args[0] = b;
+    args[1] = k1;
+    args[2] = k2;
+    wk_put_row("tnKcD", args, 3u, cot_words_dig_r(d, 8u));
+  }
+  /* 5 tnCommit accept rows + 2 reject rows (k=65, n=5). */
+  for (k = 0u; k < 5u; k++) {
+    uint32_t sd[8], v[64], out[87], i;
+    uint32_t kv = CM_CASES[k][4], bv = CM_CASES[k][5];
+    cot_gen_seed(CM_CASES[k][0], sd);
+    for (i = 0u; i < kv; i++)
+      v[i] = bv + i;
+    tn_commit_ref(sd, CM_CASES[k][2], CM_CASES[k][3], v, kv, out);
+    wk_put_row("tnCommitD", CM_CASES[k], 6u, cot_words_dig_r(out, (size_t)kv + 23u));
+  }
+  {
+    uint32_t bad_k[6] = {10u, 3u, 0u, 0u, 65u, 0x100u};
+    uint32_t bad_n[6] = {10u, 5u, 0u, 0u, 1u, 0x100u};
+    wk_put_row("tnCommitD", bad_k, 6u, 0xdeadbeefu);
+    wk_put_row("tnCommitD", bad_n, 6u, 0xdeadbeefu);
+  }
+  /* 3 tnOpen round-trip accept rows + 2 bad-hash reject rows (kills U5 c1). */
+  for (k = 0u; k < 5u; k++) {
+    uint32_t v[64], i;
+    uint32_t kv = OPEN_CASES[k][4], bv = OPEN_CASES[k][5], badf = OPEN_CASES[k][6];
+    for (i = 0u; i < kv; i++)
+      v[i] = bv + i;
+    wk_put_row("tnOpenRtD", OPEN_CASES[k], 7u, badf == 0u ? cot_words_dig_r(v, kv) : 0xdeadbeefu);
+  }
+  /* 3 tnCoins accept rows + 4 reject rows (kind 0/4, cnt 1040, k0 8). */
+  for (k = 0u; k < 3u; k++) {
+    uint32_t sd[8], out[64], j;
+    uint32_t kind = COINS_ACC[k][1], k0 = COINS_ACC[k][2], cnt = COINS_ACC[k][3];
+    cot_gen_seed(COINS_ACC[k][0], sd);
+    for (j = 0u; j < (cnt >> 4); j++)
+      cot_expand_w(sd, 0x43480000u | kind, (k0 >> 4) + j, out + 16u * j);
+    wk_put_row("tnCoinsD", COINS_ACC[k], 4u, cot_words_dig_r(out, cnt));
+  }
+  for (k = 0u; k < 4u; k++)
+    wk_put_row("tnCoinsD", COINS_REJ[k], 4u, 0xdeadbeefu);
+}
+
+/* S14b3 U3 items 4-11 (D-5): independent C99 references + self-checks for
+   Pi_Open, Fig. 4.16 bits check, H_g, and raw AND triples. */
+static void tn_tk(uint32_t tag, uint32_t idx, uint32_t out[4]) {
+  uint32_t sd[8], blk[16];
+  cot_gen_seed(tag, sd);
+  cot_expand_w(sd, 0x544b0000u, idx, blk);
+  memcpy(out, blk, 4u * sizeof(uint32_t));
+}
+
+static void tn_gen_k32(uint32_t tag, uint32_t out[128]) {
+  uint32_t i;
+  for (i = 0u; i < 32u; i++)
+    tn_tk(tag, i, out + 4u * i);
+}
+
+static void tn_gen_m32(uint32_t tag, uint32_t bw, const uint32_t r_peer[4], uint32_t out[128]) {
+  uint32_t i, j;
+  for (i = 0u; i < 32u; i++) {
+    uint32_t k[4], mask = 0u - ((bw >> i) & 1u);
+    tn_tk(tag, i, k);
+    for (j = 0u; j < 4u; j++)
+      out[4u * i + j] = k[j] ^ (mask & r_peer[j]);
+  }
+}
+
+static uint32_t tn_hg_ref(const uint32_t b[4], uint32_t g, uint32_t pc) {
+  uint32_t args[10], out[4];
+  memcpy(args, b, 4u * sizeof(uint32_t));
+  memset(args + 4, 0, 4u * sizeof(uint32_t));
+  args[8] = g;
+  args[9] = 0x48540000u | pc;
+  wk_hash(args, out);
+  return out[0] & 1u;
+}
+
+static void tn_pow_x(uint32_t h, uint32_t out[4]) {
+  memset(out, 0, 4u * sizeof(uint32_t));
+  out[h >> 5] = 1u << (h & 31u);
+}
+
+static void tn_bit_acc_ref(uint32_t n, uint32_t me, uint32_t k0, uint32_t cnt, uint32_t is_mask,
+                           const uint32_t ch_sd[8], const uint32_t r_all[3][4], uint32_t *acc) {
+  uint32_t peers[2], np = n - 1u, tag_b = is_mask ? 300u : 200u, i, p, j;
+  peers[0] = (me == 0u) ? 1u : 0u;
+  peers[1] = (me > 1u) ? 1u : 2u;
+  for (i = 0u; i < cnt; i++) {
+    uint32_t idx = k0 + i, chi[4], blk[16];
+    uint32_t x = (((tag_b + me + idx) * 0x9e3779b1u) >> 17) & 1u;
+    if (is_mask) {
+      tn_pow_x(idx, chi);
+    } else {
+      cot_expand_w(ch_sd, 0x43480001u, idx >> 2, blk);
+      memcpy(chi, blk + 4u * (idx & 3u), 4u * sizeof(uint32_t));
+    }
+    if (x)
+      for (j = 0u; j < 4u; j++)
+        acc[j] ^= chi[j];
+    for (p = 0u; p < np; p++) {
+      uint32_t kp[4], mp[4], km[4], prod[4];
+      uint32_t pj = peers[p];
+      tn_tk(tag_b + me * 4u + pj, idx, kp);
+      for (j = 0u; j < 4u; j++)
+        mp[j] = kp[j] ^ ((0u - x) & r_all[pj][j]);
+      tn_tk(tag_b + pj * 4u + me, idx, km);
+      wk_gf_mul(chi, mp, prod);
+      for (j = 0u; j < 4u; j++)
+        acc[4u + 8u * p + j] ^= prod[j];
+      wk_gf_mul(chi, km, prod);
+      for (j = 0u; j < 4u; j++)
+        acc[8u + 8u * p + j] ^= prod[j];
+    }
+  }
+}
+
+static void tn_bit_z_ref(const uint32_t sd_me[8], uint32_t n, uint32_t me, uint32_t ctr,
+                         const uint32_t c_tot[4], const uint32_t *acc, uint32_t *v_out, uint32_t *seg_out) {
+  uint32_t r_me[4], diff[4], prod[4], z_me[4], i, j;
+  uint32_t np = n - 1u;
+  cot_rdel(sd_me, r_me);
+  for (j = 0u; j < 4u; j++) {
+    diff[j] = c_tot[j] ^ acc[j];
+    z_me[j] = 0u;
+    for (i = 0u; i < np; i++)
+      z_me[j] ^= acc[8u + 8u * i + j];
+  }
+  wk_gf_mul(diff, r_me, prod);
+  for (j = 0u; j < 4u; j++)
+    z_me[j] ^= prod[j];
+  memcpy(v_out, acc, 4u * sizeof(uint32_t));
+  for (i = 0u; i < n; i++) {
+    if (i == me) {
+      memcpy(v_out + 4u * (1u + i), z_me, 4u * sizeof(uint32_t));
+    } else {
+      uint32_t sl = (i < me) ? i : (i - 1u);
+      memcpy(v_out + 4u * (1u + i), acc + 4u + 8u * sl, 4u * sizeof(uint32_t));
+    }
+  }
+  tn_commit_ref(sd_me, me, ctr, v_out, 4u * (n + 1u), seg_out);
+}
+
+static int tn_bit_chk_ref(const uint32_t sd_me[8], uint32_t n, uint32_t me,
+                          const uint32_t opened[3][16], const uint32_t *acc_me) {
+  uint32_t r_me[4], i, j, w;
+  cot_rdel(sd_me, r_me);
+  for (j = 0u; j < n; j++) {
+    for (w = 0u; w < 4u; w++) {
+      uint32_t s = 0u;
+      for (i = 0u; i < n; i++)
+        s ^= opened[i][4u * (1u + j) + w];
+      if (s != 0u)
+        return 0;
+    }
+  }
+  for (j = 0u; j < n; j++) {
+    uint32_t sl, prod[4];
+    if (j == me)
+      continue;
+    sl = (j < me) ? j : (j - 1u);
+    wk_gf_mul(opened[j], r_me, prod);
+    for (w = 0u; w < 4u; w++) {
+      if (opened[j][4u * (1u + me) + w] != (acc_me[8u + 8u * sl + w] ^ prod[w]))
+        return 0;
+    }
+  }
+  return 1;
+}
+
+static void tn_tri_d_ref(const uint32_t sd_me[8], uint32_t n, uint32_t me, uint32_t peer,
+                         uint32_t g0, const uint32_t k_in[128], uint32_t yw,
+                         uint32_t *d_out, uint32_t *u_out, uint32_t seg[9]) {
+  uint32_t r_me[4], pc = peer * n + me, u = 0u, d = 0u, bi;
+  cot_rdel(sd_me, r_me);
+  for (bi = 0u; bi < 32u; bi++) {
+    uint32_t kr[4], j, ub, vb, yb = (yw >> bi) & 1u;
+    ub = tn_hg_ref(k_in + 4u * bi, g0 + bi, pc);
+    for (j = 0u; j < 4u; j++)
+      kr[j] = k_in[4u * bi + j] ^ r_me[j];
+    vb = tn_hg_ref(kr, g0 + bi, pc);
+    u |= ub << bi;
+    d |= (ub ^ vb ^ yb) << bi;
+  }
+  *d_out = d;
+  *u_out = u;
+  seg[0] = 2u;
+  seg[1] = peer;
+  seg[2] = 9u;
+  seg[3] = 1u;
+  seg[4] = 0xfffffffeu;
+  seg[5] = 10u;
+  seg[6] = 1u;
+  seg[7] = d;
+  seg[8] = u;
+}
+
+static void tn_tri_w_ref(uint32_t n, uint32_t me, uint32_t peer, uint32_t g0,
+                         const uint32_t m_in[128], uint32_t xw, uint32_t dw,
+                         uint32_t *w_out, uint32_t seg[5]) {
+  uint32_t pc = me * n + peer, h = 0u, bi;
+  for (bi = 0u; bi < 32u; bi++)
+    h |= tn_hg_ref(m_in + 4u * bi, g0 + bi, pc) << bi;
+  *w_out = h ^ (xw & dw);
+  seg[0] = 1u;
+  seg[1] = 0xfffffffeu;
+  seg[2] = 11u;
+  seg[3] = 1u;
+  seg[4] = *w_out;
+}
+
+static void tn_self_checks(unsigned *bad) {
+  uint32_t sds[3][8], rs[3][4], ch_sd[8], acc[3][20], c_tot[4], opened[3][16], seg[64];
+  uint32_t p, j, w;
+  cot_gen_seed(10u, sds[0]);
+  cot_gen_seed(20u, sds[1]);
+  cot_gen_seed(30u, sds[2]);
+  cot_gen_seed(77u, ch_sd);
+  for (p = 0u; p < 3u; p++)
+    cot_rdel(sds[p], rs[p]);
+  /* Fig. 4.16 check on 4 bits + 128 mask bits across all 3 parties. */
+  memset(acc, 0, sizeof acc);
+  memset(c_tot, 0, sizeof c_tot);
+  for (p = 0u; p < 3u; p++) {
+    tn_bit_acc_ref(3u, p, 0u, 4u, 0u, ch_sd, rs, acc[p]);
+    tn_bit_acc_ref(3u, p, 0u, 128u, 1u, ch_sd, rs, acc[p]);
+    for (w = 0u; w < 4u; w++)
+      c_tot[w] ^= acc[p][w];
+  }
+  for (p = 0u; p < 3u; p++)
+    tn_bit_z_ref(sds[p], 3u, p, p + 1u, c_tot, acc[p], opened[p], seg);
+  for (p = 0u; p < 3u; p++) {
+    if (!tn_bit_chk_ref(sds[p], 3u, p, opened, acc[p]))
+      (*bad)++;
+  }
+  /* Verify C*R_i (wrong formula) would fail nonzero sum. */
+  {
+    uint32_t bad_z[3][16], prod[4];
+    memcpy(bad_z, opened, sizeof bad_z);
+    for (p = 0u; p < 3u; p++) {
+      wk_gf_mul(acc[p], rs[p], prod);
+      for (w = 0u; w < 4u; w++)
+        bad_z[p][4u * (1u + p) + w] ^= prod[w];
+    }
+    if (tn_bit_chk_ref(sds[0], 3u, 0u, bad_z, acc[0]))
+      (*bad)++;
+  }
+  /* Verify balanced tamper (zero sum, bad MAC) fails. */
+  {
+    uint32_t bad_mac[3][16];
+    memcpy(bad_mac, opened, sizeof bad_mac);
+    bad_mac[0][4] ^= 1u;
+    bad_mac[1][4] ^= 1u;
+    if (tn_bit_chk_ref(sds[0], 3u, 0u, bad_mac, acc[0]))
+      (*bad)++;
+  }
+  /* Raw AND triple self-check: XOR z^i == (XOR x^i) AND (XOR y^i). */
+  {
+    uint32_t xs[3], ys[3], zs[3], u[3][3], d[3][3], wv[3][3];
+    for (p = 0u; p < 3u; p++) {
+      xs[p] = (50u + p) * 0x9e3779b1u;
+      ys[p] = (60u + p) * 0x9e3779b1u;
+    }
+    for (p = 0u; p < 3u; p++) {
+      for (j = 0u; j < 3u; j++) {
+        uint32_t k_in[128], m_in[128], sd9[9], sw5[5];
+        if (p == j)
+          continue;
+        tn_gen_k32(400u + j * 4u + p, k_in);
+        tn_tri_d_ref(sds[p], 3u, p, j, 7u, k_in, ys[p], &d[p][j], &u[p][j], sd9);
+        tn_gen_m32(400u + j * 4u + p, xs[j], rs[p], m_in);
+        tn_tri_w_ref(3u, j, p, 7u, m_in, xs[j], d[p][j], &wv[j][p], sw5);
+      }
+    }
+    for (p = 0u; p < 3u; p++) {
+      zs[p] = xs[p] & ys[p];
+      for (j = 0u; j < 3u; j++) {
+        if (j != p)
+          zs[p] ^= wv[p][j] ^ u[p][j];
+      }
+    }
+    if ((zs[0] ^ zs[1] ^ zs[2]) != ((xs[0] ^ xs[1] ^ xs[2]) & (ys[0] ^ ys[1] ^ ys[2])))
+      (*bad)++;
+  }
+}
+
+static void tn_u3_rows(unsigned *bad) {
+  uint32_t sds[3][8], rs[3][4], ch_sd[8], acc[3][20], c_tot[4], opened[3][16], seg[64];
+  uint32_t k, p, w;
+  tn_self_checks(bad);
+  cot_gen_seed(10u, sds[0]);
+  cot_gen_seed(20u, sds[1]);
+  cot_gen_seed(30u, sds[2]);
+  cot_gen_seed(77u, ch_sd);
+  for (p = 0u; p < 3u; p++)
+    cot_rdel(sds[p], rs[p]);
+  /* 3 tnOpenOut accept rows (broadcast n=3, broadcast n=2, private to=1) + 1 reject (to=me). */
+  {
+    static const uint32_t OO[4][7] = {
+      {10u, 20u, 30u, 3u, 0u, 0xffffffffu, 5u},
+      {10u, 20u, 30u, 2u, 1u, 0xffffffffu, 6u},
+      {10u, 20u, 30u, 3u, 0u, 1u, 7u},
+      {10u, 20u, 30u, 3u, 1u, 1u, 5u}
+    };
+    for (k = 0u; k < 3u; k++) {
+      uint32_t n = OO[k][3], me = OO[k][4], to = OO[k][5], bw = OO[k][6] * 0x9e3779b1u;
+      uint32_t out[265], off = 0u;
+      if (to != 0xffffffffu) {
+        out[0] = 1u; out[1] = to; out[2] = 8u; out[3] = 129u; out[4] = bw;
+        tn_gen_m32(100u + me * 4u + to, bw, rs[to], out + 5u);
+        off = 133u;
+      } else {
+        uint32_t p0 = (me == 0u) ? 1u : 0u, p1 = (me > 1u) ? 1u : 2u;
+        if (n == 2u) {
+          out[0] = 1u; out[1] = p0; out[2] = 8u; out[3] = 129u; out[4] = bw;
+          tn_gen_m32(100u + me * 4u + p0, bw, rs[p0], out + 5u);
+          off = 133u;
+        } else {
+          out[0] = 2u; out[1] = p0; out[2] = 8u; out[3] = 129u;
+          out[4] = p1; out[5] = 8u; out[6] = 129u;
+          out[7] = bw;
+          tn_gen_m32(100u + me * 4u + p0, bw, rs[p0], out + 8u);
+          out[136] = bw;
+          tn_gen_m32(100u + me * 4u + p1, bw, rs[p1], out + 137u);
+          off = 265u;
+        }
+      }
+      wk_put_row("tnOpenOutD", OO[k], 7u, cot_words_dig_r(out, off));
+    }
+    wk_put_row("tnOpenOutD", OO[3], 7u, 0xdeadbeefu);
+  }
+  /* 2 tnOpenChk accept rows + 2 reject rows (bad MAC o1, from=me). */
+  {
+    static const uint32_t OC[4][7] = {
+      {10u, 20u, 3u, 0u, 1u, 5u, 0u},
+      {30u, 10u, 3u, 2u, 0u, 9u, 0u},
+      {10u, 20u, 3u, 0u, 1u, 5u, 1u},
+      {10u, 20u, 3u, 1u, 1u, 5u, 0u}
+    };
+    for (k = 0u; k < 4u; k++) {
+      uint32_t bw = OC[k][5] * 0x9e3779b1u;
+      uint32_t ok = (OC[k][3] != OC[k][4]) && (OC[k][6] == 0u);
+      wk_put_row("tnOpenChkD", OC[k], 7u, ok ? cot_words_dig_r(&bw, 1u) : 0xdeadbeefu);
+    }
+  }
+  /* 5 tnBitAcc accept rows (4 bits + low/high masks, n=2 and n=3) + 2 rejects. */
+  {
+    static const uint32_t BA[7][9] = {
+      {10u, 20u, 30u, 77u, 3u, 0u, 0u, 4u, 0u},
+      {10u, 20u, 30u, 77u, 3u, 1u, 0u, 4u, 0u},
+      {10u, 20u, 30u, 77u, 2u, 0u, 4u, 4u, 0u},
+      {10u, 20u, 30u, 77u, 3u, 0u, 0u, 4u, 1u},
+      {10u, 20u, 30u, 77u, 3u, 2u, 124u, 4u, 1u},
+      {10u, 20u, 30u, 77u, 3u, 0u, 128u, 4u, 1u},
+      {10u, 20u, 30u, 77u, 3u, 0u, 0u, 6u, 0u}
+    };
+    for (k = 0u; k < 5u; k++) {
+      uint32_t a[20];
+      memset(a, 0, sizeof a);
+      tn_bit_acc_ref(BA[k][4], BA[k][5], BA[k][6], BA[k][7], BA[k][8], ch_sd, rs, a);
+      wk_put_row("tnBitAccD", BA[k], 9u, cot_words_dig_r(a, 4u + 8u * (BA[k][4] - 1u)));
+    }
+    wk_put_row("tnBitAccD", BA[5], 9u, 0xdeadbeefu);
+    wk_put_row("tnBitAccD", BA[6], 9u, 0xdeadbeefu);
+  }
+  /* 3 tnBitZ rows (n=3, me=0,1,2) + 5 tnBitChk rows (3 accept, nonzero-sum, bad-MAC). */
+  memset(acc, 0, sizeof acc);
+  memset(c_tot, 0, sizeof c_tot);
+  for (p = 0u; p < 3u; p++) {
+    tn_bit_acc_ref(3u, p, 0u, 4u, 0u, ch_sd, rs, acc[p]);
+    tn_bit_acc_ref(3u, p, 0u, 4u, 1u, ch_sd, rs, acc[p]);
+    for (w = 0u; w < 4u; w++)
+      c_tot[w] ^= acc[p][w];
+  }
+  for (p = 0u; p < 3u; p++) {
+    uint32_t args[6] = {10u, 20u, 30u, 77u, p + 1u, p};
+    tn_bit_z_ref(sds[p], 3u, p, p + 1u, c_tot, acc[p], opened[p], seg);
+    wk_put_row("tnBitZD", args, 6u, cot_words_dig_r(seg, 39u));
+  }
+  {
+    uint32_t one = 1u, ok_dig = cot_words_dig_r(&one, 1u);
+    static const uint32_t BC[5][6] = {
+      {10u, 20u, 30u, 77u, 0u, 0u},
+      {10u, 20u, 30u, 77u, 1u, 0u},
+      {10u, 20u, 30u, 77u, 2u, 0u},
+      {10u, 20u, 30u, 77u, 0u, 1u},
+      {10u, 20u, 30u, 77u, 0u, 2u}
+    };
+    for (k = 0u; k < 5u; k++)
+      wk_put_row("tnBitChkD", BC[k], 6u, BC[k][5] == 0u ? ok_dig : 0xdeadbeefu);
+  }
+  /* 2 tnHg rows + 3 tnTriD rows + 2 tnTriW rows + 4 tnTriZ / tnTriAll rows. */
+  {
+    static const uint32_t HG[2][3] = {{401u, 7u, 1u}, {401u, 8u, 3u}};
+    for (k = 0u; k < 2u; k++) {
+      uint32_t b[4];
+      tn_tk(HG[k][0], 0u, b);
+      wk_put_row("tnHgD", HG[k], 3u, tn_hg_ref(b, HG[k][1], HG[k][2]));
+    }
+  }
+  {
+    static const uint32_t TD[3][6] = {
+      {10u, 3u, 0u, 1u, 7u, 60u},
+      {20u, 3u, 1u, 0u, 7u, 61u},
+      {10u, 3u, 1u, 1u, 7u, 60u}
+    };
+    for (k = 0u; k < 2u; k++) {
+      uint32_t sd[8], k_in[128], d_v, u_v, sd9[9];
+      cot_gen_seed(TD[k][0], sd);
+      tn_gen_k32(400u + TD[k][3] * 4u + TD[k][2], k_in);
+      tn_tri_d_ref(sd, TD[k][1], TD[k][2], TD[k][3], TD[k][4], k_in, TD[k][5] * 0x9e3779b1u, &d_v, &u_v, sd9);
+      wk_put_row("tnTriDD", TD[k], 6u, cot_words_dig_r(sd9, 9u));
+    }
+    wk_put_row("tnTriDD", TD[2], 6u, 0xdeadbeefu);
+  }
+  {
+    static const uint32_t TW[2][9] = {
+      {10u, 20u, 3u, 0u, 1u, 7u, 50u, 61u, 0u},
+      {10u, 20u, 3u, 0u, 1u, 7u, 50u, 61u, 1u}
+    };
+    for (k = 0u; k < 2u; k++) {
+      uint32_t sd_p[8], r_p[4], k_in[128], m_in[128], d_v, u_v, w_v, sd9[9], sw5[5];
+      uint32_t tg = 400u + TW[k][3] * 4u + TW[k][4];
+      uint32_t xw = TW[k][6] * 0x9e3779b1u, yw = TW[k][7] * 0x9e3779b1u;
+      cot_gen_seed(TW[k][1], sd_p);
+      cot_rdel(sd_p, r_p);
+      tn_gen_k32(tg, k_in);
+      tn_tri_d_ref(sd_p, TW[k][2], TW[k][4], TW[k][3], TW[k][5], k_in, yw, &d_v, &u_v, sd9);
+      tn_gen_m32(tg, xw, r_p, m_in);
+      tn_tri_w_ref(TW[k][2], TW[k][3], TW[k][4], TW[k][5], m_in, xw, d_v ^ TW[k][8], &w_v, sw5);
+      wk_put_row("tnTriWD", TW[k], 9u, cot_words_dig_r(sw5, 5u));
+    }
+  }
+  {
+    uint32_t xs[3], ys[3], u[3][3], d[3][3], wv[3][3], j;
+    for (p = 0u; p < 3u; p++) {
+      xs[p] = (50u + p) * 0x9e3779b1u;
+      ys[p] = (60u + p) * 0x9e3779b1u;
+    }
+    for (p = 0u; p < 3u; p++) {
+      for (j = 0u; j < 3u; j++) {
+        uint32_t k_in[128], m_in[128], sd9[9], sw5[5];
+        if (p == j)
+          continue;
+        tn_gen_k32(400u + j * 4u + p, k_in);
+        tn_tri_d_ref(sds[p], 3u, p, j, 7u, k_in, ys[p], &d[p][j], &u[p][j], sd9);
+        tn_gen_m32(400u + j * 4u + p, xs[j], rs[p], m_in);
+        tn_tri_w_ref(3u, j, p, 7u, m_in, xs[j], d[p][j], &wv[j][p], sw5);
+      }
+    }
+    for (p = 0u; p < 3u; p++) {
+      uint32_t zp = xs[p] & ys[p];
+      uint32_t args[7] = {10u, 20u, 30u, 7u, 50u, 60u, p};
+      for (j = 0u; j < 3u; j++)
+        if (j != p)
+          zp ^= wv[p][j] ^ u[p][j];
+      wk_put_row("tnTriZD", args, 7u, cot_words_dig_r(&zp, 1u));
+    }
+    {
+      uint32_t args[6] = {10u, 20u, 30u, 7u, 50u, 60u};
+      wk_put_row("tnTriAllD", args, 6u, 0u);
+    }
+  }
+}
+
+/* S14b3 U4 (U1-design Sec. 4.6, HSS17 Fig. 4.17): independent C99 oracle for
+ * triple bucketing (wkBkDE, wkBkF, wkBkComb), cut-and-choose, sacrifice, combine. */
+static void bq_lin_ref(const uint32_t r_me[4], uint32_t me, uint32_t peer,
+                       uint32_t nrec, uint32_t dw, uint32_t ew,
+                       const uint32_t b[4], const uint32_t m[4][128],
+                       const uint32_t k[4][128], uint32_t out[257]) {
+  uint32_t bi, w;
+  uint32_t d_use = nrec >= 3u ? dw : 0u;
+  uint32_t e_use = nrec >= 4u ? ew : 0u;
+  uint32_t f0 = (me == 0u) ? 0xffffffffu : 0u;
+  uint32_t kf = (peer == 0u && me != 0u) ? 1u : 0u;
+  out[0] = b[0] ^ b[1] ^ (d_use & b[2]) ^ (e_use & b[3]) ^ (f0 & (d_use & e_use));
+  for (bi = 0u; bi < 32u; bi++) {
+    uint32_t db = (d_use >> bi) & 1u;
+    uint32_t eb = (e_use >> bi) & 1u;
+    uint32_t cb = kf & db & eb;
+    for (w = 0u; w < 4u; w++) {
+      uint32_t mv = m[0][4u * bi + w] ^ m[1][4u * bi + w];
+      uint32_t kv = k[0][4u * bi + w] ^ k[1][4u * bi + w];
+      if (db != 0u) {
+        mv ^= m[2][4u * bi + w];
+        kv ^= k[2][4u * bi + w];
+      }
+      if (eb != 0u) {
+        mv ^= m[3][4u * bi + w];
+        kv ^= k[3][4u * bi + w];
+      }
+      if (cb != 0u)
+        kv ^= r_me[w];
+      out[1u + 4u * bi + w] = mv;
+      out[129u + 4u * bi + w] = kv;
+    }
+  }
+}
+
+static void bq_mk_rec32(uint32_t base, uint32_t me, uint32_t peer, uint32_t bw,
+                        const uint32_t r_peer[4], uint32_t *b_out,
+                        uint32_t m_out[128], uint32_t k_out[128]) {
+  *b_out = bw;
+  tn_gen_m32(base + me * 4u + peer, bw, r_peer, m_out);
+  tn_gen_k32(base + peer * 4u + me, k_out);
+}
+
+static void bq_tri_shares(uint32_t s, uint32_t err_z, uint32_t x[3], uint32_t y[3], uint32_t z[3]) {
+  uint32_t p;
+  for (p = 0u; p < 3u; p++) {
+    x[p] = (s + p) * 0x9e3779b1u;
+    y[p] = (s + 3u + p) * 0x9e3779b1u;
+  }
+  z[1] = (s + 6u) * 0x9e3779b1u;
+  z[2] = (s + 7u) * 0x9e3779b1u;
+  z[0] = (((x[0] ^ x[1] ^ x[2]) & (y[0] ^ y[1] ^ y[2])) ^ z[1] ^ z[2]) ^ err_z;
+}
+
+static int bq_chk_macs3(const uint32_t rs[3][4], const uint32_t rec[3][3][257]) {
+  uint32_t a, b, bi, w;
+  for (a = 0u; a < 3u; a++) {
+    for (b = 0u; b < 3u; b++) {
+      if (a == b)
+        continue;
+      for (bi = 0u; bi < 32u; bi++) {
+        uint32_t bit = (rec[a][b][0] >> bi) & 1u;
+        for (w = 0u; w < 4u; w++) {
+          uint32_t want = rec[b][a][129u + 4u * bi + w] ^ (bit ? rs[b][w] : 0u);
+          if (rec[a][b][1u + 4u * bi + w] != want)
+            return 0;
+        }
+      }
+    }
+  }
+  return 1;
+}
+
+static void bq_self_checks(unsigned *bad) {
+  uint32_t sds[3][8], rs[3][4], x1[3], y1[3], z1[3], x2[3], y2[3], z2[3];
+  uint32_t p, q, d, e;
+  uint32_t f_rec[3][3][257], x_rec[3][3][257], z_rec[3][3][257];
+  for (p = 0u; p < 3u; p++) {
+    cot_gen_seed(10u * (p + 1u), sds[p]);
+    cot_rdel(sds[p], rs[p]);
+  }
+  /* 1. Cut-and-choose accept on good triple and reject on bad triple. */
+  bq_tri_shares(100u, 0u, x1, y1, z1);
+  if (((x1[0] ^ x1[1] ^ x1[2]) & (y1[0] ^ y1[1] ^ y1[2])) != (z1[0] ^ z1[1] ^ z1[2]))
+    (*bad)++;
+  bq_tri_shares(200u, 0x00010005u, x2, y2, z2);
+  if (((x2[0] ^ x2[1] ^ x2[2]) & (y2[0] ^ y2[1] ^ y2[2])) == (z2[0] ^ z2[1] ^ z2[2]))
+    (*bad)++;
+  /* 2. Sacrifice on two valid triples: f == 0 and all 6 directed MAC views verify. */
+  bq_tri_shares(200u, 0u, x2, y2, z2);
+  d = (x1[0] ^ x1[1] ^ x1[2]) ^ (x2[0] ^ x2[1] ^ x2[2]);
+  e = (y1[0] ^ y1[1] ^ y1[2]) ^ (y2[0] ^ y2[1] ^ y2[2]);
+  for (p = 0u; p < 3u; p++) {
+    for (q = 0u; q < 3u; q++) {
+      uint32_t b[4], m[4][128], k[4][128];
+      if (p == q)
+        continue;
+      bq_mk_rec32(700u, p, q, z1[p], rs[q], &b[0], m[0], k[0]);
+      bq_mk_rec32(720u, p, q, z2[p], rs[q], &b[1], m[1], k[1]);
+      bq_mk_rec32(740u, p, q, y1[p], rs[q], &b[2], m[2], k[2]);
+      bq_mk_rec32(760u, p, q, x1[p], rs[q], &b[3], m[3], k[3]);
+      bq_lin_ref(rs[p], p, q, 4u, d, e, b, m, k, f_rec[p][q]);
+    }
+  }
+  if ((f_rec[0][1][0] ^ f_rec[1][0][0] ^ f_rec[2][0][0]) != 0u || !bq_chk_macs3(rs, f_rec))
+    (*bad)++;
+  /* Mutant b1 check: dropping e*[x] makes f != 0 on valid triples. */
+  {
+    uint32_t f_b1[3];
+    for (p = 0u; p < 3u; p++) {
+      uint32_t q0 = (p == 0u) ? 1u : 0u;
+      uint32_t b[4], m[4][128], k[4][128], out[257];
+      bq_mk_rec32(700u, p, q0, z1[p], rs[q0], &b[0], m[0], k[0]);
+      bq_mk_rec32(720u, p, q0, z2[p], rs[q0], &b[1], m[1], k[1]);
+      bq_mk_rec32(740u, p, q0, y1[p], rs[q0], &b[2], m[2], k[2]);
+      b[3] = 0u;
+      memset(m[3], 0, sizeof m[3]);
+      memset(k[3], 0, sizeof k[3]);
+      bq_lin_ref(rs[p], p, q0, 4u, d, e, b, m, k, out);
+      f_b1[p] = out[0];
+    }
+    if ((f_b1[0] ^ f_b1[1] ^ f_b1[2]) == 0u)
+      (*bad)++;
+  }
+  /* 3. Sacrifice with bad T' (err_z = 0x00010005): f == err_z and MACs still hold. */
+  bq_tri_shares(200u, 0x00010005u, x2, y2, z2);
+  for (p = 0u; p < 3u; p++) {
+    for (q = 0u; q < 3u; q++) {
+      uint32_t b[4], m[4][128], k[4][128];
+      if (p == q)
+        continue;
+      bq_mk_rec32(700u, p, q, z1[p], rs[q], &b[0], m[0], k[0]);
+      bq_mk_rec32(720u, p, q, z2[p], rs[q], &b[1], m[1], k[1]);
+      bq_mk_rec32(740u, p, q, y1[p], rs[q], &b[2], m[2], k[2]);
+      bq_mk_rec32(760u, p, q, x1[p], rs[q], &b[3], m[3], k[3]);
+      bq_lin_ref(rs[p], p, q, 4u, d, e, b, m, k, f_rec[p][q]);
+    }
+  }
+  if ((f_rec[0][1][0] ^ f_rec[1][0][0] ^ f_rec[2][0][0]) != 0x00010005u || !bq_chk_macs3(rs, f_rec))
+    (*bad)++;
+  /* 4. Bucket combine on two valid triples: z'' == x'' & y'', all MACs verify. */
+  bq_tri_shares(200u, 0u, x2, y2, z2);
+  d = (y1[0] ^ y1[1] ^ y1[2]) ^ (y2[0] ^ y2[1] ^ y2[2]);
+  for (p = 0u; p < 3u; p++) {
+    for (q = 0u; q < 3u; q++) {
+      uint32_t b[4], m[4][128], k[4][128];
+      if (p == q)
+        continue;
+      memset(b, 0, sizeof b);
+      memset(m, 0, sizeof m);
+      memset(k, 0, sizeof k);
+      bq_mk_rec32(800u, p, q, x1[p], rs[q], &b[0], m[0], k[0]);
+      bq_mk_rec32(820u, p, q, x2[p], rs[q], &b[1], m[1], k[1]);
+      bq_lin_ref(rs[p], p, q, 2u, 0u, 0u, b, m, k, x_rec[p][q]);
+      bq_mk_rec32(840u, p, q, z1[p], rs[q], &b[0], m[0], k[0]);
+      bq_mk_rec32(860u, p, q, z2[p], rs[q], &b[1], m[1], k[1]);
+      bq_mk_rec32(820u, p, q, x2[p], rs[q], &b[2], m[2], k[2]);
+      bq_lin_ref(rs[p], p, q, 3u, d, 0u, b, m, k, z_rec[p][q]);
+    }
+  }
+  {
+    uint32_t x_tot = x_rec[0][1][0] ^ x_rec[1][0][0] ^ x_rec[2][0][0];
+    uint32_t y_tot = y1[0] ^ y1[1] ^ y1[2];
+    uint32_t z_tot = z_rec[0][1][0] ^ z_rec[1][0][0] ^ z_rec[2][0][0];
+    if ((x_tot & y_tot) != z_tot || !bq_chk_macs3(rs, x_rec) || !bq_chk_macs3(rs, z_rec))
+      (*bad)++;
+    /* Mutant b2 check: dropping d*[x'] breaks z'' == x'' & y''. */
+    if ((x_tot & y_tot) == (z1[0] ^ z1[1] ^ z1[2] ^ z2[0] ^ z2[1] ^ z2[2]))
+      (*bad)++;
+  }
+}
+
+static void bq_u4_rows(unsigned *bad) {
+  uint32_t k;
+  bq_self_checks(bad);
+  /* 4 bqDED rows (3 accepts across pairs + 1 bad header peer == me). */
+  {
+    static const uint32_t DE[4][7] = {
+      {10u, 20u, 3u, 0u, 1u, 11u, 22u},
+      {20u, 10u, 3u, 1u, 0u, 33u, 44u},
+      {30u, 20u, 3u, 2u, 1u, 55u, 66u},
+      {10u, 10u, 3u, 1u, 1u, 11u, 22u}
+    };
+    for (k = 0u; k < 3u; k++) {
+      uint32_t sd_m[8], sd_p[8], r_m[4], r_p[4], b[4], m[4][128], kv[4][128], out[257];
+      memset(b, 0, sizeof b);
+      memset(m, 0, sizeof m);
+      memset(kv, 0, sizeof kv);
+      cot_gen_seed(DE[k][0], sd_m);
+      cot_rdel(sd_m, r_m);
+      cot_gen_seed(DE[k][1], sd_p);
+      cot_rdel(sd_p, r_p);
+      bq_mk_rec32(500u, DE[k][3], DE[k][4], DE[k][5] * 0x9e3779b1u, r_p, &b[0], m[0], kv[0]);
+      bq_mk_rec32(520u, DE[k][3], DE[k][4], DE[k][6] * 0x9e3779b1u, r_p, &b[1], m[1], kv[1]);
+      bq_lin_ref(r_m, DE[k][3], DE[k][4], 2u, 0u, 0u, b, m, kv, out);
+      wk_put_row("bqDED", DE[k], 7u, cot_words_dig_r(out, 257u));
+    }
+    wk_put_row("bqDED", DE[3], 7u, 0xdeadbeefu);
+  }
+  /* 5 bqFD rows (me=0 f0 active, peer=0 kf active, me!=0/peer!=0, (2,0), bad n=5). */
+  {
+    static const uint32_t BF[5][11] = {
+      {10u, 20u, 3u, 0u, 1u, 7u, 13u, 17u, 19u, 23u, 29u},
+      {20u, 10u, 3u, 1u, 0u, 7u, 13u, 31u, 37u, 41u, 43u},
+      {20u, 30u, 3u, 1u, 2u, 7u, 13u, 47u, 53u, 59u, 61u},
+      {30u, 10u, 3u, 2u, 0u, 5u, 9u, 67u, 71u, 73u, 79u},
+      {10u, 20u, 5u, 0u, 1u, 7u, 13u, 17u, 19u, 23u, 29u}
+    };
+    for (k = 0u; k < 4u; k++) {
+      uint32_t sd_m[8], sd_p[8], r_m[4], r_p[4], b[4], m[4][128], kv[4][128], out[257];
+      cot_gen_seed(BF[k][0], sd_m);
+      cot_rdel(sd_m, r_m);
+      cot_gen_seed(BF[k][1], sd_p);
+      cot_rdel(sd_p, r_p);
+      bq_mk_rec32(540u, BF[k][3], BF[k][4], BF[k][7] * 0x9e3779b1u, r_p, &b[0], m[0], kv[0]);
+      bq_mk_rec32(560u, BF[k][3], BF[k][4], BF[k][8] * 0x9e3779b1u, r_p, &b[1], m[1], kv[1]);
+      bq_mk_rec32(580u, BF[k][3], BF[k][4], BF[k][9] * 0x9e3779b1u, r_p, &b[2], m[2], kv[2]);
+      bq_mk_rec32(600u, BF[k][3], BF[k][4], BF[k][10] * 0x9e3779b1u, r_p, &b[3], m[3], kv[3]);
+      bq_lin_ref(r_m, BF[k][3], BF[k][4], 4u, BF[k][5] * 0x9e3779b1u, BF[k][6] * 0x9e3779b1u, b, m, kv, out);
+      wk_put_row("bqFD", BF[k], 11u, cot_words_dig_r(out, 257u));
+    }
+    wk_put_row("bqFD", BF[4], 11u, 0xdeadbeefu);
+  }
+  /* 4 bqCombD rows (3 accepts + bad header n=1). */
+  {
+    static const uint32_t BC[4][9] = {
+      {10u, 20u, 3u, 0u, 1u, 15u, 21u, 27u, 35u},
+      {20u, 10u, 3u, 1u, 0u, 15u, 39u, 45u, 51u},
+      {30u, 20u, 3u, 2u, 1u, 15u, 57u, 63u, 69u},
+      {10u, 20u, 1u, 0u, 1u, 15u, 21u, 27u, 35u}
+    };
+    for (k = 0u; k < 3u; k++) {
+      uint32_t sd_m[8], sd_p[8], r_m[4], r_p[4], b[4], m[4][128], kv[4][128], out[257];
+      memset(b, 0, sizeof b);
+      memset(m, 0, sizeof m);
+      memset(kv, 0, sizeof kv);
+      cot_gen_seed(BC[k][0], sd_m);
+      cot_rdel(sd_m, r_m);
+      cot_gen_seed(BC[k][1], sd_p);
+      cot_rdel(sd_p, r_p);
+      bq_mk_rec32(620u, BC[k][3], BC[k][4], BC[k][6] * 0x9e3779b1u, r_p, &b[0], m[0], kv[0]);
+      bq_mk_rec32(640u, BC[k][3], BC[k][4], BC[k][7] * 0x9e3779b1u, r_p, &b[1], m[1], kv[1]);
+      bq_mk_rec32(660u, BC[k][3], BC[k][4], BC[k][8] * 0x9e3779b1u, r_p, &b[2], m[2], kv[2]);
+      bq_lin_ref(r_m, BC[k][3], BC[k][4], 3u, BC[k][5] * 0x9e3779b1u, 0u, b, m, kv, out);
+      wk_put_row("bqCombD", BC[k], 9u, cot_words_dig_r(out, 257u));
+    }
+    wk_put_row("bqCombD", BC[3], 9u, 0xdeadbeefu);
+  }
+  /* 2 bqSac3D rows (good -> 0, bad triple -> errZ) + 2 bqComb3D rows (both -> 0). */
+  {
+    static const uint32_t S3[2][6] = {
+      {10u, 20u, 30u, 100u, 200u, 0u},
+      {10u, 20u, 30u, 100u, 200u, 0x00010005u}
+    };
+    static const uint32_t C3[2][5] = {
+      {10u, 20u, 30u, 100u, 200u},
+      {10u, 20u, 30u, 310u, 420u}
+    };
+    wk_put_row("bqSac3D", S3[0], 6u, 0u);
+    wk_put_row("bqSac3D", S3[1], 6u, 0x00010005u);
+    wk_put_row("bqComb3D", C3[0], 5u, 0u);
+    wk_put_row("bqComb3D", C3[1], 5u, 0u);
+  }
+}
+
 int main(int argc, char **argv) {
   Rng rng = {0x5338676176656c31ULL};
   const Field fr = {"fr", &BN254_FR};
@@ -6140,6 +7397,10 @@ int main(int argc, char **argv) {
   wrk_rows(&rng, &bad);
   mlkem_rows(&bad);
   bot_rows(&bad);
+  cot_rows(&bad);
+  tn_rows(&bad);
+  tn_u3_rows(&bad);
+  bq_u4_rows(&bad);
   if (bad != 0u) {
     fprintf(stderr, "cryptotool: %u rows of the C oracle are wrong\n", bad);
     return 1;

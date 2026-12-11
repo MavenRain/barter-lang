@@ -82,3 +82,92 @@ def wkBotSend : Seed -> WkBuf -> Verdict WkBuf :=
 -- (10 + 561 * n Words) and emits n * [m_{c_j} (8)] = 8 * n Words.
 def wkBotRecv2 : Seed -> WkBuf -> Verdict WkBuf :=
   fun (sd : Seed) (inp : WkBuf) => mkBotRecv2 sd inp
+-- S14b3 U2 (Q-S14b3-1/3/6 (a)): party global key init, share-bit stream, and
+-- OOS17 binary COT entries (Seed at bytes 192..255, WkBuf at byte 256,
+-- wide_base 524552; wkSegs dest: 0xfffffffew self, 0xffffffffw all).
+-- wkCotInit takes [n, me] and emits 128 choice-bit Words c_k then R_me (4 W).
+def wkCotInit : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => cotInit sd inp
+-- wkTnRand takes [purpose, k0, cnt] and emits cnt / 32 Words from tag
+-- (0x54520000w | purpose) starting at block k0 / 512.
+def wkTnRand : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => cotTnRand sd inp
+-- wkCotR1 takes [sid (8), n, me, peer, bt, L, s] ++ w (L/32 W, bits [L-s, L) zero)
+-- and emits wkSegs: to peer slot 1 (U, 4L W), to self slot 2 (T, 4L + L/32 W).
+def wkCotR1 : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => cotR1 sd inp
+-- wkCotS1 takes [n, me, peer, bt, L, s] ++ m (1024 W) ++ u (4L W)
+-- and emits wkSegs: to peer slot 3 (CH, 8 W), to self slot 4 (Q, 4L W).
+def wkCotS1 : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => cotS1 sd inp
+-- wkCotR2 takes [n, me, peer, bt, L, s] ++ chs (8 W) ++ t (4L W) ++ w_full (L/32 W)
+-- and emits wkSegs: to peer slot 5 (CK, 5s W).
+def wkCotR2 : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => cotR2 sd inp
+-- wkCotS2 takes [n, me, peer, bt, L, s] ++ chs (8 W) ++ q (4L W) ++ CK (5s W)
+-- and accepts [m = L - s] (1 W) or rejects with badShare.
+def wkCotS2 : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => cotS2 sd inp
+-- S14b3 U3 (U1-design Sec. 4.1-4.5, D-pin-fig416): F_Commit, F_Rand,
+-- Pi_Open, bits check, raw triples.
+-- wkSegs slots: 6 = CM, 7 = OP, 8 = OB, 9 = D, 10 = UB, 11 = WB.
+-- wkTnCommit takes [sid (8), n, me, ctr, k] ++ v (k W, 1 <= k <= 64) and emits
+-- wkSegs: to all slot 6 (CM, c = Keccak256 (v || LE32 (me) || r), 8 W), to
+-- self slot 7 (OP, v ++ r, k + 8 W), r = mkCcLo (sdExpand sd 0x434d0000w ctr).
+def wkTnCommit : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => tnCommit sd inp
+-- wkTnOpen takes [sid (8), n, me, from, ctr, k] ++ c (8 W) ++ v (k W) ++ r (8 W)
+-- and accepts v (k W) or rejects with badShare when the hash differs.
+def wkTnOpen : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => tnOpen sd inp
+-- wkTnCoins takes [kind, k0, cnt] ++ seed (8 W) and emits cnt Words of the
+-- stream (0x43480000w | kind) of mkSeedOf seed from Word k0.
+def wkTnCoins : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => tnCoins sd inp
+-- wkTnOpenOut takes [n, me, cnt, to] ++ bits (cnt/32 W) ++ MACs_per_recipient
+-- (4*cnt W each: 1 block when to < n and to != me; n - 1 blocks in ascending
+-- peer order when to == 0xffffffffw) and emits wkSegs peer slot 8 (OB).
+def wkTnOpenOut : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => tnOpenOut sd inp
+-- wkTnOpenChk takes [n, me, from, cnt] ++ OB (cnt/32 + 4*cnt W) ++ K_from^me
+-- (4*cnt W) and accepts bits (cnt/32 W) or rejects with badShare.
+def wkTnOpenChk : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => tnOpenChk sd inp
+-- wkTnBitAcc takes [n, me, k0, cnt, isMask] ++ seed (8 W) ++ acc (4 + 8*(n-1) W)
+-- ++ records (cnt * (1 + 8*(n-1)) W) and returns updated acc (4 + 8*(n-1) W).
+def wkTnBitAcc : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => tnBitAcc sd inp
+-- wkTnBitZ takes [sid (8), n, me, ctr] ++ C (4 W) ++ C_me (4 W) ++ acc_MK
+-- (8*(n-1) W), computes Fig. 4.16 3(f) Z_0..Z_{n-1}, and emits wkSegs CM + OP.
+def wkTnBitZ : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => tnBitZ sd inp
+-- wkTnBitChk takes [n, me] ++ opened (C^i, Z_0^i..Z_{n-1}^i) for all i ++
+-- K_j^me(C) for j != me ascending and accepts [1w] or rejects with badShare.
+def wkTnBitChk : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => tnBitChk sd inp
+-- wkTriD takes [n, me, peer, g0, cnt] ++ K (4*cnt W) ++ y (cnt/32 W) and emits
+-- wkSegs: to peer slot 9 (D, cnt/32 W), to self slot 10 (UB, cnt/32 W).
+def wkTriD : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => triD sd inp
+-- wkTriW takes [n, me, peer, g0, cnt] ++ M (4*cnt W) ++ x (cnt/32 W) ++
+-- d (cnt/32 W) and emits wkSegs: to self slot 11 (WB, cnt/32 W).
+def wkTriW : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => triW sd inp
+-- wkTriZ takes [n, me, cnt] ++ x ++ y ++ w_per_peer ++ u_per_peer (2*n*cnt/32 W)
+-- and accepts z = (x AND y) XOR_{j != me} (w_j XOR u_j) (cnt/32 W).
+def wkTriZ : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => triZ sd inp
+-- S14b3 U4 (U1-design Sec. 4.6, HSS17 Fig. 4.17): triple bucketing. No new
+-- wkSegs slots (plain accept); openings reuse wkTnOpenOut / wkTnOpenChk.
+-- Record run R = bits (cnt/32 W) ++ M_me->peer (4*cnt W) ++ K_peer->me (4*cnt W).
+-- wkBkDE takes [n, me, peer, cnt] ++ R1 ++ R2 and accepts R1 XOR R2 ([d], [e]).
+def wkBkDE : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => bqLin sd 2w inp
+-- wkBkF takes [n, me, peer, cnt] ++ d ++ e ++ [z] ++ [z'] ++ [y] ++ [x] and
+-- accepts [f] = [z] XOR [z'] XOR d [y] XOR e [x] XOR d e (Step II sacrifice).
+def wkBkF : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => bqLin sd 4w inp
+-- wkBkComb takes [n, me, peer, cnt] ++ d ++ [z] ++ [z'] ++ [x'] and accepts
+-- [z''] = [z] XOR [z'] XOR d [x'] (Step III combine, d = y XOR y').
+def wkBkComb : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => bqLin sd 3w inp
