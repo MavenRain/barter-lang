@@ -824,3 +824,845 @@ def bqComb3D : Word -> Word -> Word -> Word -> Word -> Word :=
       (wXor (wXor (wXor (bqTriShare s1 0w 1w 0w) (bqTriShare s1 0w 1w 1w)) (bqTriShare s1 0w 1w 2w))
             (wXor (wXor (bqTriShare s2 0w 1w 0w) (bqTriShare s2 0w 1w 1w)) (bqTriShare s2 0w 1w 2w)))
       (wXor (wXor (bqTriShare s1 0w 1w 0w) (bqTriShare s1 0w 1w 1w)) (bqTriShare s1 0w 1w 2w)))
+
+-- S14b4 U2 (D-5): HSS17 garbling oracle rows (gb_u2_rows in test/cryptotool.c).
+def gbTagD : Word -> Word -> Word -> Word :=
+  fun (sdS : Word) (tg : Word) (ix : Word) =>
+    wkBufDig (sdCons (sdExpand (botGenSeed sdS) tg ix) wkNil)
+def gbKeysD : Word -> Word -> Word -> Word -> Word -> Word :=
+  fun (sdS : Word) (n : Word) (me : Word) (k0 : Word) (cnt : Word) =>
+    botVdBufDig (gbKeys (botGenSeed sdS) (wkCons n (wkCons me (wkCons k0 (wkCons cnt wkNil)))))
+def gbGenBlk : Word -> WkBlk :=
+  fun (t : Word) =>
+    wkBlk (wMul (wAdd t 0w) 0x9e3779b1w) (wMul (wAdd t 1w) 0x9e3779b1w)
+          (wMul (wAdd t 2w) 0x9e3779b1w) (wMul (wAdd t 3w) 0x9e3779b1w)
+def gbConsBlk : WkBlk -> WkBuf -> WkBuf :=
+  fun (b : WkBlk) (tl : WkBuf) =>
+    wkCons (wb0 b) (wkCons (wb1 b) (wkCons (wb2 b) (wkCons (wb3 b) tl)))
+def gbGenArecBuf : Word -> Word -> Word -> WkBuf -> WkBuf :=
+  fun (n : Word) (bit : Word) (tag : Word) (tl : WkBuf) =>
+    wkCons bit
+      (either (fun (u : Unit) => tl)
+        (fun (u : Unit) =>
+          gbConsBlk (gbGenBlk tag) (gbConsBlk (gbGenBlk (wAdd tag 4w))
+            (either (fun (v : Unit) => tl)
+              (fun (v : Unit) =>
+                gbConsBlk (gbGenBlk (wAdd tag 8w)) (gbConsBlk (gbGenBlk (wAdd tag 12w))
+                  (either (fun (w : Unit) => tl)
+                    (fun (w : Unit) =>
+                      gbConsBlk (gbGenBlk (wAdd tag 16w)) (gbConsBlk (gbGenBlk (wAdd tag 20w)) tl))
+                    (wLt 3w n))))
+              (wLt 2w n))))
+        (wLt 1w n))
+def gbZeroArecBuf : Word -> WkBuf -> WkBuf :=
+  fun (n : Word) (tl : WkBuf) =>
+    wkCons 0w
+      (either (fun (u : Unit) => tl)
+        (fun (u : Unit) =>
+          gbConsBlk tnBlkZ (gbConsBlk tnBlkZ
+            (either (fun (v : Unit) => tl)
+              (fun (v : Unit) =>
+                gbConsBlk tnBlkZ (gbConsBlk tnBlkZ
+                  (either (fun (w : Unit) => tl)
+                    (fun (w : Unit) => gbConsBlk tnBlkZ (gbConsBlk tnBlkZ tl))
+                    (wLt 3w n))))
+              (wLt 2w n))))
+        (wLt 1w n))
+def gbLinD : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word :=
+  fun (sdS : Word) (n : Word) (me : Word) (op : Word) (bu : Word) (bv : Word) (nz : Word) =>
+    ((fun (wv : WkBuf) =>
+      botVdBufDig
+        (gbLin (botGenSeed sdS)
+          (wkCons n (wkCons me (wkCons 1w (wkCons op
+            (gbGenArecBuf n bu 100w (gbConsBlk (gbGenBlk 124w) wv))))))))
+      (either
+        (fun (u : Unit) => gbGenArecBuf n bv 200w (gbConsBlk (gbGenBlk 224w) wkNil))
+        (fun (u : Unit) => gbZeroArecBuf n (gbConsBlk tnBlkZ wkNil))
+        (wEq nz 0w)))
+def gbMulDED : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word :=
+  fun (sdS : Word) (n : Word) (me : Word) (b1 : Word) (b2 : Word) (b3 : Word) (b4 : Word) =>
+    botVdBufDig
+      (gbMulDE (botGenSeed sdS)
+        (wkCons n (wkCons me (wkCons 1w
+          (gbGenArecBuf n b1 100w (gbGenArecBuf n b2 200w
+            (gbGenArecBuf n b3 300w (gbGenArecBuf n b4 400w wkNil))))))))
+def gbMulZD : Word -> Word -> Word -> Word -> Word -> Word -> Word :=
+  fun (sdS : Word) (n : Word) (me : Word) (d : Word) (e : Word) (tag : Word) =>
+    botVdBufDig
+      (gbMulZ (botGenSeed sdS)
+        (wkCons n (wkCons me (wkCons 1w (wkCons d (wkCons e
+          (gbGenArecBuf n (wAnd tag 1w) (wAdd tag 10w)
+            (gbGenArecBuf n (wAnd (wShr tag 1w) 1w) (wAdd tag 40w)
+              (gbGenArecBuf n (wAnd (wShr tag 2w) 1w) (wAdd tag 70w)
+                (gbGenArecBuf n (wAnd (wShr tag 3w) 1w) (wAdd tag 100w) wkNil))))))))))
+def gbRowsD : Word -> Word -> Word -> Word -> Word -> Word :=
+  fun (sdS : Word) (n : Word) (me : Word) (g : Word) (badBit : Word) =>
+    botVdBufDig
+      (gbRows (botGenSeed sdS)
+        (wkCons n (wkCons me (wkCons 1w (wkCons g
+          (gbConsBlk (gbGenBlk 10w) (gbConsBlk (gbGenBlk 20w) (gbConsBlk (gbGenBlk 30w)
+            (gbGenArecBuf n 1w 100w (gbGenArecBuf n 0w 200w (gbGenArecBuf n badBit 300w wkNil)))))))))))
+def gbZsD : Word -> Word -> Word -> Word :=
+  fun (sdS : Word) (n : Word) (me : Word) =>
+    botVdBufDig (gbZs (botGenSeed sdS) (wkCons n (wkCons me wkNil)))
+def gbGen16 : Word -> WkBuf -> WkBuf :=
+  fun (tag : Word) (tl : WkBuf) =>
+    gbConsBlk (gbGenBlk tag)
+      (gbConsBlk (gbGenBlk (wAdd tag 4w))
+        (gbConsBlk (gbGenBlk (wAdd tag 8w))
+          (gbConsBlk (gbGenBlk (wAdd tag 12w)) tl)))
+def gbMaskD : Word -> Word -> Word -> Word -> Word -> Word :=
+  fun (sdS : Word) (n : Word) (me : Word) (blk0 : Word) (nblks : Word) =>
+    ((fun (gs : WkBuf) =>
+      ((fun (sds : WkBuf) =>
+        botVdBufDig (gbMask (botGenSeed sdS) (wkCons n (wkCons me (wkCons blk0 (wkCons nblks sds))))))
+        (mk32Cons (botGen32 50w)
+          (either (fun (u : Unit) => gs)
+            (fun (u : Unit) =>
+              mk32Cons (botGen32 60w)
+                (either (fun (v : Unit) => gs)
+                  (fun (v : Unit) => mk32Cons (botGen32 70w) gs)
+                  (wLt 3w n)))
+            (wLt 2w n)))))
+      (either
+        (fun (u : Unit) =>
+          either
+            (fun (v : Unit) => wkNil)
+            (fun (v : Unit) => gbGen16 300w (gbGen16 316w wkNil))
+            (wEq nblks 2w))
+        (fun (u : Unit) => gbGen16 300w wkNil)
+        (wEq nblks 1w)))
+def gbJoinSh : Word -> Word -> WkBuf -> WkBuf :=
+  fun (nw : Word) (tag : Word) (tl : WkBuf) =>
+    either
+      (fun (u : Unit) =>
+        either
+          (fun (v : Unit) => gbConsBlk (gbGenBlk tag) (gbConsBlk (gbGenBlk (wAdd tag 4w)) tl))
+          (fun (v : Unit) => gbGen16 tag (gbGen16 (wAdd tag 16w) tl))
+          (wEq nw 32w))
+      (fun (u : Unit) => gbGen16 tag tl)
+      (wEq nw 16w)
+def gbJoinD : Word -> Word -> Word -> Word :=
+  fun (n : Word) (nw : Word) (tag : Word) =>
+    botVdBufDig
+      (gbJoin (botGenSeed 1w)
+        (wkCons n (wkCons nw
+          (gbJoinSh nw tag
+            (gbJoinSh nw (wAdd tag 40w)
+              (either (fun (u : Unit) => wkNil)
+                (fun (u : Unit) =>
+                  gbJoinSh nw (wAdd tag 80w)
+                    (either (fun (v : Unit) => wkNil)
+                      (fun (v : Unit) => gbJoinSh nw (wAdd tag 120w) wkNil)
+                      (wLt 3w n)))
+                (wLt 2w n)))))))
+def gbVerOk : Verdict WkBuf -> Word :=
+  fun (v : Verdict WkBuf) =>
+    elim (fun (u : Verdict WkBuf) => Word) (fun (b : WkBuf) => 0w) (fun (r : Reason) => 0xdeadbeefw) v
+def gbPick4Blk : Word -> WkBlk -> WkBlk -> WkBlk -> WkBlk -> WkBlk :=
+  fun (i : Word) (b0 : WkBlk) (b1 : WkBlk) (b2 : WkBlk) (b3 : WkBlk) =>
+    wkXor (wkXor (gbMaskBlk (gbEqM i 0w) b0) (gbMaskBlk (gbEqM i 1w) b1))
+          (wkXor (gbMaskBlk (gbEqM i 2w) b2) (gbMaskBlk (gbEqM i 3w) b3))
+def gbAuthPeer : Word -> Word -> Word -> Word -> WkBlk -> WkBuf -> WkBuf :=
+  fun (wid : Word) (me : Word) (q : Word) (bMe : Word) (rQ : WkBlk) (tl : WkBuf) =>
+    gbConsBlk
+      (wkXor (gbGenBlk (wAdd (wMul wid 100w) (wAdd (wShl me 4w) (wShl q 2w)))) (tnSelBlk bMe rQ))
+      (gbConsBlk
+        (gbGenBlk (wAdd (wMul wid 100w) (wAdd (wShl q 4w) (wShl me 2w))))
+        tl)
+def gbAuthArec : Word -> Word -> Word -> Word -> WkBlk -> WkBlk -> WkBlk -> WkBlk -> WkBuf -> WkBuf :=
+  fun (n : Word) (me : Word) (wid : Word) (bMask : Word) (r0 : WkBlk) (r1 : WkBlk) (r2 : WkBlk) (r3 : WkBlk) (tl : WkBuf) =>
+    ((fun (bMe : Word) =>
+      wkCons bMe
+        ((fun (t3 : WkBuf) =>
+          ((fun (t2 : WkBuf) =>
+            ((fun (t1 : WkBuf) =>
+              either (fun (u : Unit) => gbAuthPeer wid me 0w bMe r0 t1) (fun (u : Unit) => t1) (wEq me 0w))
+              (either (fun (u : Unit) => gbAuthPeer wid me 1w bMe r1 t2) (fun (u : Unit) => t2) (wEq me 1w))))
+            (either (fun (u : Unit) => t3)
+              (fun (u : Unit) => either (fun (v : Unit) => gbAuthPeer wid me 2w bMe r2 t3) (fun (v : Unit) => t3) (wEq me 2w))
+              (wLt 2w n))))
+          (either (fun (u : Unit) => tl)
+            (fun (u : Unit) => either (fun (v : Unit) => gbAuthPeer wid me 3w bMe r3 tl) (fun (v : Unit) => tl) (wEq me 3w))
+            (wLt 3w n))))
+      (wAnd (wShr bMask me) 1w))
+def gbDropArec : Word -> WkBuf -> WkBuf :=
+  fun (n : Word) (b : WkBuf) =>
+    ((fun (b1 : WkBuf) =>
+      ((fun (b2 : WkBuf) =>
+        either (fun (u : Unit) => b2) (fun (u : Unit) => mkDrop8 b2) (wLt 3w n))
+        (either (fun (u : Unit) => b1) (fun (u : Unit) => mkDrop8 b1) (wLt 2w n))))
+      (mkDrop8 (mkTl b)))
+def gbDrop3 : WkBuf -> WkBuf := fun (b : WkBuf) => mkTl (mkTl (mkTl b))
+def gbExtSeed : Word -> Word -> Word -> WkBuf -> Mk32 :=
+  fun (n : Word) (p : Word) (q : Word) (zs : WkBuf) =>
+    ((fun (cnt : Word) (idx : Word) =>
+      ((fun (p0 : WkBuf) =>
+        ((fun (p1 : WkBuf) =>
+          ((fun (p2 : WkBuf) =>
+            ((fun (s0 : WkBuf) =>
+              gbTakeMk32 (either (fun (u : Unit) => s0) (fun (u : Unit) => mkDrop8 s0) (wLt 1w idx)))
+              (either (fun (u : Unit) => p2) (fun (u : Unit) => mkDrop8 p2) (wLt 0w idx))))
+            (either (fun (u : Unit) => p1) (fun (u : Unit) => gbDrop3 p1) (wLt 2w cnt))))
+          (either (fun (u : Unit) => p0) (fun (u : Unit) => gbDrop3 p0) (wLt 1w cnt))))
+        (gbDrop3 (mkTl zs))))
+      (wSub (wSub n 1w) p) (wSub (wSub n 1w) q))
+def gbE2eChk1 : Word -> Word -> Word -> Word -> Word -> WkBlk ->
+                WkBlk -> WkBlk -> WkBlk -> WkBlk ->
+                WkBlk -> WkBlk -> WkBlk -> WkBlk ->
+                WkBlk -> WkBlk -> WkBlk -> WkBlk ->
+                WkBlk -> WkBlk -> WkBlk -> WkBlk ->
+                Word -> Word -> Word -> Word :=
+  fun (n : Word) (g : Word) (j : Word) (a : Word) (b : Word) (ct : WkBlk)
+      (u0 : WkBlk) (u1 : WkBlk) (u2 : WkBlk) (u3 : WkBlk)
+      (v0 : WkBlk) (v1 : WkBlk) (v2 : WkBlk) (v3 : WkBlk)
+      (w0 : WkBlk) (w1 : WkBlk) (w2 : WkBlk) (w3 : WkBlk)
+      (r0 : WkBlk) (r1 : WkBlk) (r2 : WkBlk) (r3 : WkBlk)
+      (luT : Word) (lvT : Word) (lwT : Word) =>
+    ((fun (h0 : WkBlk) (h1 : WkBlk) (h2 : WkBlk) (h3 : WkBlk) (kwJ : WkBlk) (rJ : WkBlk) =>
+      ((fun (hSum : WkBlk) (expB : Word) =>
+        gbBlkOr (wkXor (wkXor ct hSum) (wkXor kwJ (tnSelBlk expB rJ))))
+        (wkXor (wkXor h0 h1) (wkXor (gbMaskBlk (wSub 0w (gbLtB 2w n)) h2) (gbMaskBlk (wSub 0w (gbLtB 3w n)) h3)))
+        (wXor (wAnd (wXor luT a) (wXor lvT b)) lwT)))
+      (wkHash (wkXor u0 (tnSelBlk a r0)) (wkXor v0 (tnSelBlk b r0)) g j)
+      (wkHash (wkXor u1 (tnSelBlk a r1)) (wkXor v1 (tnSelBlk b r1)) g j)
+      (wkHash (wkXor u2 (tnSelBlk a r2)) (wkXor v2 (tnSelBlk b r2)) g j)
+      (wkHash (wkXor u3 (tnSelBlk a r3)) (wkXor v3 (tnSelBlk b r3)) g j)
+      (gbPick4Blk j w0 w1 w2 w3)
+      (gbPick4Blk j r0 r1 r2 r3))
+def gbE2eChkJ : Word -> Word -> Word -> WkBuf ->
+                WkBlk -> WkBlk -> WkBlk -> WkBlk ->
+                WkBlk -> WkBlk -> WkBlk -> WkBlk ->
+                WkBlk -> WkBlk -> WkBlk -> WkBlk ->
+                WkBlk -> WkBlk -> WkBlk -> WkBlk ->
+                Word -> Word -> Word -> Word :=
+  fun (n : Word) (g : Word) (j : Word) (ct0 : WkBuf)
+      (u0 : WkBlk) (u1 : WkBlk) (u2 : WkBlk) (u3 : WkBlk)
+      (v0 : WkBlk) (v1 : WkBlk) (v2 : WkBlk) (v3 : WkBlk)
+      (w0 : WkBlk) (w1 : WkBlk) (w2 : WkBlk) (w3 : WkBlk)
+      (r0 : WkBlk) (r1 : WkBlk) (r2 : WkBlk) (r3 : WkBlk)
+      (luT : Word) (lvT : Word) (lwT : Word) =>
+    ((fun (ct1 : WkBuf) =>
+      ((fun (ct2 : WkBuf) =>
+        ((fun (ct3 : WkBuf) =>
+          wOr (wOr (gbE2eChk1 n g j 0w 0w (tnTakeBlk ct0) u0 u1 u2 u3 v0 v1 v2 v3 w0 w1 w2 w3 r0 r1 r2 r3 luT lvT lwT)
+                   (gbE2eChk1 n g j 0w 1w (tnTakeBlk ct1) u0 u1 u2 u3 v0 v1 v2 v3 w0 w1 w2 w3 r0 r1 r2 r3 luT lvT lwT))
+              (wOr (gbE2eChk1 n g j 1w 0w (tnTakeBlk ct2) u0 u1 u2 u3 v0 v1 v2 v3 w0 w1 w2 w3 r0 r1 r2 r3 luT lvT lwT)
+                   (gbE2eChk1 n g j 1w 1w (tnTakeBlk ct3) u0 u1 u2 u3 v0 v1 v2 v3 w0 w1 w2 w3 r0 r1 r2 r3 luT lvT lwT)))
+          (tnDrop4 ct2)))
+        (tnDrop4 ct1)))
+      (tnDrop4 ct0))
+def gbMaskPop : Word -> Word -> Word -> Word -> Word :=
+  fun (n : Word) (m : Word) (i : Word) (acc : Word) =>
+    either (fun (u : Unit) => acc) (fun (u : Unit) => wXor acc (wAnd (wShr m i) 1w)) (wLt i n)
+def gbMaskXor : Word -> Word -> Word :=
+  fun (n : Word) (m : Word) =>
+    gbMaskPop n m 3w (gbMaskPop n m 2w (gbMaskPop n m 1w (gbMaskPop n m 0w 0w)))
+def gbE2eD : Word -> Word -> Word -> Word -> Word -> Word -> Word :=
+  fun (n : Word) (g : Word) (luM : Word) (lvM : Word) (lwM : Word) (xyM : Word) =>
+    ((fun (sd0 : Seed) (sd1 : Seed) (sd2 : Seed) (sd3 : Seed) =>
+      ((fun (r0 : WkBlk) (r1 : WkBlk) (r2 : WkBlk) (r3 : WkBlk)
+            (xM : Word) (yM : Word) (luT : Word) (lvT : Word) (lwT : Word) =>
+        ((fun (zM : Word)
+              (vk0 : Verdict WkBuf) (vk1 : Verdict WkBuf) (vk2 : Verdict WkBuf) (vk3 : Verdict WkBuf)
+              (vz0 : Verdict WkBuf) (vz1 : Verdict WkBuf) (vz2 : Verdict WkBuf) (vz3 : Verdict WkBuf) =>
+          ((fun (bk0 : WkBuf) (bk1 : WkBuf) (bk2 : WkBuf) (bk3 : WkBuf)
+                (bz0 : WkBuf) (bz1 : WkBuf) (bz2 : WkBuf) (bz3 : WkBuf) =>
+            ((fun (vde0 : Verdict WkBuf) (vde1 : Verdict WkBuf) (vde2 : Verdict WkBuf) (vde3 : Verdict WkBuf) =>
+              ((fun (bde0 : WkBuf) (bde1 : WkBuf) (bde2 : WkBuf) (bde3 : WkBuf) =>
+                ((fun (d : Word) (e : Word) =>
+                  ((fun (vmz0 : Verdict WkBuf) (vmz1 : Verdict WkBuf) (vmz2 : Verdict WkBuf) (vmz3 : Verdict WkBuf) =>
+                    ((fun (bmz0 : WkBuf) (bmz1 : WkBuf) (bmz2 : WkBuf) (bmz3 : WkBuf)
+                          (u0 : WkBlk) (u1 : WkBlk) (u2 : WkBlk) (u3 : WkBlk)
+                          (v0 : WkBlk) (v1 : WkBlk) (v2 : WkBlk) (v3 : WkBlk)
+                          (w0 : WkBlk) (w1 : WkBlk) (w2 : WkBlk) (w3 : WkBlk) =>
+                      ((fun (vr0 : Verdict WkBuf) (vr1 : Verdict WkBuf) (vr2 : Verdict WkBuf) (vr3 : Verdict WkBuf) =>
+                        ((fun (br0 : WkBuf) (br1 : WkBuf) (br2 : WkBuf) (br3 : WkBuf)
+                              (s01 : Mk32) (s02 : Mk32) (s12 : Mk32) (s03 : Mk32) (s13 : Mk32) (s23 : Mk32) =>
+                          ((fun (vm0 : Verdict WkBuf) (vm1 : Verdict WkBuf) (vm2 : Verdict WkBuf) (vm3 : Verdict WkBuf) =>
+                            ((fun (ms0 : WkBuf) (ms1 : WkBuf) (ms2 : WkBuf) (ms3 : WkBuf) =>
+                              ((fun (vj : Verdict WkBuf) =>
+                                ((fun (ct : WkBuf) (vBad : Word) =>
+                                  wOr vBad
+                                    (wOr (wOr (gbE2eChkJ n g 0w ct u0 u1 u2 u3 v0 v1 v2 v3 w0 w1 w2 w3 r0 r1 r2 r3 luT lvT lwT)
+                                              (gbE2eChkJ n g 1w (mkDrop8 (mkDrop8 ct)) u0 u1 u2 u3 v0 v1 v2 v3 w0 w1 w2 w3 r0 r1 r2 r3 luT lvT lwT))
+                                         (wOr (gbE2eChkJ n g 2w (mkDrop8 (mkDrop8 (mkDrop8 (mkDrop8 ct)))) u0 u1 u2 u3 v0 v1 v2 v3 w0 w1 w2 w3 r0 r1 r2 r3 luT lvT lwT)
+                                              (either (fun (u : Unit) => 0w)
+                                                (fun (u : Unit) => gbE2eChkJ n g 3w (mkDrop8 (mkDrop8 (mkDrop8 (mkDrop8 (mkDrop8 (mkDrop8 ct)))))) u0 u1 u2 u3 v0 v1 v2 v3 w0 w1 w2 w3 r0 r1 r2 r3 luT lvT lwT)
+                                                (wLt 3w n)))))
+                                  (tnDrop4 (bqUnwrap vj))
+                                  (wOr (wOr (wOr (gbVerOk vk0) (gbVerOk vk1)) (wOr (gbVerOk vk2) (either (fun (u : Unit) => 0w) (fun (u : Unit) => gbVerOk vk3) (wLt 3w n))))
+                                  (wOr (wOr (wOr (gbVerOk vz0) (gbVerOk vz1)) (wOr (gbVerOk vz2) (either (fun (u : Unit) => 0w) (fun (u : Unit) => gbVerOk vz3) (wLt 3w n))))
+                                  (wOr (wOr (wOr (gbVerOk vde0) (gbVerOk vde1)) (wOr (gbVerOk vde2) (either (fun (u : Unit) => 0w) (fun (u : Unit) => gbVerOk vde3) (wLt 3w n))))
+                                  (wOr (wOr (wOr (gbVerOk vmz0) (gbVerOk vmz1)) (wOr (gbVerOk vmz2) (either (fun (u : Unit) => 0w) (fun (u : Unit) => gbVerOk vmz3) (wLt 3w n))))
+                                  (wOr (wOr (wOr (gbVerOk vr0) (gbVerOk vr1)) (wOr (gbVerOk vr2) (either (fun (u : Unit) => 0w) (fun (u : Unit) => gbVerOk vr3) (wLt 3w n))))
+                                  (wOr (wOr (wOr (gbVerOk vm0) (gbVerOk vm1)) (wOr (gbVerOk vm2) (either (fun (u : Unit) => 0w) (fun (u : Unit) => gbVerOk vm3) (wLt 3w n))))
+                                       (gbVerOk vj)))))))))
+                                (gbJoin sd0
+                                  (wkCons n (wkCons (wShl n 4w)
+                                    (mkBufApp ms0 (mkBufApp ms1 (either (fun (u : Unit) => ms2) (fun (u : Unit) => mkBufApp ms2 ms3) (wLt 3w n)))))))))
+                              (tnDrop4 (bqUnwrap vm0)) (tnDrop4 (bqUnwrap vm1)) (tnDrop4 (bqUnwrap vm2)) (tnDrop4 (bqUnwrap vm3))))
+                            (gbMask sd0 (wkCons n (wkCons 0w (wkCons 0w (wkCons n (mk32Cons s01 (mk32Cons s02 (either (fun (u : Unit) => br0) (fun (u : Unit) => mk32Cons s03 br0) (wLt 3w n)))))))))
+                            (gbMask sd1 (wkCons n (wkCons 1w (wkCons 0w (wkCons n (mk32Cons s01 (mk32Cons s12 (either (fun (u : Unit) => br1) (fun (u : Unit) => mk32Cons s13 br1) (wLt 3w n)))))))))
+                            (gbMask sd2 (wkCons n (wkCons 2w (wkCons 0w (wkCons n (mk32Cons s02 (mk32Cons s12 (either (fun (u : Unit) => br2) (fun (u : Unit) => mk32Cons s23 br2) (wLt 3w n)))))))))
+                            (either (fun (u : Unit) => accept WkBuf wkNil)
+                              (fun (u : Unit) => gbMask sd3 (wkCons n (wkCons 3w (wkCons 0w (wkCons n (mk32Cons s03 (mk32Cons s13 (mk32Cons s23 br3))))))))
+                              (wLt 3w n))))
+                          (bqUnwrap vr0) (bqUnwrap vr1) (bqUnwrap vr2) (bqUnwrap vr3)
+                          (gbExtSeed n 0w 1w bz0) (gbExtSeed n 0w 2w bz0) (gbExtSeed n 1w 2w bz1)
+                          (either (fun (u : Unit) => botGen32 0w) (fun (u : Unit) => gbExtSeed n 0w 3w bz0) (wLt 3w n))
+                          (either (fun (u : Unit) => botGen32 0w) (fun (u : Unit) => gbExtSeed n 1w 3w bz1) (wLt 3w n))
+                          (either (fun (u : Unit) => botGen32 0w) (fun (u : Unit) => gbExtSeed n 2w 3w bz2) (wLt 3w n))))
+                        (gbRows sd0 (wkCons n (wkCons 0w (wkCons 1w (wkCons g (gbConsBlk u0 (gbConsBlk v0 (gbConsBlk w0 (gbAuthArec n 0w 1w luM r0 r1 r2 r3 (gbAuthArec n 0w 2w lvM r0 r1 r2 r3 bmz0))))))))))
+                        (gbRows sd1 (wkCons n (wkCons 1w (wkCons 1w (wkCons g (gbConsBlk u1 (gbConsBlk v1 (gbConsBlk w1 (gbAuthArec n 1w 1w luM r0 r1 r2 r3 (gbAuthArec n 1w 2w lvM r0 r1 r2 r3 bmz1))))))))))
+                        (gbRows sd2 (wkCons n (wkCons 2w (wkCons 1w (wkCons g (gbConsBlk u2 (gbConsBlk v2 (gbConsBlk w2 (gbAuthArec n 2w 1w luM r0 r1 r2 r3 (gbAuthArec n 2w 2w lvM r0 r1 r2 r3 bmz2))))))))))
+                        (either (fun (u : Unit) => accept WkBuf wkNil)
+                          (fun (u : Unit) => gbRows sd3 (wkCons n (wkCons 3w (wkCons 1w (wkCons g (gbConsBlk u3 (gbConsBlk v3 (gbConsBlk w3 (gbAuthArec n 3w 1w luM r0 r1 r2 r3 (gbAuthArec n 3w 2w lvM r0 r1 r2 r3 bmz3))))))))))
+                          (wLt 3w n))))
+                      (bqUnwrap vmz0) (bqUnwrap vmz1) (bqUnwrap vmz2) (bqUnwrap vmz3)
+                      (tnTakeBlk bk0) (tnTakeBlk bk1) (tnTakeBlk bk2) (tnTakeBlk bk3)
+                      (tnTakeBlk (tnDrop4 bk0)) (tnTakeBlk (tnDrop4 bk1)) (tnTakeBlk (tnDrop4 bk2)) (tnTakeBlk (tnDrop4 bk3))
+                      (tnTakeBlk (mkDrop8 bk0)) (tnTakeBlk (mkDrop8 bk1)) (tnTakeBlk (mkDrop8 bk2)) (tnTakeBlk (mkDrop8 bk3))))
+                    (gbMulZ sd0 (wkCons n (wkCons 0w (wkCons 1w (wkCons d (wkCons e (gbAuthArec n 0w 4w xM r0 r1 r2 r3 (gbAuthArec n 0w 5w yM r0 r1 r2 r3 (gbAuthArec n 0w 6w zM r0 r1 r2 r3 (gbAuthArec n 0w 3w lwM r0 r1 r2 r3 wkNil))))))))))
+                    (gbMulZ sd1 (wkCons n (wkCons 1w (wkCons 1w (wkCons d (wkCons e (gbAuthArec n 1w 4w xM r0 r1 r2 r3 (gbAuthArec n 1w 5w yM r0 r1 r2 r3 (gbAuthArec n 1w 6w zM r0 r1 r2 r3 (gbAuthArec n 1w 3w lwM r0 r1 r2 r3 wkNil))))))))))
+                    (gbMulZ sd2 (wkCons n (wkCons 2w (wkCons 1w (wkCons d (wkCons e (gbAuthArec n 2w 4w xM r0 r1 r2 r3 (gbAuthArec n 2w 5w yM r0 r1 r2 r3 (gbAuthArec n 2w 6w zM r0 r1 r2 r3 (gbAuthArec n 2w 3w lwM r0 r1 r2 r3 wkNil))))))))))
+                    (either (fun (u : Unit) => accept WkBuf wkNil)
+                      (fun (u : Unit) => gbMulZ sd3 (wkCons n (wkCons 3w (wkCons 1w (wkCons d (wkCons e (gbAuthArec n 3w 4w xM r0 r1 r2 r3 (gbAuthArec n 3w 5w yM r0 r1 r2 r3 (gbAuthArec n 3w 6w zM r0 r1 r2 r3 (gbAuthArec n 3w 3w lwM r0 r1 r2 r3 wkNil))))))))))
+                      (wLt 3w n))))
+                  (wXor (wXor (mkHd bde0) (mkHd bde1)) (wXor (mkHd bde2) (either (fun (u : Unit) => 0w) (fun (u : Unit) => mkHd bde3) (wLt 3w n))))
+                  (wXor (wXor (mkHd (gbDropArec n bde0)) (mkHd (gbDropArec n bde1)))
+                        (wXor (mkHd (gbDropArec n bde2)) (either (fun (u : Unit) => 0w) (fun (u : Unit) => mkHd (gbDropArec n bde3)) (wLt 3w n))))))
+                (bqUnwrap vde0) (bqUnwrap vde1) (bqUnwrap vde2) (bqUnwrap vde3)))
+              (gbMulDE sd0 (wkCons n (wkCons 0w (wkCons 1w (gbAuthArec n 0w 1w luM r0 r1 r2 r3 (gbAuthArec n 0w 4w xM r0 r1 r2 r3 (gbAuthArec n 0w 2w lvM r0 r1 r2 r3 (gbAuthArec n 0w 5w yM r0 r1 r2 r3 wkNil))))))))
+              (gbMulDE sd1 (wkCons n (wkCons 1w (wkCons 1w (gbAuthArec n 1w 1w luM r0 r1 r2 r3 (gbAuthArec n 1w 4w xM r0 r1 r2 r3 (gbAuthArec n 1w 2w lvM r0 r1 r2 r3 (gbAuthArec n 1w 5w yM r0 r1 r2 r3 wkNil))))))))
+              (gbMulDE sd2 (wkCons n (wkCons 2w (wkCons 1w (gbAuthArec n 2w 1w luM r0 r1 r2 r3 (gbAuthArec n 2w 4w xM r0 r1 r2 r3 (gbAuthArec n 2w 2w lvM r0 r1 r2 r3 (gbAuthArec n 2w 5w yM r0 r1 r2 r3 wkNil))))))))
+              (either (fun (u : Unit) => accept WkBuf wkNil)
+                (fun (u : Unit) => gbMulDE sd3 (wkCons n (wkCons 3w (wkCons 1w (gbAuthArec n 3w 1w luM r0 r1 r2 r3 (gbAuthArec n 3w 4w xM r0 r1 r2 r3 (gbAuthArec n 3w 2w lvM r0 r1 r2 r3 (gbAuthArec n 3w 5w yM r0 r1 r2 r3 wkNil))))))))
+                (wLt 3w n))))
+            (bqUnwrap vk0) (bqUnwrap vk1) (bqUnwrap vk2) (bqUnwrap vk3)
+            (bqUnwrap vz0) (bqUnwrap vz1) (bqUnwrap vz2) (bqUnwrap vz3)))
+          (wOr (wAnd (wShr xyM 8w) 14w)
+               (wXor (wAnd (gbMaskXor n xM) (gbMaskXor n yM)) (gbMaskXor n (wAnd (wShr xyM 8w) 14w))))
+          (gbKeys sd0 (wkCons n (wkCons 0w (wkCons 0w (wkCons 4w wkNil)))))
+          (gbKeys sd1 (wkCons n (wkCons 1w (wkCons 0w (wkCons 4w wkNil)))))
+          (gbKeys sd2 (wkCons n (wkCons 2w (wkCons 0w (wkCons 4w wkNil)))))
+          (either (fun (u : Unit) => accept WkBuf wkNil) (fun (u : Unit) => gbKeys sd3 (wkCons n (wkCons 3w (wkCons 0w (wkCons 4w wkNil))))) (wLt 3w n))
+          (gbZs sd0 (wkCons n (wkCons 0w wkNil)))
+          (gbZs sd1 (wkCons n (wkCons 1w wkNil)))
+          (gbZs sd2 (wkCons n (wkCons 2w wkNil)))
+          (either (fun (u : Unit) => accept WkBuf wkNil) (fun (u : Unit) => gbZs sd3 (wkCons n (wkCons 3w wkNil))) (wLt 3w n))))
+        (cotRDel sd0) (cotRDel sd1) (cotRDel sd2) (cotRDel sd3)
+        (wAnd xyM 15w) (wAnd (wShr xyM 4w) 15w)
+        (gbMaskXor n luM) (gbMaskXor n lvM) (gbMaskXor n lwM)))
+      (botGenSeed 10w) (botGenSeed 20w) (botGenSeed 30w) (botGenSeed 40w))
+-- S14b4 U3 (D-5): HSS17 online phase and circuit digest oracle rows (on_u3_rows in test/cryptotool.c).
+def onInBody : Word -> Word -> Word -> Word -> Word -> WkBuf -> WkBuf :=
+  fun (cnt : Word) (sdTag : Word) (lamMask : Word) (badMode : Word) (idx : Word) (tl : WkBuf) =>
+    either (fun (u : Unit) => tl)
+      (fun (u : Unit) =>
+        ((fun (lam : Word) =>
+          wkCons lam (gbConsBlk (gbGenBlk (wAdd (wAdd sdTag 100w) (wShl idx 2w))) tl))
+          (either
+            (fun (v : Unit) => wAnd (wShr lamMask idx) 1w)
+            (fun (v : Unit) => 2w)
+            (sAnd (wEq badMode 1w) (wEq idx 0w)))))
+      (wLt idx cnt)
+def onInD : Word -> Word -> Word -> Word -> Word -> Word -> Word :=
+  fun (n : Word) (me : Word) (cnt : Word) (sdTag : Word) (lamMask : Word) (badMode : Word) =>
+    ((fun (tail : WkBuf) =>
+      botVdBufDig
+        (onIn (botGenSeed sdTag)
+          (wkCons n (wkCons me (wkCons cnt
+            (onInBody cnt sdTag lamMask badMode 0w
+              (onInBody cnt sdTag lamMask badMode 1w
+                (onInBody cnt sdTag lamMask badMode 2w
+                  (onInBody cnt sdTag lamMask badMode 3w tail)))))))))
+      (either (fun (u : Unit) => wkNil) (fun (u : Unit) => wkCons 0w wkNil) (wEq badMode 2w)))
+def onGen4Blk : Word -> Word -> Gb4Blk :=
+  fun (n : Word) (base : Word) =>
+    gb4Blk
+      (either (fun (u : Unit) => tnBlkZ) (fun (u : Unit) => gbGenBlk base) (wLt 0w n))
+      (either (fun (u : Unit) => tnBlkZ) (fun (u : Unit) => gbGenBlk (wAdd base 4w)) (wLt 1w n))
+      (either (fun (u : Unit) => tnBlkZ) (fun (u : Unit) => gbGenBlk (wAdd base 8w)) (wLt 2w n))
+      (either (fun (u : Unit) => tnBlkZ) (fun (u : Unit) => gbGenBlk (wAdd base 12w)) (wLt 3w n))
+def onCons4Blk : Word -> Gb4Blk -> WkBuf -> WkBuf :=
+  fun (n : Word) (x : Gb4Blk) (tl : WkBuf) =>
+    gbConsBlk (g40 x)
+      (either (fun (u : Unit) => tl)
+        (fun (u : Unit) =>
+          gbConsBlk (g41 x)
+            (either (fun (v : Unit) => tl)
+              (fun (v : Unit) =>
+                gbConsBlk (g42 x)
+                  (either (fun (w : Unit) => tl)
+                    (fun (w : Unit) => gbConsBlk (g43 x) tl)
+                    (wLt 3w n)))
+              (wLt 2w n)))
+        (wLt 1w n))
+def onGenCtJ : Word -> WkBuf -> WkBuf :=
+  fun (base : Word) (tl : WkBuf) =>
+    gbConsBlk (gbGenBlk base)
+      (gbConsBlk (gbGenBlk (wAdd base 4w))
+        (gbConsBlk (gbGenBlk (wAdd base 8w))
+          (gbConsBlk (gbGenBlk (wAdd base 12w)) tl)))
+def onGenCtBuf : Word -> Word -> WkBuf -> WkBuf :=
+  fun (n : Word) (tagBase : Word) (tl : WkBuf) =>
+    ((fun (b0 : Word) =>
+      onGenCtJ b0
+        (either (fun (u : Unit) => tl)
+          (fun (u : Unit) =>
+            onGenCtJ (wAdd b0 16w)
+              (either (fun (v : Unit) => tl)
+                (fun (v : Unit) =>
+                  onGenCtJ (wAdd b0 32w)
+                    (either (fun (w : Unit) => tl)
+                      (fun (w : Unit) => onGenCtJ (wAdd b0 48w) tl)
+                      (wLt 3w n)))
+                (wLt 2w n)))
+          (wLt 1w n)))
+      (wAdd tagBase 32w))
+def onHashStep : Word -> Word -> Word -> Word -> Gb4Blk -> Gb4Blk -> WkBlk -> WkBlk :=
+  fun (n : Word) (i : Word) (g : Word) (me : Word) (ku : Gb4Blk) (kv : Gb4Blk) (acc : WkBlk) =>
+    either (fun (u : Unit) => acc)
+      (fun (u : Unit) => wkXor acc (wkHash (gbPick4 ku i) (gbPick4 kv i) g me))
+      (wLt i n)
+def onAndK0w : Word -> Word -> WkBlk -> Word -> Word -> Word -> Word -> Word -> Word -> Gb4Blk -> Gb4Blk -> WkBlk :=
+  fun (n : Word) (me : Word) (rMe : WkBlk) (g : Word) (lu : Word) (lv : Word) (lwWant : Word) (tagBase : Word) (badMode : Word) (ku : Gb4Blk) (kv : Gb4Blk) =>
+    ((fun (ab0 : Word) =>
+      ((fun (ctMe : WkBlk) =>
+        ((fun (kme : WkBlk) =>
+          ((fun (k0 : WkBlk) =>
+            either (fun (u : Unit) => k0)
+              (fun (u : Unit) => wkBlk (wXor (wb0 k0) 1w) (wb1 k0) (wb2 k0) (wb3 k0))
+              (wEq badMode 1w))
+            (wkXor kme (tnSelBlk (wAnd lwWant 1w) rMe))))
+          (onHashStep n 3w g me ku kv
+            (onHashStep n 2w g me ku kv
+              (onHashStep n 1w g me ku kv
+                (onHashStep n 0w g me ku kv ctMe))))))
+        (gbGenBlk (wAdd (wAdd (wAdd tagBase 32w) (wShl me 4w)) (wShl ab0 2w)))))
+      (either (fun (u : Unit) => 0w) (fun (u : Unit) => wOr (wShl lu 1w) lv) (sAnd (wLt lu 2w) (wLt lv 2w))))
+def onEvalGateBuf : Word -> Word -> WkBlk -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> WkBuf -> WkBuf :=
+  fun (n : Word) (me : Word) (rMe : WkBlk) (op : Word) (g : Word) (lu : Word) (lv : Word) (lwWant : Word) (tagBase : Word) (badMode : Word) (tl : WkBuf) =>
+    ((fun (ku : Gb4Blk) (kv : Gb4Blk) =>
+      ((fun (tail : WkBuf) =>
+        wkCons op (wkCons g (wkCons lu (wkCons lv (onCons4Blk n ku (onCons4Blk n kv tail))))))
+        (either (fun (u : Unit) => tl)
+          (fun (u : Unit) =>
+            ((fun (k0w : WkBlk) =>
+              onGenCtBuf n tagBase
+                (either (fun (v : Unit) => gbConsBlk k0w tl)
+                  (fun (v : Unit) => wkCons (wb0 k0w) (wkCons (wb1 k0w) (wkCons (wb2 k0w) tl)))
+                  (wEq badMode 6w)))
+              (onAndK0w n me rMe g lu lv lwWant tagBase badMode ku kv)))
+          (wLt 1w op))))
+      (onGen4Blk n tagBase)
+      (either
+        (fun (u : Unit) => onGen4Blk n (wAdd tagBase 16w))
+        (fun (u : Unit) =>
+          either (fun (v : Unit) => gb4Blk tnBlkZ tnBlkZ tnBlkZ tnBlkZ)
+            (fun (v : Unit) => onGen4Blk n (wAdd tagBase 16w))
+            (wEq badMode 2w))
+        (wEq op 1w)))
+def onEvalD : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word :=
+  fun (n : Word) (me : Word) (op : Word) (g : Word) (lu : Word) (lv : Word) (lwWant : Word) (badMode : Word) =>
+    ((fun (sd : Seed) =>
+      ((fun (rMe : WkBlk) (gBase : Word) =>
+        botVdBufDig
+          (onEval sd
+            (either
+              (fun (u : Unit) =>
+                wkCons n (wkCons me (wkCons 1w
+                  (onEvalGateBuf n me rMe op g lu lv lwWant (wAdd gBase 10w) badMode wkNil))))
+              (fun (u : Unit) =>
+                wkCons n (wkCons me (wkCons 3w
+                  (onEvalGateBuf n me rMe 0w g 1w 0w 0w (wAdd gBase 10w) 0w
+                    (onEvalGateBuf n me rMe 1w (wAdd g 1w) 1w 0w 0w (wAdd gBase 60w) 0w
+                      (onEvalGateBuf n me rMe 2w (wAdd g 2w) lu lv lwWant (wAdd gBase 110w) 0w wkNil))))))
+              (wEq badMode 5w))))
+        (cotRDel sd) (wMul g 200w)))
+      (botGenSeed (wAdd g 100w)))
+def onOutD : Word -> Word -> Word -> Word :=
+  fun (lam : Word) (Lam : Word) (mode : Word) =>
+    botVdBufDig
+      (onOut (botGenSeed 1w)
+        (either
+          (fun (u : Unit) =>
+            either (fun (v : Unit) => wkCons lam wkNil)
+              (fun (v : Unit) => wkCons lam (wkCons Lam (wkCons 0w wkNil)))
+              (wEq mode 1w))
+          (fun (u : Unit) => wkCons lam (wkCons Lam wkNil))
+          (wEq mode 0w)))
+def onRem3 : Word -> Word :=
+  fun (x : Word) =>
+    ((fun (x1 : Word) =>
+      ((fun (x2 : Word) =>
+        ((fun (x3 : Word) =>
+          either (fun (u : Unit) => x3) (fun (u : Unit) => wSub x3 3w) (wLt 2w x3))
+          (either (fun (u : Unit) => x2) (fun (u : Unit) => wSub x2 6w) (wLt 5w x2))))
+        (either (fun (u : Unit) => x1) (fun (u : Unit) => wSub x1 12w) (wLt 11w x1))))
+      (either (fun (u : Unit) => x) (fun (u : Unit) => wSub x 24w) (wLt 23w x)))
+def cdGatesBuf : Word -> Word -> Word -> WkBuf -> WkBuf :=
+  fun (base : Word) (cnt : Word) (mode : Word) (tl : WkBuf) =>
+    elim (fun (u : WL) => WkBuf)
+      tl
+      (fun (i : Word) (rest : WL) (ih : WkBuf) =>
+        either (fun (u : Unit) => ih)
+          (fun (u : Unit) =>
+            ((fun (gi : Word) =>
+              ((fun (op : Word) =>
+                wkCons op
+                  (wkCons (wAdd gi 1w)
+                    (wkCons
+                      (either (fun (v : Unit) => wAdd gi 2w)
+                        (fun (v : Unit) => either (fun (w : Unit) => 0w) (fun (w : Unit) => 1w) (wEq mode 4w))
+                        (wEq op 1w))
+                      (wkCons (wAdd gi 10w) ih))))
+                (either (fun (v : Unit) => onRem3 gi) (fun (v : Unit) => 3w) (sAnd (wEq mode 2w) (wEq gi 0w)))))
+              (wAdd base (wSub (wSub cnt 1w) i))))
+          (wLt i cnt))
+      (cotOpenWL64Rev cnt)
+def cdStepD : Word -> Word -> Word -> Word -> Word :=
+  fun (cdSeed : Word) (first : Word) (cnt : Word) (mode : Word) =>
+    ((fun (sd : Seed) (cd0 : Mk32) (tail : WkBuf) =>
+      either
+        (fun (u : Unit) =>
+          botVdBufDig
+            (cdStep sd
+              (mk32Cons cd0 (wkCons first (wkCons cnt (cdGatesBuf 0w cnt mode tail))))))
+        (fun (u : Unit) =>
+          ((fun (v1 : Verdict WkBuf) =>
+            either (fun (v : Unit) => 0xdeadbeefw)
+              (fun (v : Unit) =>
+                botVdBufDig
+                  (cdStep sd
+                    (mkBufApp (bqUnwrap v1) (wkCons 0w (wkCons cnt (cdGatesBuf cnt cnt 0w wkNil))))))
+              (wEq (gbVerOk v1) 0w))
+            (cdStep sd
+              (mk32Cons cd0 (wkCons 1w (wkCons cnt (cdGatesBuf 0w cnt 0w wkNil)))))))
+        (wEq mode 1w))
+      (botGenSeed 1w) (botGen32 cdSeed)
+      (either (fun (u : Unit) => wkNil) (fun (u : Unit) => wkCons 0w wkNil) (wEq mode 3w)))
+def t4CdD : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word :=
+  fun (which : Word) (r0 : Word) (r1 : Word) (r2 : Word) (r3 : Word) (r4 : Word) (r5 : Word) (r6 : Word) (r7 : Word) (c0 : Word) (c1 : Word) (c2 : Word) (c3 : Word) (c4 : Word) (c5 : Word) (c6 : Word) (c7 : Word) =>
+    ((fun (tgt : Fe) =>
+      either (fun (u : Unit) => 0w) (fun (u : Unit) => 1w)
+        (sAnd (feEq tgt (fe c0 c1 c2 c3 c4 c5 c6 c7))
+              (feEq tgt (kcModR (fe r0 r1 r2 r3 r4 r5 r6 r7)))))
+      (either
+        (fun (u : Unit) =>
+          either (fun (v : Unit) => t4CdFull) (fun (v : Unit) => t4CdSmall) (wEq which 1w))
+        (fun (u : Unit) => t4CdTiny)
+        (wEq which 0w)))
+def onE2ePair : Word -> Word -> Word -> Word -> WkBuf -> WkBlk -> WkBlk -> WkBlk -> WkBlk -> WkBlk -> WkBlk -> WkBlk -> WkBlk -> WkBlk -> Seed -> Seed -> Seed -> Seed -> Word -> Word -> Word -> Word :=
+  fun (n : Word) (g : Word) (x : Word) (y : Word) (ct : WkBuf)
+      (u0 : WkBlk) (u1 : WkBlk) (u2 : WkBlk) (u3 : WkBlk)
+      (v0 : WkBlk) (v1 : WkBlk) (v2 : WkBlk) (v3 : WkBlk)
+      (w0 : WkBlk) (sd0 : Seed) (sd1 : Seed) (sd2 : Seed) (sd3 : Seed)
+      (luT : Word) (lvT : Word) (lwT : Word) =>
+    ((fun (Lu : Word) (Lv : Word) =>
+      ((fun (vi0 : Verdict WkBuf) (vi1 : Verdict WkBuf) (vi2 : Verdict WkBuf) (vi3 : Verdict WkBuf) =>
+        ((fun (bi0 : WkBuf) (bi1 : WkBuf) (bi2 : WkBuf) (bi3 : WkBuf) =>
+          ((fun (ku : Gb4Blk) (kv : Gb4Blk) =>
+            ((fun (ve : Verdict WkBuf) =>
+              ((fun (Lw : Word) =>
+                ((fun (vo : Verdict WkBuf) =>
+                  ((fun (rho : Word) =>
+                    wOr (wOr (wOr (gbVerOk vi0) (gbVerOk vi1)) (wOr (gbVerOk vi2) (either (fun (u : Unit) => 0w) (fun (u : Unit) => gbVerOk vi3) (wLt 3w n))))
+                        (wOr (wOr (gbVerOk ve) (gbVerOk vo)) (wXor rho (wAnd x y))))
+                    (mkHd (bqUnwrap vo))))
+                  (onOut sd0 (wkCons lwT (wkCons Lw wkNil)))))
+                (mkHd (bqUnwrap ve))))
+              (onEval sd0
+                (wkCons n (wkCons 0w (wkCons 1w (wkCons 2w (wkCons g (wkCons Lu (wkCons Lv
+                  (onCons4Blk n ku (onCons4Blk n kv (mkBufApp ct (gbConsBlk w0 wkNil))))))))))))))
+            (gb4Blk (tnTakeBlk bi0) (tnTakeBlk bi1) (tnTakeBlk bi2) (tnTakeBlk bi3))
+            (gb4Blk (tnTakeBlk (tnDrop4 bi0)) (tnTakeBlk (tnDrop4 bi1)) (tnTakeBlk (tnDrop4 bi2)) (tnTakeBlk (tnDrop4 bi3)))))
+          (tnDrop4 (bqUnwrap vi0)) (tnDrop4 (bqUnwrap vi1)) (tnDrop4 (bqUnwrap vi2)) (tnDrop4 (bqUnwrap vi3))))
+        (onIn sd0 (wkCons n (wkCons 0w (wkCons 2w (wkCons Lu (gbConsBlk u0 (wkCons Lv (gbConsBlk v0 wkNil))))))))
+        (onIn sd1 (wkCons n (wkCons 1w (wkCons 2w (wkCons Lu (gbConsBlk u1 (wkCons Lv (gbConsBlk v1 wkNil))))))))
+        (onIn sd2 (wkCons n (wkCons 2w (wkCons 2w (wkCons Lu (gbConsBlk u2 (wkCons Lv (gbConsBlk v2 wkNil))))))))
+        (either (fun (u : Unit) => accept WkBuf wkNil)
+          (fun (u : Unit) => onIn sd3 (wkCons n (wkCons 3w (wkCons 2w (wkCons Lu (gbConsBlk u3 (wkCons Lv (gbConsBlk v3 wkNil))))))))
+          (wLt 3w n))))
+      (wXor x luT) (wXor y lvT))
+def onE2eTamper : Word -> Word -> WkBuf -> WkBlk -> WkBlk -> WkBlk -> WkBlk -> WkBlk -> WkBlk -> WkBlk -> WkBlk -> WkBlk -> Seed -> Seed -> Seed -> Seed -> Word :=
+  fun (n : Word) (g : Word) (ct : WkBuf)
+      (u0 : WkBlk) (u1 : WkBlk) (u2 : WkBlk) (u3 : WkBlk)
+      (v0 : WkBlk) (v1 : WkBlk) (v2 : WkBlk) (v3 : WkBlk)
+      (w0 : WkBlk) (sd0 : Seed) (sd1 : Seed) (sd2 : Seed) (sd3 : Seed) =>
+    ((fun (vi0 : Verdict WkBuf) (vi1 : Verdict WkBuf) (vi2 : Verdict WkBuf) (vi3 : Verdict WkBuf) =>
+      ((fun (bi0 : WkBuf) (bi1 : WkBuf) (bi2 : WkBuf) (bi3 : WkBuf) =>
+        ((fun (ku : Gb4Blk) (kv : Gb4Blk) (ctBad : WkBuf) =>
+          ((fun (ve : Verdict WkBuf) =>
+            wOr (wOr (wOr (gbVerOk vi0) (gbVerOk vi1)) (wOr (gbVerOk vi2) (either (fun (u : Unit) => 0w) (fun (u : Unit) => gbVerOk vi3) (wLt 3w n))))
+                (wXor (gbVerOk ve) 0xdeadbeefw))
+            (onEval sd0
+              (wkCons n (wkCons 0w (wkCons 1w (wkCons 2w (wkCons g (wkCons 0w (wkCons 0w
+                (onCons4Blk n ku (onCons4Blk n kv (mkBufApp ctBad (gbConsBlk w0 wkNil))))))))))))))
+          (gb4Blk (tnTakeBlk bi0) (tnTakeBlk bi1) (tnTakeBlk bi2) (tnTakeBlk bi3))
+          (gb4Blk (tnTakeBlk (tnDrop4 bi0)) (tnTakeBlk (tnDrop4 bi1)) (tnTakeBlk (tnDrop4 bi2)) (tnTakeBlk (tnDrop4 bi3)))
+          (wkCons (wXor (mkHd ct) 1w) (mkTl ct))))
+        (tnDrop4 (bqUnwrap vi0)) (tnDrop4 (bqUnwrap vi1)) (tnDrop4 (bqUnwrap vi2)) (tnDrop4 (bqUnwrap vi3))))
+      (onIn sd0 (wkCons n (wkCons 0w (wkCons 2w (wkCons 0w (gbConsBlk u0 (wkCons 0w (gbConsBlk v0 wkNil))))))))
+      (onIn sd1 (wkCons n (wkCons 1w (wkCons 2w (wkCons 0w (gbConsBlk u1 (wkCons 0w (gbConsBlk v1 wkNil))))))))
+      (onIn sd2 (wkCons n (wkCons 2w (wkCons 2w (wkCons 0w (gbConsBlk u2 (wkCons 0w (gbConsBlk v2 wkNil))))))))
+      (either (fun (u : Unit) => accept WkBuf wkNil)
+        (fun (u : Unit) => onIn sd3 (wkCons n (wkCons 3w (wkCons 2w (wkCons 0w (gbConsBlk u3 (wkCons 0w (gbConsBlk v3 wkNil))))))))
+        (wLt 3w n)))
+def onE2eD : Word -> Word -> Word -> Word -> Word -> Word -> Word :=
+  fun (n : Word) (g : Word) (luM : Word) (lvM : Word) (lwM : Word) (xyM : Word) =>
+    ((fun (sd0 : Seed) (sd1 : Seed) (sd2 : Seed) (sd3 : Seed) =>
+      ((fun (r0 : WkBlk) (r1 : WkBlk) (r2 : WkBlk) (r3 : WkBlk)
+            (xM : Word) (yM : Word) (luT : Word) (lvT : Word) (lwT : Word) =>
+        ((fun (zM : Word)
+              (vk0 : Verdict WkBuf) (vk1 : Verdict WkBuf) (vk2 : Verdict WkBuf) (vk3 : Verdict WkBuf)
+              (vz0 : Verdict WkBuf) (vz1 : Verdict WkBuf) (vz2 : Verdict WkBuf) (vz3 : Verdict WkBuf) =>
+          ((fun (bk0 : WkBuf) (bk1 : WkBuf) (bk2 : WkBuf) (bk3 : WkBuf)
+                (bz0 : WkBuf) (bz1 : WkBuf) (bz2 : WkBuf) (bz3 : WkBuf) =>
+            ((fun (vde0 : Verdict WkBuf) (vde1 : Verdict WkBuf) (vde2 : Verdict WkBuf) (vde3 : Verdict WkBuf) =>
+              ((fun (bde0 : WkBuf) (bde1 : WkBuf) (bde2 : WkBuf) (bde3 : WkBuf) =>
+                ((fun (d : Word) (e : Word) =>
+                  ((fun (vmz0 : Verdict WkBuf) (vmz1 : Verdict WkBuf) (vmz2 : Verdict WkBuf) (vmz3 : Verdict WkBuf) =>
+                    ((fun (bmz0 : WkBuf) (bmz1 : WkBuf) (bmz2 : WkBuf) (bmz3 : WkBuf)
+                          (u0 : WkBlk) (u1 : WkBlk) (u2 : WkBlk) (u3 : WkBlk)
+                          (v0 : WkBlk) (v1 : WkBlk) (v2 : WkBlk) (v3 : WkBlk)
+                          (w0 : WkBlk) (w1 : WkBlk) (w2 : WkBlk) (w3 : WkBlk) =>
+                      ((fun (vr0 : Verdict WkBuf) (vr1 : Verdict WkBuf) (vr2 : Verdict WkBuf) (vr3 : Verdict WkBuf) =>
+                        ((fun (br0 : WkBuf) (br1 : WkBuf) (br2 : WkBuf) (br3 : WkBuf)
+                              (s01 : Mk32) (s02 : Mk32) (s12 : Mk32) (s03 : Mk32) (s13 : Mk32) (s23 : Mk32) =>
+                          ((fun (vm0 : Verdict WkBuf) (vm1 : Verdict WkBuf) (vm2 : Verdict WkBuf) (vm3 : Verdict WkBuf) =>
+                            ((fun (ms0 : WkBuf) (ms1 : WkBuf) (ms2 : WkBuf) (ms3 : WkBuf) =>
+                              ((fun (vj : Verdict WkBuf) =>
+                                ((fun (ct : WkBuf) (vBad : Word) =>
+                                  wOr vBad
+                                    (wOr
+                                      (wOr (onE2ePair n g 0w 0w ct u0 u1 u2 u3 v0 v1 v2 v3 w0 sd0 sd1 sd2 sd3 luT lvT lwT)
+                                           (onE2ePair n g 0w 1w ct u0 u1 u2 u3 v0 v1 v2 v3 w0 sd0 sd1 sd2 sd3 luT lvT lwT))
+                                      (wOr (wOr (onE2ePair n g 1w 0w ct u0 u1 u2 u3 v0 v1 v2 v3 w0 sd0 sd1 sd2 sd3 luT lvT lwT)
+                                                (onE2ePair n g 1w 1w ct u0 u1 u2 u3 v0 v1 v2 v3 w0 sd0 sd1 sd2 sd3 luT lvT lwT))
+                                           (onE2eTamper n g ct u0 u1 u2 u3 v0 v1 v2 v3 w0 sd0 sd1 sd2 sd3))))
+                                  (tnDrop4 (bqUnwrap vj))
+                                  (wOr (wOr (wOr (gbVerOk vk0) (gbVerOk vk1)) (wOr (gbVerOk vk2) (either (fun (u : Unit) => 0w) (fun (u : Unit) => gbVerOk vk3) (wLt 3w n))))
+                                  (wOr (wOr (wOr (gbVerOk vz0) (gbVerOk vz1)) (wOr (gbVerOk vz2) (either (fun (u : Unit) => 0w) (fun (u : Unit) => gbVerOk vz3) (wLt 3w n))))
+                                  (wOr (wOr (wOr (gbVerOk vde0) (gbVerOk vde1)) (wOr (gbVerOk vde2) (either (fun (u : Unit) => 0w) (fun (u : Unit) => gbVerOk vde3) (wLt 3w n))))
+                                  (wOr (wOr (wOr (gbVerOk vmz0) (gbVerOk vmz1)) (wOr (gbVerOk vmz2) (either (fun (u : Unit) => 0w) (fun (u : Unit) => gbVerOk vmz3) (wLt 3w n))))
+                                  (wOr (wOr (wOr (gbVerOk vr0) (gbVerOk vr1)) (wOr (gbVerOk vr2) (either (fun (u : Unit) => 0w) (fun (u : Unit) => gbVerOk vr3) (wLt 3w n))))
+                                  (wOr (wOr (wOr (gbVerOk vm0) (gbVerOk vm1)) (wOr (gbVerOk vm2) (either (fun (u : Unit) => 0w) (fun (u : Unit) => gbVerOk vm3) (wLt 3w n))))
+                                       (gbVerOk vj)))))))))
+                                (gbJoin sd0
+                                  (wkCons n (wkCons (wShl n 4w)
+                                    (mkBufApp ms0 (mkBufApp ms1 (either (fun (u : Unit) => ms2) (fun (u : Unit) => mkBufApp ms2 ms3) (wLt 3w n)))))))))
+                              (tnDrop4 (bqUnwrap vm0)) (tnDrop4 (bqUnwrap vm1)) (tnDrop4 (bqUnwrap vm2)) (tnDrop4 (bqUnwrap vm3))))
+                            (gbMask sd0 (wkCons n (wkCons 0w (wkCons 0w (wkCons n (mk32Cons s01 (mk32Cons s02 (either (fun (u : Unit) => br0) (fun (u : Unit) => mk32Cons s03 br0) (wLt 3w n)))))))))
+                            (gbMask sd1 (wkCons n (wkCons 1w (wkCons 0w (wkCons n (mk32Cons s01 (mk32Cons s12 (either (fun (u : Unit) => br1) (fun (u : Unit) => mk32Cons s13 br1) (wLt 3w n)))))))))
+                            (gbMask sd2 (wkCons n (wkCons 2w (wkCons 0w (wkCons n (mk32Cons s02 (mk32Cons s12 (either (fun (u : Unit) => br2) (fun (u : Unit) => mk32Cons s23 br2) (wLt 3w n)))))))))
+                            (either (fun (u : Unit) => accept WkBuf wkNil)
+                              (fun (u : Unit) => gbMask sd3 (wkCons n (wkCons 3w (wkCons 0w (wkCons n (mk32Cons s03 (mk32Cons s13 (mk32Cons s23 br3))))))))
+                              (wLt 3w n))))
+                          (bqUnwrap vr0) (bqUnwrap vr1) (bqUnwrap vr2) (bqUnwrap vr3)
+                          (gbExtSeed n 0w 1w bz0) (gbExtSeed n 0w 2w bz0) (gbExtSeed n 1w 2w bz1)
+                          (either (fun (u : Unit) => botGen32 0w) (fun (u : Unit) => gbExtSeed n 0w 3w bz0) (wLt 3w n))
+                          (either (fun (u : Unit) => botGen32 0w) (fun (u : Unit) => gbExtSeed n 1w 3w bz1) (wLt 3w n))
+                          (either (fun (u : Unit) => botGen32 0w) (fun (u : Unit) => gbExtSeed n 2w 3w bz2) (wLt 3w n))))
+                        (gbRows sd0 (wkCons n (wkCons 0w (wkCons 1w (wkCons g (gbConsBlk u0 (gbConsBlk v0 (gbConsBlk w0 (gbAuthArec n 0w 1w luM r0 r1 r2 r3 (gbAuthArec n 0w 2w lvM r0 r1 r2 r3 bmz0))))))))))
+                        (gbRows sd1 (wkCons n (wkCons 1w (wkCons 1w (wkCons g (gbConsBlk u1 (gbConsBlk v1 (gbConsBlk w1 (gbAuthArec n 1w 1w luM r0 r1 r2 r3 (gbAuthArec n 1w 2w lvM r0 r1 r2 r3 bmz1))))))))))
+                        (gbRows sd2 (wkCons n (wkCons 2w (wkCons 1w (wkCons g (gbConsBlk u2 (gbConsBlk v2 (gbConsBlk w2 (gbAuthArec n 2w 1w luM r0 r1 r2 r3 (gbAuthArec n 2w 2w lvM r0 r1 r2 r3 bmz2))))))))))
+                        (either (fun (u : Unit) => accept WkBuf wkNil)
+                          (fun (u : Unit) => gbRows sd3 (wkCons n (wkCons 3w (wkCons 1w (wkCons g (gbConsBlk u3 (gbConsBlk v3 (gbConsBlk w3 (gbAuthArec n 3w 1w luM r0 r1 r2 r3 (gbAuthArec n 3w 2w lvM r0 r1 r2 r3 bmz3))))))))))
+                          (wLt 3w n))))
+                      (bqUnwrap vmz0) (bqUnwrap vmz1) (bqUnwrap vmz2) (bqUnwrap vmz3)
+                      (tnTakeBlk bk0) (tnTakeBlk bk1) (tnTakeBlk bk2) (tnTakeBlk bk3)
+                      (tnTakeBlk (tnDrop4 bk0)) (tnTakeBlk (tnDrop4 bk1)) (tnTakeBlk (tnDrop4 bk2)) (tnTakeBlk (tnDrop4 bk3))
+                      (tnTakeBlk (mkDrop8 bk0)) (tnTakeBlk (mkDrop8 bk1)) (tnTakeBlk (mkDrop8 bk2)) (tnTakeBlk (mkDrop8 bk3))))
+                    (gbMulZ sd0 (wkCons n (wkCons 0w (wkCons 1w (wkCons d (wkCons e (gbAuthArec n 0w 4w xM r0 r1 r2 r3 (gbAuthArec n 0w 5w yM r0 r1 r2 r3 (gbAuthArec n 0w 6w zM r0 r1 r2 r3 (gbAuthArec n 0w 3w lwM r0 r1 r2 r3 wkNil))))))))))
+                    (gbMulZ sd1 (wkCons n (wkCons 1w (wkCons 1w (wkCons d (wkCons e (gbAuthArec n 1w 4w xM r0 r1 r2 r3 (gbAuthArec n 1w 5w yM r0 r1 r2 r3 (gbAuthArec n 1w 6w zM r0 r1 r2 r3 (gbAuthArec n 1w 3w lwM r0 r1 r2 r3 wkNil))))))))))
+                    (gbMulZ sd2 (wkCons n (wkCons 2w (wkCons 1w (wkCons d (wkCons e (gbAuthArec n 2w 4w xM r0 r1 r2 r3 (gbAuthArec n 2w 5w yM r0 r1 r2 r3 (gbAuthArec n 2w 6w zM r0 r1 r2 r3 (gbAuthArec n 2w 3w lwM r0 r1 r2 r3 wkNil))))))))))
+                    (either (fun (u : Unit) => accept WkBuf wkNil)
+                      (fun (u : Unit) => gbMulZ sd3 (wkCons n (wkCons 3w (wkCons 1w (wkCons d (wkCons e (gbAuthArec n 3w 4w xM r0 r1 r2 r3 (gbAuthArec n 3w 5w yM r0 r1 r2 r3 (gbAuthArec n 3w 6w zM r0 r1 r2 r3 (gbAuthArec n 3w 3w lwM r0 r1 r2 r3 wkNil))))))))))
+                      (wLt 3w n))))
+                  (wXor (wXor (mkHd bde0) (mkHd bde1)) (wXor (mkHd bde2) (either (fun (u : Unit) => 0w) (fun (u : Unit) => mkHd bde3) (wLt 3w n))))
+                  (wXor (wXor (mkHd (gbDropArec n bde0)) (mkHd (gbDropArec n bde1)))
+                        (wXor (mkHd (gbDropArec n bde2)) (either (fun (u : Unit) => 0w) (fun (u : Unit) => mkHd (gbDropArec n bde3)) (wLt 3w n))))))
+                (bqUnwrap vde0) (bqUnwrap vde1) (bqUnwrap vde2) (bqUnwrap vde3)))
+              (gbMulDE sd0 (wkCons n (wkCons 0w (wkCons 1w (gbAuthArec n 0w 1w luM r0 r1 r2 r3 (gbAuthArec n 0w 4w xM r0 r1 r2 r3 (gbAuthArec n 0w 2w lvM r0 r1 r2 r3 (gbAuthArec n 0w 5w yM r0 r1 r2 r3 wkNil))))))))
+              (gbMulDE sd1 (wkCons n (wkCons 1w (wkCons 1w (gbAuthArec n 1w 1w luM r0 r1 r2 r3 (gbAuthArec n 1w 4w xM r0 r1 r2 r3 (gbAuthArec n 1w 2w lvM r0 r1 r2 r3 (gbAuthArec n 1w 5w yM r0 r1 r2 r3 wkNil))))))))
+              (gbMulDE sd2 (wkCons n (wkCons 2w (wkCons 1w (gbAuthArec n 2w 1w luM r0 r1 r2 r3 (gbAuthArec n 2w 4w xM r0 r1 r2 r3 (gbAuthArec n 2w 2w lvM r0 r1 r2 r3 (gbAuthArec n 2w 5w yM r0 r1 r2 r3 wkNil))))))))
+              (either (fun (u : Unit) => accept WkBuf wkNil)
+                (fun (u : Unit) => gbMulDE sd3 (wkCons n (wkCons 3w (wkCons 1w (gbAuthArec n 3w 1w luM r0 r1 r2 r3 (gbAuthArec n 3w 4w xM r0 r1 r2 r3 (gbAuthArec n 3w 2w lvM r0 r1 r2 r3 (gbAuthArec n 3w 5w yM r0 r1 r2 r3 wkNil))))))))
+                (wLt 3w n))))
+            (bqUnwrap vk0) (bqUnwrap vk1) (bqUnwrap vk2) (bqUnwrap vk3)
+            (bqUnwrap vz0) (bqUnwrap vz1) (bqUnwrap vz2) (bqUnwrap vz3)))
+          (wOr (wAnd (wShr xyM 8w) 14w)
+               (wXor (wAnd (gbMaskXor n xM) (gbMaskXor n yM)) (gbMaskXor n (wAnd (wShr xyM 8w) 14w))))
+          (gbKeys sd0 (wkCons n (wkCons 0w (wkCons 0w (wkCons 4w wkNil)))))
+          (gbKeys sd1 (wkCons n (wkCons 1w (wkCons 0w (wkCons 4w wkNil)))))
+          (gbKeys sd2 (wkCons n (wkCons 2w (wkCons 0w (wkCons 4w wkNil)))))
+          (either (fun (u : Unit) => accept WkBuf wkNil) (fun (u : Unit) => gbKeys sd3 (wkCons n (wkCons 3w (wkCons 0w (wkCons 4w wkNil))))) (wLt 3w n))
+          (gbZs sd0 (wkCons n (wkCons 0w wkNil)))
+          (gbZs sd1 (wkCons n (wkCons 1w wkNil)))
+          (gbZs sd2 (wkCons n (wkCons 2w wkNil)))
+          (either (fun (u : Unit) => accept WkBuf wkNil) (fun (u : Unit) => gbZs sd3 (wkCons n (wkCons 3w wkNil))) (wLt 3w n))))
+        (cotRDel sd0) (cotRDel sd1) (cotRDel sd2) (cotRDel sd3)
+        (wAnd xyM 15w) (wAnd (wShr xyM 4w) 15w)
+        (gbMaskXor n luM) (gbMaskXor n lvM) (gbMaskXor n lwM)))
+      (botGenSeed 10w) (botGenSeed 20w) (botGenSeed 30w) (botGenSeed 40w))
+
+-- S14b4 U4 (U1-design Sec. 7, 8): D-5 oracle wrappers for atKey, atSign,
+-- t4WidthOk, and settle4Att (live atKey/atSign committee sigs).
+def attGenFe : Word -> Fe :=
+  fun (s : Word) =>
+    kcModR (fe
+      (wMul (wAdd s 0w) 0x9e3779b1w) (wMul (wAdd s 1w) 0x9e3779b1w)
+      (wMul (wAdd s 2w) 0x9e3779b1w) (wMul (wAdd s 3w) 0x9e3779b1w)
+      (wMul (wAdd s 4w) 0x9e3779b1w) (wMul (wAdd s 5w) 0x9e3779b1w)
+      (wMul (wAdd s 6w) 0x9e3779b1w) (wMul (wAdd s 7w) 0x9e3779b1w))
+def attTakePt : WkBuf -> Pt1 :=
+  fun (b : WkBuf) => pt1 (gbTakeFe b) (gbTakeFe (mkDrop8 b))
+def attTakeSig : WkBuf -> Sig :=
+  fun (b : WkBuf) =>
+    ((fun (p : WkBuf) =>
+      sig (pt1 (gbTakeFe p) (gbTakeFe (mkDrop8 p))) (gbTakeFe (mkDrop8 (mkDrop8 p))))
+      (tnDrop4 b))
+def attSigTamper : Sig -> Sig :=
+  fun (sg : Sig) =>
+    ((fun (s : Fr) =>
+      sig (sigR sg)
+        (fe (wXor (fe0 s) 1w) (fe1 s) (fe2 s) (fe3 s) (fe4 s) (fe5 s) (fe6 s) (fe7 s)))
+      (sigS sg))
+def attReasonCode : Reason -> Word :=
+  fun (r : Reason) =>
+    elim (fun (u : Reason) => Word)
+      0xdead0000w 0xdead0001w 0xdead0002w 0xdead0003w 0xdead0004w
+      0xdead0005w 0xdead0006w 0xdead0007w 0xdead0008w 0xdead0009w r
+def attOutcomeCode : Verdict Outcome -> Word :=
+  fun (v : Verdict Outcome) =>
+    elim (fun (u : Verdict Outcome) => Word)
+      (fun (o : Outcome) =>
+        elim (fun (x : Outcome) => Word) (fun (a : Transfer) (b : Transfer) => 1w) 0w o)
+      (fun (r : Reason) => attReasonCode r) v
+def attKeyD : Word -> Word -> Word :=
+  fun (sd : Word) (extra : Word) =>
+    botVdBufDig
+      (atKey (botGenSeed sd)
+        (either
+          (fun (u : Unit) =>
+            either (fun (v : Unit) => wkCons 0w (wkCons 1w wkNil))
+              (fun (v : Unit) => wkCons 0w wkNil)
+              (wEq extra 1w))
+          (fun (u : Unit) => wkNil)
+          (wEq extra 0w)))
+def attSignD : Word -> Word -> Word -> Word -> Word :=
+  fun (sdTag : Word) (pf : Word) (bit : Word) (mode : Word) =>
+    ((fun (sd : Seed) (stmt0 : Fe) (cd0 : Fe) (pub0 : Fe) (rid0 : Fe) =>
+      ((fun (stmt : Fe) (cd : Fe) (pub : Fe) (rid : Fe) (svPt : Pt1) (oLo : Word) =>
+        ((fun (inp51 : WkBuf) =>
+          either
+            (fun (u : Unit) =>
+              botVdBufDig
+                (atSign sd
+                  (either
+                    (fun (v : Unit) =>
+                      either (fun (w : Unit) => wkCons 0w inp51)
+                        (fun (w : Unit) => mkTl inp51)
+                        (wEq mode 2w))
+                    (fun (v : Unit) => inp51)
+                    (sOr (wEq mode 0w) (wLt 3w mode)))))
+            (fun (u : Unit) =>
+              ((fun (vk : Verdict WkBuf) (vs : Verdict WkBuf) (d : Fe) =>
+                either (fun (v : Unit) => 0xbad00001w)
+                  (fun (v : Unit) =>
+                    ((fun (k : Key) (sg : Sig) =>
+                      either (fun (w : Unit) => 0xbad00002w)
+                        (fun (w : Unit) => botVdBufDig vs)
+                        (mpcAtt (mbCons k mbNil) rid d (csCons k sg csNil)))
+                      (key (attTakePt (bqUnwrap vk))) (attTakeSig (bqUnwrap vs))))
+                  (sAnd (wEq (gbVerOk vk) 0w) (wEq (gbVerOk vs) 0w)))
+                (atKey sd wkNil) (atSign sd inp51)
+                (t4AttDigest stmt cd pub svPt (fe oLo 0w 0w 0w 0w 0w 0w 0w) bit)))
+            (wEq mode 1w))
+          (gbFeCons stmt (gbFeCons cd (gbFeCons pub (wkCons bit (gbFeCons rid
+            (gbFeCons (ptX svPt) (gbFeCons (ptY svPt) (wkCons oLo (wkCons 0w wkNil)))))))))))
+        (either (fun (u : Unit) => stmt0) (fun (u : Unit) => modM frMod) (wEq mode 4w))
+        (either (fun (u : Unit) => cd0) (fun (u : Unit) => fe 0w 0w 1w 0w 0w 0w 0w 0xffffffffw) (wEq mode 5w))
+        (either (fun (u : Unit) => pub0) (fun (u : Unit) => modM frMod) (wEq mode 6w))
+        (either (fun (u : Unit) => rid0) (fun (u : Unit) => modM frMod) (wEq mode 7w))
+        (either (fun (u : Unit) => fxKey9) (fun (u : Unit) => pt1 feOne feOne) (wEq mode 8w))
+        (either (fun (u : Unit) => either (fun (v : Unit) => 0w) (fun (v : Unit) => 3w) (wEq bit 1w))
+          (fun (u : Unit) => 3w) (wEq mode 9w))))
+      (botGenSeed sdTag) (attGenFe 100w) (t4CdOf pf)
+      (fe 2w 1w 2w 4w 0w 0w 0w 0w)
+      (smMsg (smFill (nullifier 1) (htSucc (htSucc htZero)))))
+def t4WidthD : Word -> Word -> Word -> Word -> Word -> Word -> Word :=
+  fun (pf : Word) (wl0 : Word) (s0 : Word) (hc0 : Word) (so0 : Word) (hiM : Word) =>
+    either (fun (u : Unit) => 0w) (fun (u : Unit) => 1w)
+      (t4WidthOk pf
+        (fe wl0 (wAnd hiM 1w) (wAnd (wShr hiM 4w) 1w) 0w 0w 0w 0w 0w)
+        (fe s0 (wAnd (wShr hiM 1w) 1w) (wAnd (wShr hiM 5w) 1w) 0w 0w 0w 0w 0w)
+        (fe hc0 (wAnd (wShr hiM 2w) 1w) (wAnd (wShr hiM 6w) 1w) 0w 0w 0w 0w 0w)
+        (fe so0 (wAnd (wShr hiM 3w) 1w) (wAnd (wShr hiM 7w) 1w) 0w 0w 0w 0w 0w))
+def settle4AttD : Word -> Word -> Word -> Word -> Word :=
+  fun (pf : Word) (bit : Word) (tamper : Word) (funded : Word) =>
+    ((fun (ht1 : Height) (ht2 : Height) (ht5 : Height)
+          (am1 : Amount) (am2 : Amount) (am3 : Amount) (am4 : Amount)
+          (sd0 : Seed) (sd1 : Seed) =>
+      ((fun (k0 : Key) (k1 : Key) (ow : Key) (sv : Key) =>
+        ((fun (p : Params) (b : Book) (i : Intent) (q : Quote) =>
+          ((fun (signPf : Word) (signBit : Word) (pub : Fe) (rid : Fe) =>
+            ((fun (inp : WkBuf) =>
+              ((fun (sg0Raw : Sig) (sg1 : Sig) =>
+                ((fun (sg0 : Sig) (qUse : Quote) =>
+                  attOutcomeCode
+                    (settle4Att p b i qUse ht2 pf bit
+                      (csCons k0 sg0 (csCons k1 sg1 csNil))))
+                  (either (fun (u : Unit) => sg0Raw) (fun (u : Unit) => attSigTamper sg0Raw) (wEq tamper 1w))
+                  (either
+                    (fun (u : Unit) =>
+                      either
+                        (fun (v : Unit) =>
+                          either
+                            (fun (w : Unit) =>
+                              either (fun (z : Unit) => q)
+                                (fun (z : Unit) => quote (seal Amount am3) (key (pt1 feOne feOne)))
+                                (wEq tamper 5w))
+                            (fun (w : Unit) => quote (seal Amount am3) (key fxKey1))
+                            (wEq tamper 4w))
+                        (fun (v : Unit) => quote (seal Amount amZero) sv)
+                        (wEq tamper 3w))
+                    (fun (u : Unit) => quote (seal Amount amZero) (key fxKey1))
+                    (wEq tamper 2w))))
+                (attTakeSig (bqUnwrap (atSign sd0 inp)))
+                (attTakeSig (bqUnwrap (atSign sd1 inp)))))
+              (gbFeCons (itStmt i) (gbFeCons (t4CdOf signPf) (gbFeCons pub (wkCons signBit (gbFeCons rid
+                (gbFeCons (ptX fxKey9) (gbFeCons (ptY fxKey9)
+                  (wkCons (either (fun (u : Unit) => 0w) (fun (u : Unit) => 3w) (wEq signBit 1w))
+                    (wkCons 0w wkNil)))))))))))
+            (either (fun (u : Unit) => 2w) (fun (u : Unit) => pf) (wLt pf 3w))
+            (either (fun (u : Unit) => 1w) (fun (u : Unit) => bit) (wLt bit 2w))
+            (fe 2w 1w 2w 4w 0w 0w 0w 0w)
+            (smMsg (smFill (itNf i) ht2))))
+          (params (mbCons k0 (mbCons k1 mbNil)) tMin tMin
+            (paCons (tradePair (token 1) (token 2)) paNil)
+            (prices (amSucc amZero) (amSucc amZero) (amSucc amZero)) refl refl)
+          (book
+            (either (fun (u : Unit) => acNil)
+              (fun (u : Unit) =>
+                acCons (acct ow (token 1) am3 amZero)
+                  (acCons (acct sv (token 2) am3 amZero) acNil))
+              (wEq funded 1w))
+            spNil)
+          (intent (token 1) (token 2) (seal Amount am3) (seal Amount am2)
+            (seal Height htZero) am4 (window ht1 ht1) ht5 (nullifier 1)
+            ow (sig fxIntent7R fxIntent7S))
+          (quote (seal Amount am3) sv)))
+        (key (attTakePt (bqUnwrap (atKey sd0 wkNil))))
+        (key (attTakePt (bqUnwrap (atKey sd1 wkNil))))
+        (key fxKey7) (key fxKey9)))
+      (htSucc htZero)
+      (htSucc (htSucc htZero))
+      (htSucc (htSucc (htSucc (htSucc (htSucc htZero)))))
+      (amSucc amZero)
+      (amSucc (amSucc amZero))
+      (amSucc (amSucc (amSucc amZero)))
+      (amSucc (amSucc (amSucc (amSucc amZero))))
+      (botGenSeed 10w) (botGenSeed 20w))

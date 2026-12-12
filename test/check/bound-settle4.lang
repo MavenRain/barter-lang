@@ -1,0 +1,4 @@
+-- settle4 must retain the bounded intent, quote and height widths.
+def wideSettle4 : Params -> Book -> Intent -> Quote -> Certificate -> Height -> Fe -> Share -> Sigs -> Amount -> Verdict Outcome :=
+  fun (p : Params) (b : Book) (i : Intent) (q : Quote) (c : Certificate) (h : Height) (z : Fe) (e : Share) (sigs : Sigs) (a : Amount) =>
+    settle4 p b i (quote (seal Amount (amScale h a)) (qtSolver q)) c h z e (shN e) (shN e) sigs

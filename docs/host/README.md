@@ -21,7 +21,7 @@ These files make the language and its Wasm target:
   `test/notrap/`, `test/barterd/`, `test/json/`, `test/noir/`, `test/tfhe/`,
   `test/bristol/`, `test/review.sh`, `test/fronttool.c`, `test/pathtool.c`,
   `test/notraptool.c`, `test/barterdtool.c`, `test/wrktool.c`,
-  `test/pricetool.c`, `test/reporttool.c`, `test/tfhetool.c` and
+  `test/wrkparamtool.c`, `test/pricetool.c`, `test/reporttool.c`, `test/tfhetool.c` and
   `test/bristoltool.c`
 - the Noir packages and offline runner: `noir/barter/`, `noir/intent/`,
   `noir/cross/`, `noir/elig/`, `noir/share/` and `noir/make.sh`
@@ -30,7 +30,7 @@ These files make the language and its Wasm target:
 - the build and gate files: `Makefile`, `test/gate.sh` and `PIN`
 - the host docs: `docs/host/README.md`, `docs/host/CAPABILITY.md`,
   `docs/NOIR-RELATIONS.md`, `docs/TFHE-CIRCUIT.md`,
-  `docs/BRISTOL-CIRCUIT.md` and `formers/tcc-wasm.md`
+  `docs/BRISTOL-CIRCUIT.md`, `docs/WRK-PARTY.md` and `formers/tcc-wasm.md`
 
 ## Build
 
@@ -111,7 +111,9 @@ build/langc [--kit] bristol PROG [--amt A] [--ht H]
 - `abi` prints one line for each entry: the name of an old-form entry,
   or `NAME slot S out O err E` for a host-form entry (see "Host
   form"). S is the slot words, O is the out words, and E is 1 when
-  status 2 puts a reason in out word 0.
+  status 2 puts a reason in out word 0. A wide result appends
+  `wide B W`, the byte offset and reserved word count including the
+  length slot.
 - `build` writes the Wasm module to `OUT`. On this target, `--runtime`
   gives the same bytes.
 - `report` (`src/front/report.{h,c}`, schema `barter-t5-static-v1`,
@@ -200,9 +202,15 @@ S9a adds the host form of an entry (Q-S9-3 (a), Q-S9-4 (a), Q-S9a-1
   (`Share` is 5723 words: `shN` plus two `WLL` slots of `1 + 44 * 65`
   words each, covering L <= 22, Q-S9c-2 (a)). Active inner cells check
   the inner count guard (status 1 above 64).
-- The heap starts after the slots, at byte 192 + 8 times the slot
-  words. It is a bump heap. Each call sets the heap pointer to this
-  base, and a loop with a `reset` sets it back after each step.
+- A wide result reserves W words just after the input slots. A
+  `WkBuf` allows 65536 payload words plus a count. For example,
+  `wkOnEval slot 65545 out 1 err 1 wide 524552 65537` takes an
+  eight-word seed and a counted input. On success the output count
+  appears at byte 0 and again before the payload at byte 524552.
+- The bump heap starts at byte `192 + 8 * (S + W)`. S counts input
+  slot words. W counts reserved wide result words and is zero for
+  ordinary results. Each call restores this base. A loop with a
+  `reset` restores its heap pointer after each step.
 - The entry returns a status: 0 is ok, 1 is a failed bound or tag guard,
   and 2 is a failed law. A list count above its bound, a bad tag, a
   `Height` input of 2^32 or more, or an `Amount` or `Height` operation
@@ -384,8 +392,9 @@ Decision record: `docs/PLAN.md` sections 1 and 2.
   by internal IR helpers (`helper_count`) and then any emitted Wasm
   crypto kernel functions (14 for non-pairing kernels, 37 with
   `pairingCheckC`). Each entry first sets the heap pointer to its heap
-  base: 0 for an old-form entry, the end of the slots for a host-form
-  entry. Thus each call starts with an empty heap.
+  base. This is 0 for an old-form entry and the end of the input slots
+  and any wide result for a host-form entry. Each call starts with an
+  empty heap.
 - The IR locals share Wasm locals. An IR local gets a new Wasm local
   only when no earlier one is free (live-interval reuse). Each entry
   has three scratch locals after its local slots.
@@ -423,15 +432,16 @@ check-clang` compiles the same sources with
 `cc -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only`.
 
 Per Q-S0-17 (b) and D-4, `src/barterd/`, `test/barterdtool.c`,
-`test/wrktool.c`, `test/pricetool.c`, `test/reporttool.c` and
-`test/barterd/` contain no crypto code, no `#include` of `crypto/` and no
-crypto identifiers; `src/barterd/`, `test/wrktool.c` and
-`test/reporttool.c` contain no `#include` of `front/` or `crypto/`; and
-`BARTERD_*`, `WRK_TOOL`, `PRICE_*` and `REPORT_*` Makefile lists name no
-file of `src/crypto/` or `src/front/`. `build/wrktool` links libc and
-`src/barterd/wasm_interp.c` only and provides five preprocessing modes:
-`cot`, `bits`, `rawtriples`, `prep`, and `abort`. All cryptography runs
-inside the Wasm module on the 37-opcode interpreter of `src/wasmop.h`.
+`test/wrktool.c`, `test/wrkparamtool.c`, `test/pricetool.c`,
+`test/reporttool.c` and `test/barterd/` contain no crypto code, no
+`#include` of `crypto/` and no crypto identifiers; `src/barterd/`,
+`test/wrktool.c`, `test/wrkparamtool.c` and `test/reporttool.c` contain
+no `#include` of `front/` or `crypto/`; and `BARTERD_*`, `WRK_*`,
+`PRICE_*` and `REPORT_*` Makefile lists name no file of `src/crypto/`
+or `src/front/`. `build/wrktool` links libc and
+`src/barterd/wasm_interp.c` only. Its seven modes exercise the two WRK
+modules in one process. The guest runs the protocol primitives on the
+37-opcode interpreter of `src/wasmop.h`.
 The interpreter decodes each function body once, checks memory and stack
 bounds, refuses imports, custom section 0 and Data sections, and enforces
 a step limit (`WASM_STEP_LIMIT_DEFAULT` = 50000000000; 0 means
@@ -455,7 +465,8 @@ build/barterd serve --port P [--limit N] MODULE.wasm LOG
   `ok funcs=F exports=E globals=G pages=P max_ctrl=C` on stdout.
 - `call`: runs an exported entry (one call or stdin batch `-`) with the
   token grammar of `test/run-wasm.mjs` (`at:B:W,...`, `out:N`, `err:E`,
-  `mem:B:N`, optional `w` suffix) and prints `STATUS [WORDS]` or `trap`.
+  `mem:B:N`, `wide:B:M`, optional `w` suffix on input words) and prints
+  `STATUS [WORDS]` or `trap`.
 - `replay`: replays `LOG` against `govStepT1` using the Replay step
   protocol. In text mode it prints `step K h H KIND accept next X paid Y`
   or `step K h H KIND reject WHY` for each entry, then
@@ -530,26 +541,98 @@ fill|amend|deposit|withdraw [OFF:W,W,... ...]
   6452-word `Entry` payload image; the record name sets the tag word (`0`
   fill, `1` amend, `2` deposit, `3` withdraw).
 
+## WRK test host
+
+From the repository root, build the driver and its two guest modules.
+The following example runs three parties on the small circuit.
+
+```sh
+make -j 1 build/wrktool build/wrk.wasm build/wrkon.wasm
+build/wrktool e2e 3 4/3 --stats
+```
+
+Use `build/wrktool MODE N ...` with 2 to 4 parties. All modes take
+`--wasm PATH` (default `build/wrk.wasm`). Only `e2e` and `abortonline`
+also take `--wasm-on PATH` (default `build/wrkon.wasm`). The driver
+knows every seed, routes every message and checks clear values. It
+uses fixed test inputs. It provides no network transport or privacy.
+
+| Mode and arguments after N | Operation and result |
+|---|---|
+| `cot ROWS` | Check a positive number of correlated OT rows per directed pair. Report batches, checked rows, mismatches, rejects and steps. |
+| `bits COUNT`, `rawtriples COUNT` | Check authenticated bits or raw AND triples. Use multiples of 32 from 32 to 512. Report bit checks, MAC and triple errors and steps. |
+| `prep PROFILE` or `prep AND IN` | Produce and check one triple per AND and one bit per input and AND. Report pool sizes, clear and MAC checks, calls and steps. Explicit counts default to B = c = 4. |
+| `abort` | Inject COT, CM, OB, BITS, CC and SAC separately on a small preparation. Require 6/6 rejections. |
+| `e2e PROFILE` | Preprocess, garble, evaluate, digest and sign. Run settlement for 4/3 and 64/32. See the result fields below. |
+| `abortonline` | Prepare 4/3 once. Replay the online stages with seven separate faults against the same read-only pools. Require 7/7 detections. |
+
+Profiles use `test/bristol/` and least significant bit first within each
+of the six inputs. Only `e2e` and `abortonline` read the circuit.
+
+| Profile | File | AND / inputs | B = c | o m wl s hc so | Settlement |
+|---|---|---:|---:|---|---|
+| `1/1` | `tiny.txt` | 15 / 6 | 9 | `1 1 1 0 1 1` | skipped |
+| `4/3` | `small.txt` | 159 / 21 | 6 | `3 2 2 1 2 4` | profile 1 |
+| `64/32` | `full.txt` | 24676 / 288 | 4 | `3 2 2 1 2 4` | profile 2, offline |
+
+- `cot` and `prep` accept `--L` (multiples of 512 through 7680) and
+  `--s` (40 or 128). Their defaults and the fixed online settings are
+  L = 4096 and s = 40. Only `prep` takes `--B` (at least 2) and
+  `--c` (positive). Counts must fit the stream and pool bounds.
+- `prep` and `e2e` accept `--stats` for stage counts. Capture both
+  streams. `prep --stats` writes `[prep]` stage counts to stderr (also
+  enabled automatically for `64/32`) and the final summary line to
+  stdout. `e2e --stats` writes `[prep]` and `[e2e]` garble stage counts
+  to stderr and writes the intermediate `topo`, `online`, `cd`, `att`
+  and (for `4/3` and `64/32`) `settle` stage lines to stdout ahead of
+  the final summary line.
+- `e2e N PROFILE --circ PATH` overrides the file for that profile.
+  The parser requires six widths in 1..64, one output bit, 1..1048576
+  gates, sequential output wires, earlier inputs and XOR, INV or AND.
+  The AND, input, gate and wire totals must match the preset. Use the
+  built-in files for validation. Digest initialization uses a preset
+  header selected by gate and wire counts, even for an override.
+- `--fault SPEC` selects one injection. For `cot` use `U`, `CK` or
+  a location such as `P0:cotR2:CK:0:0` (party, step, slot, word, bit).
+  For `bits` and `rawtriples` use CM, OB, BITS_SUM or BITS_MAC.
+  For `prep` use a fault from `abort` or TRI_D. For `e2e` use MULD,
+  LAM, GC, KEY, SIG, CD or OUT. `--fault SIG` and `--fault CD` require
+  `4/3` or `64/32` (rejected upfront with exit 2 on `1/1`, which skips
+  settlement). Use 4/3 to exercise all seven, including settlement.
+
+An honest `e2e` reports the output bit, agreement with clear evaluation,
+`key_bad` and `lam_bad` counts (both must be zero), signing, settlement,
+total calls and interpreter steps. `sig ok` means signing completed.
+`settle na` skips verification on 1/1. The other profiles require
+attestation and print `settle 1` for a fill or `settle belowFloor` for
+a valid zero result. A successful fault test reports detection. Exit
+0 indicates success, 1 a failed check or execution error, and 2 a
+usage, input or setup error.
+
+`build/wrkparamtool` checks parameter boundaries, parser failures and
+topology without running the protocol. See the [party program](../WRK-PARTY.md)
+and [validation record](../VALIDATION.md) for the layouts and measurements.
+
 ## Gate
 
-`make check` prints these lines when it is GREEN (`test/gate.sh`, then
-`test/review.sh`, `build/fronttool` and `build/pathtool`):
+`make check` runs `test/gate.sh`, then `test/review.sh`, `build/fronttool`,
+`build/pathtool` and `build/wrkparamtool`. The table lists the success lines.
 
 | Line | What the gate does |
 |---|---|
 | `examples: 37 checked, 0 failed` | `langc check` accepts each `examples/*.lang` file (`--kit` for each file of `examples/kit.txt`) |
 | `parse refusals: 19 checked` | each `test/parse` file fails with the code in `test/parse/expect.txt`; one file has 1100 nested parentheses |
-| `check refusals: 207 checked` | each `test/check` file fails with the code in `test/check/expect.txt`; the `PATH_END` message shows both normal forms |
+| `check refusals: 208 checked` | each `test/check` file fails with the code in `test/check/expect.txt`; the `PATH_END` message shows both normal forms |
 | `kit-only refusals: 10 checked` | each `REFUSE_KIT` row refuses a kit item in guest mode only: `langc --kit check` accepts the file |
 | `time hint: 1 checked` | a `REFUSE_TIME` refusal names the op-count form (`len r`, an `OpPos`) |
 | `kernel suffix: 1 checked` | the text line of a mapped code ends with the kernel code: `test/check/read-amount.lang` gives `REFUSE_DIV` and `(kernel REFUSE_READ)` |
-| `json refusals: 226 checked` | `langc check --json` exits 1 for each row of `test/parse/expect.txt` and `test/check/expect.txt`: the code and a hint are on stdout, and stderr is empty |
+| `json refusals: 227 checked` | `langc check --json` exits 1 for each row of `test/parse/expect.txt` and `test/check/expect.txt`: the code and a hint are on stdout, and stderr is empty |
 | `json lines: 5 checked` | for each line of `test/json/expect.txt`, `langc check --json` gives the exit code of the line and the stdout of its `test/json` file; `check --json` with no file and with a file that does not exist exits 2 with no JSON |
 | `fmt idempotent: 38 checked` | for `domain/domain.lang` and each example, the `fmt` text is canonical: `fmt` of that text gives the same text, and `fmt --check` exits 0 with no output |
 | `fmt not canonical: 1 checked` | `fmt --check` refuses `test/fmt/check.lang` at line 3 |
 | `fmt usage: 1 checked` | an unknown `fmt` argument is a usage error (exit 2) |
 | `evals: 193 checked` | `langc eval` gives each result in `test/eval/expect.txt` (including 9 S9d lockstep rows) |
-| `crypto oracle: 1355 rows, 0 mismatches` | `build/cryptotool` (`test/cryptotool.c`, with NIST ACVP FIPS 203 vectors in `test/mlkem_acvp.h`) prints one row for each oracle value: a kit file (including `test/crypto/wrk.lang` with 249 rows and `test/crypto/mlkem.lang` with 105 rows), a def, its arguments and the result. `langc --kit eval` gives the result of each row |
+| `crypto oracle: 1508 rows, 0 mismatches` | `build/cryptotool` emits the kit file, definition, arguments and reference result for each case. `langc --kit eval` agrees on all rows, including 402 in `test/crypto/wrk.lang` and 105 in `test/crypto/mlkem.lang` (NIST ACVP FIPS 203 vectors in `test/mlkem_acvp.h`). |
 | `pairing fuel: prPccFuel exit 1, EVAL_FUEL` | on the arguments of the first `prPcc0` row, `langc --kit eval test/crypto/pairing.lang prPccFuel` (57 pairs) exits 1 with `EVAL_FUEL`: the check of the file uses 2169939 of the 160000000 steps, thus one call of `pairingCheckC` can then do 55 pairs at most |
 | `pairing fuel: prF3And exit 1, EVAL_FUEL` | on the same arguments, `langc --kit eval test/crypto/pairing.lang prF3And` exits 1 with `EVAL_FUEL`: `prF3And` is `sAnd (inl unit) X` (X is the 57 pair call of `prPccFuel`) and an `sAnd` argument is a value at the call, thus the eval does X |
 | `pairing fuel: prF3All exit 0, value 0` | on the same arguments, `langc --kit eval test/crypto/pairing.lang prF3All` exits 0 and prints 0: `prF3All` is `feAll (inl unit) (fun (u : Unit) => X)` and the `feAll` tail is a function, thus the eval does not do X |
@@ -563,23 +646,28 @@ fill|amend|deposit|withdraw [OFF:W,W,... ...]
 | `builds: 1 checked` | `langc --kit build examples/functions.lang -o OUT` writes a module that `wasm-validate` accepts |
 | `ir: 37 lowered` | `langc ir` lowers each `examples/*.lang` file (`--kit` for each file of `examples/kit.txt`) and gives one `func` line for each `abi` line; `examples/functions.lang` has at least one entry |
 | `ir refusals: 10 checked` | `langc --kit check` accepts and `langc --kit ir` refuses `test/ir/closure.lang`, `kmap.lang`, `tree.lang`, `spine.lang`, `lazy.lang`, `hop.lang`, `memclash.lang`, `amsucc.lang`, `amelim.lang` and `entryparams.lang` (513 parameters, `ENTRY_PARAMS`), each with its code |
-| `ir lowerings: 14 lowered` | the `langc --kit ir` text of `test/ir/natops.lang` and `test/ir/block.lang` is `test/ir/natops.ir` and `test/ir/block.ir`; `langc --kit ir` lowers `test/ir/memnohost.lang`, `test/ir/slot.lang`, `domain/t1.lang`, `domain/wrk.lang`, `test/ir/ptmulc.lang`, `test/ir/p2c.lang`, `test/ir/scc.lang`, `test/ir/pcc.lang`, `test/ir/kernel.lang`, `test/ir/pairing.lang`, `test/ir/honk.lang` and `test/ir/empty-fold.lang` |
+| `ir lowerings: 15 lowered` | `langc --kit ir` matches the saved `natops.ir` and `block.ir` in `test/ir/`. It also lowers `memnohost.lang`, `slot.lang`, `ptmulc.lang`, `p2c.lang`, `scc.lang`, `pcc.lang`, `kernel.lang`, `pairing.lang`, `honk.lang` and `empty-fold.lang` there, plus `domain/t1.lang`, `domain/wrk.lang` and `domain/wrkon.lang`. |
 | `no-memory-export: 2 checked` | the modules of `test/ir/natops.lang` and `test/ir/memnohost.lang` have no host-form entry and export no memory |
 | `refused builds: 3 checked` | `langc --kit build` refuses `test/ir/deepnest.lang` (`WASM_DEPTH`), `manylocals.lang` (`WASM_LOCALS`, 50175 locals) and `bigbody.lang` (`WASM_BODY`, 7724906 bytes): exit 1, one stderr line, and no `.wasm` file stays |
 | `notrap modules: 4 checked` | `langc build` writes the modules of `test/ir/natops.lang`, `test/ir/block.lang` and `examples/state-no-history.lang`, and `wasm-validate` accepts each one. `build/notraptool` (`test/notraptool.c`) accepts these three modules and the module of `examples/functions.lang`: no `unreachable`, no `memory.grow`, only the opcodes of `src/wasmop.h`, a divisor guard before each `i64.div_u` and `i64.rem_u`, and memory 0 with maximum = minimum. `build` lowers the `state` family of `examples/state-no-history.lang` as a plain family |
 | `notrap bad rows: 7 checked` | `build/notraptool` refuses each module of `test/notrap/bad/` (`wat2wasm` makes it from its `.wat` file): exit 1 and the message of its line in `test/notrap/bad/expect.txt`. The 7 modules have `unreachable`, `memory.grow`, an `i64.div_u` and an `i64.rem_u` with no guard, a memory maximum above the minimum, a memory with no maximum, and `i32.add` (an opcode that is not in `src/wasmop.h`) |
 | `spine evals: 10 checked` | `langc --kit eval` gives each eval of `test/ir/spine.lang` at 4 |
-| `wasm: 51 modules valid` | all examples, `test/ir/natops.lang`, `block.lang`, `proof-trap.lang`, `memnohost.lang`, `slot.lang`, `domain/t1.lang`, `domain/wrk.lang`, `ptmulc.lang`, `p2c.lang`, `scc.lang`, `pcc.lang`, `kernel.lang`, `pairing.lang` and `honk.lang` pass validation and `build/notraptool` |
+| `wasm: 52 modules valid` | All examples, `domain/t1.lang`, `domain/wrk.lang`, `domain/wrkon.lang` and twelve files under `test/ir/` pass validation and `build/notraptool`. These are `natops.lang`, `block.lang`, `proof-trap.lang`, `memnohost.lang`, `slot.lang`, `ptmulc.lang`, `p2c.lang`, `scc.lang`, `pcc.lang`, `kernel.lang`, `pairing.lang` and `honk.lang`. |
 | `differential: 1846 cases, 0 mismatches` | node and `langc eval` agree on every grid case; a `trap` fails. For each module, `langc eval PROG -` gives all the expected values in one batch (Q-S9a-2 (a)). Host-form entries (`slot bytes,` in the IR) go to the host rows, not to the grid |
-| `barterd check: 51 modules checked` | `build/barterd check` validates all 51 built gate Wasm modules (exit 0 and `ok`) |
+| `barterd check: 52 modules checked` | `build/barterd check` accepts every gate module (exit 0 and `ok`). |
 | `barterd differential: 1846 cases, 0 mismatches` | `build/barterd call MODULE -` agrees with `langc eval` and Node on all 1846 grid cases across 40 modules (Q-S10-7 (a)) |
 | `t1 barterd rows: 74 run, 0 mismatches` | `build/barterd call` agrees with Node and pinned wants on all 52 D and 22 G rows of `domain/t1.lang` (Q-S10-7 (a)) |
-| `t1 rows: 52 diff, 22 golden, 4 abi, 9 ir, 4 locals, 0 mismatches` | the host rows of `domain/t1.lang` (`test/ir/t1-rows.txt`, 91 rows, 1526 pages, 42/64 helpers): two builds give the same bytes, and the module exports `memory`. Covers `sdExpandT1` (RFC 8439, 36 Wasm locals), `gsAmendT1` (`slot 7597 out 1 err 1`, 86 Wasm locals, 46703 heap words, certificate and untrusted `Params` golden rows), `settleT1` (`slot 29253 out 1 err 1`, 9668 Wasm locals, 12446967 heap words, 9 cheap D rejects, 8 full-verify G rows) and `govStepT1` (`slot 31558 out 2 err 1`, 9671 Wasm locals, 12457782 heap words, 23 pinned-want D rows, 3 bound/tag G rows, 4 full-verify fill G rows including `fiNext` above `ssAt` with `ssNext != ssCur`). When a D row carries a non-empty want (Q-S9d-U5-1 (a)), `hostrows` checks eval (and thus Node) against that want as well |
+| `t1 rows: 52 diff, 22 golden, 4 abi, 9 ir, 4 locals, 0 mismatches` | `test/ir/t1-rows.txt` checks all four `domain/t1.lang` entries. Two builds agree byte for byte and export `memory` (1539 pages). Differential rows with a pinned output also require the evaluator and Node to agree with that value (Q-S9d-U5-1 (a)). See the T1 counts below. |
 | `wrk barterd rows: 126 run, 0 mismatches` | `build/barterd call` agrees with Node and pinned wants on all 118 D and 8 G rows of `domain/wrk.lang` (Q-S14b-4 (a), Q-S14b2-3 (a) to Q-S14b2-7 (a), Q-S14b3-1 (a) to Q-S14b3-9 (a)) |
 | `wrk rows: 118 diff, 8 golden, 30 abi, 68 ir, 30 locals, 0 mismatches` | the host rows of `domain/wrk.lang` (`test/ir/wrk-rows.txt`, 254 rows, 3459 pages, 30 entries, 33 helpers): two builds give the same bytes, and the module exports `memory`. Covers wide-out ABI entries (`wkEchoT1`, `wkStepProbeT1`, `wkConsT1`), WRK base primitive entries (`wkHashT1`, `wkStreamT1`, `wkTransposeT1`, `wkGfMulT1`), ML-KEM-768 BDDMN17 base OT entries (`wkBotRecv1`, `wkBotSend`, `wkBotRecv2`), OOS17 binary COT entries (`wkCotInit`, `wkTnRand`, `wkCotR1`, `wkCotS1`, `wkCotR2`, `wkCotS2`), `F_Commit`/`F_Rand`/`Pi_Open` entries (`wkTnCommit`, `wkTnOpen`, `wkTnCoins`, `wkTnOpenOut`, `wkTnOpenChk`), Fig. 4.16 bits check entries (`wkTnBitAcc`, `wkTnBitZ`, `wkTnBitChk`), raw AND triple entries (`wkTriD`, `wkTriW`, `wkTriZ`), and `Pi_TripleBucketing` entries (`wkBkDE`, `wkBkF`, `wkBkComb`) |
 | `wrktool prep n=3 and=15 in=6 B=9 c=9 L=4096 s=40: triples 15, bits 21, clear ok, tri_bad 0, mac_bad 0, calls 810, steps 14802893889` | `build/wrktool prep 3 1/1` runs full 3-party HSS17 preprocessing on `build/wrk.wasm` and checks all 15 triples and 21 wire bits in the clear (Q-S14b3-7 (a)) |
-| `wrktool prep n=3 and=159 in=21 B=6 c=6 L=4096 s=40: triples 159, bits 180, clear ok, tri_bad 0, mac_bad 0, calls 1198, steps 26926619018` | `build/wrktool prep 3 4/3` runs full 3-party HSS17 preprocessing on `build/wrk.wasm` and checks all 159 triples and 180 wire bits in the clear (Q-S14b3-7 (a)) |
-| `wrktool abort n=3: 6/6 rejected (COT CM OB BITS CC SAC)` | `build/wrktool abort 3` injects one fault in each check family (`COT`, `CM`, `OB`, `BITS`, `CC`, `SAC`) and confirms honest-party status-2 rejection (`build/wrktool` modes: `cot`, `bits`, `rawtriples`, `prep`, `abort`) |
+| `wrktool abort n=3: 6/6 rejected (COT CM OB BITS CC SAC)` | `build/wrktool abort 3` injects one fault in each preprocessing check family and confirms honest-party status-2 rejection. |
+| `wrktool e2e n=2 and=15 in=6: out 1, clear ok, key_bad 0, lam_bad 0, sig ok, settle na, calls 403, steps 5470472232` | `build/wrktool e2e 2 1/1` runs the tiny circuit through signing with two parties. Settlement is skipped. |
+| `wrktool e2e n=4 and=15 in=6: out 1, clear ok, key_bad 0, lam_bad 0, sig ok, settle na, calls 1657, steps 29976628170` | `build/wrktool e2e 4 1/1` checks the same circuit with the maximum party count. |
+| `wrktool e2e n=3 and=159 in=21: out 1, clear ok, key_bad 0, lam_bad 0, sig ok, settle 1, calls 1390, steps 29666568574` | `build/wrktool e2e 3 4/3` replaces the separate `prep 3 4/3` check. It runs preprocessing and the online steps through a settled fill. |
+| `wrktool abortonline n=3: 7/7 rejected (MULD LAM GC KEY SIG CD OUT)` | `build/wrktool abortonline 3` uses the 4/3 pools to test seven faults. Each must be detected at its exact target step with the expected guest rejection reason or host check failure. |
+| `wrkon barterd rows: 106 run, 0 mismatches` | `build/barterd call` matches Node and the expected results on all 106 execution rows. |
+| `wrkon rows: 98 diff, 8 golden, 15 abi, 31 ir, 15 locals, 0 mismatches` | `test/ir/wrkon-rows.txt` covers 14 party steps and `settleT4`. Each entry has a status-2 case. Two builds of `domain/wrkon.lang` agree byte for byte and export the 15 entries and `memory`. |
 | `slot barterd rows: 80 run, 0 mismatches` | `build/barterd call` agrees with Node and wants on all 59 D and 21 G rows of `test/ir/slot.lang` |
 | `slot rows: 59 diff, 21 golden, 9 abi, 5 ir, 2 locals, 0 mismatches` | the same checks for `test/ir/slot.lang` (20 host-form entries, `test/ir/slot-rows.txt`): D rows for each entry, with full lists of 1024 cells for `pSpent` and `pBkCan`; `pShare` (`slot 5723 out 1 err 1`) nested `WLL`/`WL` rows (0/1/2 cells, outer 44/45, inner 64/65, partial chunks); G rows for RFC 8439 sections 2.3.2 and 2.4.2, the 128-bit `decayTest` and the one-word `Amount` bound; an ir row for a `reset` loop; locals rows `ccBlockT1` 38 and `pBkCan` 36 |
 | `kernel barterd rows: 51 run, 0 mismatches` | `build/barterd call` agrees with Node and wants on all 38 D and 13 G rows of `test/ir/kernel.lang` |
@@ -597,7 +685,7 @@ fill|amend|deposit|withdraw [OFF:W,W,... ...]
 | `reporttool: 23 pass, 0 fail` | `build/reporttool` Mode R (`test/reporttool.c` with `build/barterd`, `t1.wasm` and `test/barterd`) passes 23 rows: golden (`test/barterd/json/*.json`), strict RFC 8259 grammar and text-parity checks for all 6 logs of `test/barterd/expect.txt`, golden and grammar checks for `limit.json`, `usage_json_dump`, `io_missing_log` and `io_unwritable_stdout` |
 | `reporttool: 11 pass, 0 fail` | `build/reporttool` Mode S (`test/reporttool.c` with `build/langc` and `test/json`) passes 11 rows: golden and strict RFC 8259 grammar checks for the 5 rows of `test/json/report-expect.txt` (`report-params.json`, `report-swap.json`, `report-spend.json`, `report-base.json`, `report-read-amount.json`) and `static_missing_file` |
 | `barterd limit: exit 3, limit steps` | `build/barterd replay --limit 1000` on `test/barterd/replayRow.log` exits 3 and prints `halt genesis limit steps` |
-| `barterd no crypto: 5 paths, the Makefile lists and the includes checked` | static check confirming zero `crypto/` includes and zero crypto words in `src/barterd`, `test/barterdtool.c`, `test/pricetool.c`, `test/reporttool.c` and `test/barterd`, zero `src/crypto` or `src/front` entries in `BARTERD_*`/`PRICE_*`/`REPORT_*` Makefile lists, and zero `#include "(front|crypto)/` lines in `src/barterd` and `test/reporttool.c` (Q-S0-17 (b)) |
+| `barterd no crypto: 7 paths, the Makefile lists and the includes checked` | static check confirming zero `crypto/` includes and zero crypto words in `src/barterd`, `test/barterdtool.c`, `test/wrktool.c`, `test/wrkparamtool.c`, `test/pricetool.c`, `test/reporttool.c` and `test/barterd`, zero `src/crypto` or `src/front` entries in `BARTERD_*`/`WRK_*`/`PRICE_*`/`REPORT_*` Makefile lists, and zero `#include "(front|crypto)/` lines in `src/barterd`, `test/wrktool.c`, `test/wrkparamtool.c` and `test/reporttool.c` (Q-S0-17 (b), D-4) |
 | `poseidon_nr table: 223 lines, same as src/front/poseidon_nr.h` | `build/poseidongen nrh` equals `src/front/poseidon_nr.h` |
 | `noir rows: 2 checked` | `build/langc noir test/noir/{gov,none}.lang` equals `test/noir/{gov,none}.nr` |
 | `noir refusals: 1 checked` | `build/langc noir test/noir/refuse/clash.lang` exits 1 with 0 stdout bytes and `langc: REFUSE_NOIR: ` |
@@ -621,6 +709,17 @@ fill|amend|deposit|withdraw [OFF:W,W,... ...]
 | `review regressions: passed` | `test/review.sh` passes (including source-only replay host no-crypto, Makefile isolation and ASCII checks) |
 | `domain regressions: passed` | `build/fronttool` (the domain declaration rows) passes |
 | `path regressions: passed` | `build/pathtool` (the path rows) passes |
+| `wrk parameter regressions: 0 failures across 42 cases` | `build/wrkparamtool` accepts the supported profiles and checks invalid parameters, settlement-only fault gating on `1/1`, circuit parsing, preset gate/wire checks and scheduling bounds. |
+
+The T1 build in this gate has 42 helpers. The IR heap sizes are in
+words. The locals column counts Wasm locals after lowering.
+
+| T1 entry | Slots | Out | Err | Wasm locals | IR heap words |
+|---|---:|---:|---:|---:|---:|
+| `sdExpandT1` | 10 | 16 | 0 | 36 | 28 |
+| `gsAmendT1` | 7597 | 1 | 1 | 86 | 46703 |
+| `settleT1` | 29253 | 1 | 1 | 9670 | 12554047 |
+| `govStepT1` | 31558 | 2 | 1 | 9673 | 12564862 |
 
 The gate also checks the usage and IO exit codes (including `langc noir`
 with no program, 6 `langc tfhe` usage cases and 6 `langc bristol` usage
@@ -650,6 +749,10 @@ module of at most 64 MiB. `test/run-wasm.mjs` has a host form:
 `at:B:W,W,...` writes words at byte B after it sets the memory to 0,
 `out:N` reads N out words on status 0, `err:E` reads out word 0 on
 status 2, and `mem:B:N` reads N words at byte B on status 0.
+`wide:B:M` reads a count K followed by K words at byte B on status 0,
+after any fixed outputs and memory reads. B must be eight-byte aligned
+and K <= M <= 131072. Use M = W - 1 from the ABI, for example
+`out:1 err:1 wide:524552:65536` for the WRK online party steps.
 
 ## Known limits
 

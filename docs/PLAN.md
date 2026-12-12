@@ -1122,8 +1122,8 @@ Q-S9-4 The `Seed` entry input. RULED (a) "Fixed slot in S9a
 parameter, so its 8 words (one i64 each, low 32 bits kept) are the first
 slot at byte 192. S9a adds the kit T1 entry `sdExpandT1` (`Seed`, block
 index, tag -> 16 out words) with differential rows against `langc eval`
-and golden rows of the RFC 8439 answers. OI-25 stays open for the S14b
-consumer.
+and golden rows of the RFC 8439 answers. This left OI-25 open at S9a.
+The WRK consumers closed it at S14b.
 
 Q-S9a-1 Result encoding for `Verdict A` and `Sum Unit R`. RULED (a)
 (Recommended): for `Verdict A`, `accept a` returns status 0 with the out
@@ -2034,7 +2034,7 @@ the kit row "a trap is equal to a trap". The host crypto ABI and
   gates at `64 / 32`), output on the last wire. `build/bristoltool`
   (`test/bristoltool.c`) is the independent simulator and guest-parity
   tool. The amendment tally circuit waits for a domain tally word (OI-29).
-  See `docs/BRISTOL-CIRCUIT.md`.
+  See `docs/BRISTOL-CIRCUIT.md` and `docs/WRK-PARTY.md`.
 - T5: a JSON report with two single-line buffered producers (Q-S11-1 to
   Q-S11-9 (a)): `langc [--kit] report PROG` (`src/front/report.{h,c}`,
   schema `barter-t5-static-v1`) reports check diagnostics, progress
@@ -2298,8 +2298,8 @@ gate; logs that are kept come from a serial run.
 | S13a | T3 TFHE Boolean circuit export (pure addition; Q-S0-15 (a), Q-S13-1 to Q-S13-5 (a), Q-S13-10 (a), Q-S13-11 (a)): `langc [--kit] tfhe PROG [--amt A] [--ht H]` (`src/front/tfhe.{h,c}`, `REFUSE_DEPTH` in `src/front/codes.c`), RFC 8785 JSON Lines (`program`, `circuit` `"cross"` for `decayTest`, `committee`), fixed OI-14 TFHE profile (`LWE_N = 918`, `q = 2^64`, share noise `2^46`, cap 1024, keygen EXTERNAL), F1 depth rule and static bound `2 * (amt + ht + 2) + 2 * clog2(ht) + 1` (434 gates / depth 22 / bound 23 at `4 / 3`; 74041 gates / depth 206 / bound 207 at `64 / 32`; 2048 width pairs swept), independent C simulator `build/tfhetool` (`test/tfhetool.c`: `sim` exhaustive 2,097,152 vectors at `4 / 3` and 1099 fixed vectors at `64 / 32`; `guest` 10 parity vectors), `test/tfhe/` fixtures, 5 T3 gate rows (`rows` 3, `refusals` 1, `io` 1, `sim` 3, `guest parity` 10) plus 6 usage checks in `test/gate.sh`, zero edits to `domain/domain.lang` / `t1.wasm` / `src/barterd/` / `src/wasmop.h`, mutants `m0` PASS with 11 killed + 1 equivalent (`t1`, NOT costs 1; extra depth-rule mutant `t1b` killed), `docs/TFHE-CIRCUIT.md`, `docs/VALIDATION.md` | DONE (2026-12-07) |
 | S13b | Packed `r_share` at fixed OI-14 profile (words mod `q`, lever 1 plus one-permutation chain step; lever 2 not applicable), real `shareVk` and offline proof of record under 4 GiB cap, two public inputs `[it, d]`, `zkCheck` `pubOne` and `settleShare` `it` bind (`itStmt` stays `itMsg`, no layout change; Q-S1-1 (a), Q-S12-2 (a), Q-S13-1 (a), Q-S13-5 to Q-S13-9 (a), Q-S13-12 to Q-S13-14 (a), OI-14, OI-24, OI-27, OI-28): `noir/share` at `N = 918` has 210016 ACIR opcodes, `circuit_size = 615790`, `n = 20` (compile peak 2122.4 MiB); proof of record `verified=1/1` (`vk` 1888 bytes with header `[20, 10, 5]`, `public_inputs` 64 bytes, proof 10304 bytes); `sh noir/make.sh lists OUT`; domain bind `pubOne`, `zkCheck`, `pubShare`, `zkShare`, and `settleShare` (`vdThen`, `itStmt i`) with `s1Accept`, `s1Unfilled`, `s1BadShare`, and `s1BelowFloor` restated and checked; `test/crypto/share.lang` (5 rows), `crypto oracle` 1001 rows, `noir guest parity` 4 rows, `test/ir/t1-rows.txt` regenerated (`L|settleT1|9670`, `L|govStepT1|9673`), `stepFresh.log` and `stepReused.log` regenerated; 43 offline Noir tests, 6 of 6 offline Noir mutants and 10 of 10 bind mutants killed; `docs/NOIR-RELATIONS.md`, `docs/VALIDATION.md` | DONE (2026-12-08) |
 | S14 | T4 Bristol Fashion circuit export for WRK (pure addition; Q-S0-16 (a), Q-S14-1 to Q-S14-7 (a)): `langc [--kit] bristol PROG [--amt A] [--ht H]` writes the `cross` circuit as strict Bristol Fashion text (full adders with 1 AND; 24676 AND gates and 73535 gates at `64 / 32`); independent `build/bristoltool`; 6 gate rows and 6 usage checks; 16 of 16 mutants killed | DONE |
-| S14b | T4 part 2: the WRK party program in the module (Q-S1-2 (a)): base OT, OT extension, preprocessing, garbling, evaluation (OI-13) | NEXT |
-| S14c | `barterd` member mode: the TCP links (Q-S1-3 (a)), the OS seed (Q-S1-4 (a)), the WRK rows (OI-16) | |
+| S14b | T4 WRK party program (Q-S1-2 (a)). S14b1 to S14b3 built the wide ABI, OT and authenticated preprocessing in `wrk.wasm`. S14b4 adds garbling, evaluation, attestation and `settleT4` in `wrkon.wasm` (Plan B). The in-process `wrktool` exercises `cross` through 64/32. See [WRK party program](WRK-PARTY.md). Amendment remains open (OI-26, OI-29). | DONE |
+| S14c | `barterd` member mode: the TCP links (Q-S1-3 (a)), the OS seed (Q-S1-4 (a)), the WRK rows (OI-16) | NEXT |
 | S15 | `langc mcp` and `SKILL.md` | |
 | S16 | `langc serve` and x402 with the C stub facilitator; the price from a local `barterd` at the log head (Q-S1-7 (a), OI-18) | |
 | S17 | `server.json`, `openapi.yaml`, `llms.txt`, `funding.json`, `.github/FUNDING.yml`; the price text (OI-19, OI-20) | |
@@ -2344,8 +2344,14 @@ and S14b. S9 needs S8b to S8d.
   `"liveness":{"guaranteed_output":false,"aborted_run":"liveness_loss","safety":"kept","item":"OI-12"}`,
   with `"protocol":"WRK"` in the static report (`barter-t5-static-v1`)
   only.
-- OI-13 The base OT, the OT extension, the garbling hash and the PRF of
-  the WRK port are fixed at S14b (a question then). No sibling source.
+- OI-13 DONE at S14b. The WRK port uses BDDMN17 `Pi_OT` over FIPS 203
+  ML-KEM-768 K-PKE for base OT and OOS17 active binary correlated OT
+  extension (128 base OTs per directed pair). HSS17 Multi-Party TinyOT
+  supplies authenticated material for Free-XOR BMR (Q-S14b-17 to -19 (a)).
+  The garbling hash `wkHash ku kv g j` implements the two-key PRF with
+  words 0 to 3 of ChaCha20 keyed by `ku || kv`, counter `g`, nonce
+  `(j, 0, 0)`. Tagged `sdExpand` streams use the same block primitive
+  (Q-S14b-3 (a)). These choices assume the required correlation robustness.
 - OI-14 The TFHE parameters, the noise bound of a share and the threshold
   key generation are fixed by Q-S13-5 (a): the gavel-lang parameter set
   `V1_4_PARAM_MESSAGE_2_CARRY_2_KS_PBS_TUNIFORM_2M128` (`LWE_N = 918`,
@@ -2432,12 +2438,20 @@ and S14b. S9 needs S8b to S8d.
   DONE at S13b; the remaining share bind is OI-28.
 - OI-25 The consumer of `sdExpand` (the ChaCha20 seed expander on
   `Seed`) does not exist at S8d (Q-S8d-3 (b)). S9a adds the fixed `Seed`
-  slot at byte 192 and the kit entry `sdExpandT1` (Q-S9-4 (a)). This
-  item stays open for the S14b consumer in the WRK party program
-  (OI-13, Q-S8d-1 (a)).
+  slot at byte 192 and the kit entry `sdExpandT1` (Q-S9-4 (a)).
+  DONE at S14b (OI-13, Q-S8d-1 (a)). Direct WRK consumers include
+  `mkBotR1One` and `mkBotSendPrg` for base OT, `cotRDel` for the party
+  offset, the wire-key and pair-mask streams (WK, ZS, ZX) and `atSk`
+  for signing (ATSK). OS seed acquisition belongs to S14c.
 - OI-26 The consumer of `mpcAtt` (the n-of-n MPC output check,
-  Q-S8d-2 (a), Q-S8d-u1-4 (a)) does not exist at S8d (Q-S8d-3 (b)). S14b
-  connects it on the T4 path into `settle` and `amend`.
+  Q-S8d-2 (a), Q-S8d-u1-4 (a)) does not exist at S8d (Q-S8d-3 (b)).
+  Settlement DONE at S14b (Q-S14b-7 (a)). The separate `settleT4` path
+  reaches `settle4Att`, which checks `mpcAtt (prMembers p) r d sigs`
+  on the fill round and a digest of the statement, circuit, public
+  inputs, quote (solver key and bound output amount) and bit. This
+  requires every member in addition to the usual certificate threshold.
+  Amendment stays OPEN with OI-29. The existing `settle` and `govAmend`
+  paths are unchanged.
 - OI-27 Guest form and T1 statement bind for the T2 Noir relations
   (Q-S12-2 (a), Q-S12-5 (a)). First, `domain/domain.lang` has no public
   form yet for the sealed-amount commitments of `r_intent` and `r_cross`

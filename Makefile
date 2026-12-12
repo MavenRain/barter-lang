@@ -107,6 +107,10 @@ build/pairinggen: gen/pairing.c $(CRYPTO) $(HEADERS)
 build/wrk.wasm: build/langc domain/wrk.lang
 	build/langc --kit build domain/wrk.lang -o build/wrk.wasm
 
+# S14b4 (Q-S14b4-1 (a)): the WRK online module with wide-out entries.
+build/wrkon.wasm: build/langc domain/wrkon.lang
+	build/langc --kit build domain/wrkon.lang -o build/wrkon.wasm
+
 check-clang: build/domain.c
 	$(CC) $(CLANG_FLAGS) $(SRC) build/domain.c
 	$(CC) $(CLANG_FLAGS) $(FRONT_TOOL)

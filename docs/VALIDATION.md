@@ -489,9 +489,8 @@ ir, 1 locals, 0 mismatches` (23), `honk rows: 68 diff, 6 golden, 25 abi,
 33 ir, 25 locals, 0 mismatches` (157). Review, domain and path
 regressions pass. S14b1 later added `domain/wrk.lang` to the gate loop,
 increasing IR lowerings from 13 to 14, valid Wasm modules from 50 to 51,
-and crypto oracle rows to 1112; S14b2 increased crypto oracle rows to
-1246; S14b3 increased crypto oracle rows to 1355 (see the S14b1, S14b2,
-and S14b3 sections below).
+and crypto oracle rows to 1112. S14b2 and S14b3 raised the oracle count
+to 1246 and 1355. See the S14b4 results below for `domain/wrkon.lang`.
 
 ## The mutants of the S9d rows (S9d)
 
@@ -623,7 +622,8 @@ section below). S14b1 later added `domain/wrk.lang`, increasing
 run, 0 mismatches) and `wrk rows`; S14b2 expanded `wrk barterd rows`
 to 64 run and `wrk rows` to 112 rows; S14b3 expanded `wrk barterd rows`
 to 126 run, `wrk rows` to 254 rows, and added three `build/wrktool` gate
-rows (see the S14b1, S14b2, and S14b3 sections below).
+rows. S14b4 keeps the `wrk` rows and adds a separate `wrkon` suite
+and a six-case driver ladder.
 
 ## The mutants of the S10 rows (S10)
 
@@ -1085,8 +1085,8 @@ form and checked. The domain has 24 law definitions, as before.
   `noir guest parity` has 4 rows (`katShareIt` is new). S14b1 later
   increased the crypto oracle to 1112 rows, S14b2 increased it to 1246
   rows with scratch-arena reclamation during type checking, and S14b3
-  increased it to 1355 rows (see the S14b1, S14b2, and S14b3 sections
-  below).
+  increased it to 1355 rows. S14b4 adds 139 comparisons for the online
+  module and T4 settlement.
 
 Fuel and arena use of the largest `langc --kit eval` rows:
 
@@ -1483,3 +1483,217 @@ and five valid boundaries or circuit presets without loading Wasm. The
 eight rejection cases fail on the original driver; all 13 pass with the
 review fix. The full gate and guest artifact hashes above describe the
 unchanged guest code; affected host checks are rerun after this fix.
+
+## S14b4 WRK garbling, evaluation and T4 settlement
+
+The [party program](WRK-PARTY.md) uses a separate `wrkon.wasm` (Plan B).
+The [host guide](host/README.md#wrk-test-host) describes how to run it.
+The WRK runs use a single-process test host. Its deterministic seeds,
+clear checks and fixed proof fixture give no evidence of production
+transport, input privacy or liveness.
+
+### Sequential checks
+
+The pre-review U6 full `sh test/gate.sh` exited 0 with
+`gate: 0 failures`, 86 summary lines and empty stderr. The run took
+11144.518 s. Sampled process-group peaks were 2238955520 bytes RSS
+(2135.2 MiB) and 5097575128 bytes physical footprint (4861.4 MiB),
+both below the 8192 MiB limits. The other checks used a 4096 MiB RSS
+cap and ran one at a time.
+
+That pre-review U6 gate checked 37 examples, 19 parse refusals, 207
+check refusals, 193 evaluations, 15 kit IR lowerings and 52 valid Wasm
+modules. `barterd check` accepted all 52. The Node and `barterd`
+differential runs each reported 1846 cases with zero mismatches. Replay
+checked six logs and three dumps. Guest parity passed on four Noir, ten
+TFHE and ten Bristol cases. The [host guide](host/README.md#gate) lists
+the current post-review summary lines.
+
+Post-review fixes closed 12 verified pre-merge findings: binding
+`Quote` (`qtSolver` on-curve non-infinity and `qtOut` when `bit = 1`)
+into `t4AttDigest` in `atSign` and `settle4Att` (with `t4OutOk` width
+checks), requiring canonical `< r` inputs in `atSign`, moving final
+BN254 Fr circuit-digest reduction into `wkCdStep` (`flags` bit 1) so
+`test/wrktool.c` and `test/wrkparamtool.c` pass the Q-S0-17 (b)
+no-crypto checks enforced by `test/gate.sh` and `test/review.sh`,
+adding `settle4`..`settle4Att` to `bound_domain` in `src/front/check.c`
+(`test/check/bound-settle4.lang`, 208 check refusals and 227 JSON
+refusals) and `fe2..fe7 = 0` checks to `t4WidthOk`, capping `gbJoin`
+at `2 + n * nw <= 65536`, rejecting nonzero `b` on INV gates in
+`cdGate`, gating `abortonline` fault detection strictly on the active
+fault target step and reason code, rejecting `--fault SIG`/`CD` on
+`1/1` and mismatched override gate/wire counts upfront in `wrktool`
+(42 cases in `wrkparamtool`), and guarding `on_eval_gate_ref` stack
+copies in `test/cryptotool.c`. After rebuilding, `make -j 1 build
+check-clang` (13 syntax checks), `sh test/review.sh`, `fronttool`,
+`pathtool`, `wrkparamtool` (42/42), `langc fmt` idempotence (`fmt`
+followed by `fmt --check` on formatted output) on `domain/domain.lang`,
+`notraptool`, `wasm-validate`, `barterd check`, `wrkon.wasm` build
+determinism, D-3 `t1.wasm`/`wrk.wasm` SHA-256 identity, all 402
+`test/crypto/wrk.lang` oracle rows (`build/cryptotool` 1508 rows
+total), all 167 `wrkon` host rows (3-way `langc eval` / Node /
+`barterd`), and all six `wrktool` gate runs exited 0 with zero
+mismatches, and `langc check --json test/check/bound-settle4.lang`
+exited 1 with `REFUSE_BOUND` and empty stderr.
+
+The six WRK runs passed in the following order (Q-S14b4-10 (a)).
+`e2e 3 4/3` includes preprocessing and replaces `prep 3 4/3`.
+
+| Arguments to `build/wrktool` | Result | Calls | Interpreter steps |
+|---|---|---:|---:|
+| `prep 3 1/1` | 15 triples and 21 bits, clear and MAC checks passed | 810 | 14802893889 |
+| `abort 3` | 6/6 rejected | | |
+| `e2e 2 1/1` | Bit 1, signed, no settlement | 403 | 5470472232 |
+| `e2e 4 1/1` | Bit 1, signed, no settlement | 1657 | 29976628170 |
+| `e2e 3 4/3` | Bit 1, signed and settled a fill | 1390 | 29666568574 |
+| `abortonline 3` | 7/7 rejected (MULD, LAM, GC, KEY, SIG, CD, OUT) | | |
+
+All three `e2e` runs agreed with clear evaluation and reported zero
+key and masked-bit errors. The two fault suites report rejections
+without call or step totals.
+
+### Deterministic builds and limits
+
+| Module | Bytes | Functions | Exports | Pages | Max control depth |
+|---|---:|---:|---:|---:|---:|
+| `t1.wasm` | 3828409 | 84 | 5 | 1539 | 79 |
+| `wrk.wasm` | 12765464 | 64 | 31 | 3459 | 201 |
+| `wrkon.wasm` | 4318848 | 95 | 16 | 5153 | 75 |
+
+Each module has one global and exports memory. Two builds of each
+module agreed byte for byte. The ABI listings matched all E rows in
+order. The 15 `wrkon` functions are the only exports besides memory.
+The T1 and WRK bytes and ABI are unchanged. The SHA-256 values in
+table order are
+
+```text
+08deace4ba98b7f27c0cce5646294538626dafc09a63e7d8cad28dce4c0319bf  t1.wasm
+e761388924302568521522496444e3afa492eac4c6a3bc2ff9df66e8249642a3  wrk.wasm
+1261a69594e13eeea935f4d35b7d9150568384633f7544aebbe2bb4155aacc9c  wrkon.wasm
+```
+
+Plan B matches the U4 measurements. `wrkon` uses 42 of 64 helpers
+(below the stop threshold of 56) and 66 of 96 sealed definitions.
+`wkOnEval` has the most locals (13713 of 50000). `settleT4` has the
+largest function body (1411485 of 7654321 bytes). The page limit is
+16384 and the control depth limit is 4096. The U6 pre-review build
+used 1003307008 bytes RSS and 3290893096 bytes of physical footprint.
+
+`wrktool` and `wrkparamtool` include only the interpreter header and
+standard C headers, carry no crypto code or identifiers (enforced in
+`test/gate.sh` and `test/review.sh`), and link libc and the Wasm
+interpreter only. Regenerating the static settlement fixture from the
+T1 test row reproduced all 40327 bytes in the driver. The generator
+runs separately.
+
+### Oracle and host rows
+
+D-5 compared `build/cryptotool` (1508 rows total) with `langc --kit eval`,
+with zero mismatches. Of 402 WRK comparisons, 249 were unchanged and
+153 are new for S14b4: garbling (57), evaluation and digest (47), and
+attestation and settlement (49, including non-canonical Fr rejects,
+`fe2..fe7` width rejects, and quote-substitution rejects).
+
+D-6 runs each differential and golden row in Node and `barterd`. It
+compares differential results with the evaluator and checks any
+pinned outputs. Golden rows use fixed expected results. The
+existing T1 and WRK suites are unchanged.
+
+| Module | Differential | Golden | ABI | IR | Locals | `barterd` calls | Mismatches |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `t1` | 52 | 22 | 4 | 9 | 4 | 74 | 0 |
+| `wrk` | 118 | 8 | 30 | 68 | 30 | 126 | 0 |
+| `wrkon` | 98 | 8 | 15 | 31 | 15 | 106 | 0 |
+
+The 167 rows in `test/ir/wrkon-rows.txt` include 106 calls. Both
+engines returned the same 41 successes and 65 status-2 results (59
+differential and 6 golden), with no traps. Every one of the 15
+`Verdict` entries has a rejection. Differential rows check reuse and
+expiry in `settleT4`. The eight golden rows with full proofs cover
+two fills, a valid zero (`belowFloor`), a modified signature, width
+overflow, an unknown profile, an invalid bit, and quote substitution
+(`q_evil = quote (seal Amount amZero) (key fxKey1)` under honest
+attestation signatures). The last five give `badCert`.
+
+For D-7, the 12 directed pairs at n = 4 have disjoint 128-index base
+OT ranges. The host uses `(pc << 7) + (half << 6)`. The C oracle checks
+20 distinct tags and their first blocks. These cover ten earlier tags,
+WK, ZX, ATSK and seven ZS codes across n = 2, 3 and 4. Eight `gbTagD`
+comparisons exercise WK, the six ZS codes at n = 4 and ZX. The extra
+code 5 is for pair (1, 2) at n = 3. Signing rows exercise ATSK.
+These checks cover the assigned indices and seed roles. Reusing
+seeds across sessions is outside the test.
+
+### U5 mutation checks
+
+The clean control `m0` passed, including `e2e 2 1/1` and seven online
+faults. All 11 single-line mutants were killed by value or status
+differences. All 24 language checks exited 0. Eval and both Wasm
+backends agreed on the changed values, with no traps. The seven
+structural changes were locals counts and did not count as kills.
+
+| Cases | Change detected | D-5 differences | D-6 value differences |
+|---|---|---:|---:|
+| g1, g2 | Remove the AND offset term or output zero key | 24 | 4 |
+| g3, g4 | Omit the INV flip or the d*e term | 13 | 4 |
+| e1, e2 | Bypass the active-key check or swap row selectors | 11 | 3 |
+| o1, c1 | Skip the output mask or a gate word in the digest | 6 | 5 |
+| a1, a2, a3 | Drop the bit from verification, skip `mpcAtt` or drop the width check | 6 | 5 |
+| Total | 11 of 11 killed | 60 | 21 |
+
+The largest U5 RSS sample was 1863 MiB (g2). The scratch copy was
+removed. The per-case results and logs, including the stopped attempt,
+remain in `s14b4/u5/logs` in the external run-archive directory outside
+this repository.
+
+### Offline three-party 64/32 run
+
+`build/wrktool e2e 3 64/32 --stats` ran once with the built-in
+`test/bristol/full.txt` under the 4096 MiB RSS cap. The circuit has
+73535 gates, 73823 wires, 24676 AND gates and 288 inputs (160 public).
+The driver scheduled 128 linear levels in 160 batches and all 356
+levels in 379 evaluation batches per party. It used nine digest chunks.
+The run exited 0 after 15683.66 s. Peak RSS was 749617152 bytes
+(714.9 MiB) and peak physical footprint was 726156584 bytes (692.5 MiB).
+
+| Stage | Calls | Interpreter steps |
+|---|---:|---:|
+| Shared base OT, by subtraction | 39 | 6909742421 |
+| COT-A, 201 batches | 5427 | 443987876709 |
+| Raw triples | 11580 | 128219453949 |
+| COT-B, 98 batches | 2352 | 215652603852 |
+| Commitments and bit check | 14202 | 187362124202 |
+| Cut-and-choose and sacrifice | 26469 | 215856200847 |
+| Combination | 3969 | 35633223831 |
+| Keys and linear records | 501 | 6536474958 |
+| Authenticated multiplication, both modules | 1176 | 15623078033 |
+| Rows, pair seeds, masks and joins | 588 | 35360653704 |
+| Online opens in wrk | 18 | 63745874 |
+| Online evaluation in wrkon | 1141 | 52210682327 |
+| Circuit digest | 9 | 1228031644 |
+| Member keys and signatures | 6 | 155592525 |
+| Settlement | 1 | 1381273738 |
+| Total | 67478 | 1346180758614 |
+
+The driver includes base OT in the total and omits its separate line
+when it shares the setup. Subtracting the other stages gives the first
+row. Preprocessing totals 64038 calls and 1233621225811 steps, matching
+the S14b3 run. The final line was
+
+```text
+wrktool e2e n=3 and=24676 in=288: out 1, clear ok, key_bad 0, lam_bad 0, sig ok, settle 1, calls 67478, steps 1346180758614
+```
+
+The offline 64/32 run of record and the pre-review U5/U6 full gate ran
+on the U6 snapshot (`wrkon.wasm` SHA-256
+`0224614e3dab499a15cd65e4e8c7842b3b2656ee1ea0739829682226b19a893d`,
+`domain/domain.lang` SHA-256
+`b67fb9727379ba44739d55864fa91d0edf42bad8d974a3795889dee47c7126d4`).
+Both manifests, the snapshots and the run logs are archived under
+`s14b4/u6` in the external run-archive directory outside this repository
+(`before/U4.sha256`, `U6.sha256`, `full.out`, `full.err` and `full.time`).
+The post-review fixes above updated `wrkon.wasm` to SHA-256
+`1261a69594e13eeea935f4d35b7d9150568384633f7544aebbe2bb4155aacc9c` while
+keeping `t1.wasm` and `wrk.wasm` byte-identical, and were re-verified
+through `e2e 3 4/3` settlement, `abortonline 3`, all 167 `wrkon` host
+rows, and all 402 WRK oracle rows.

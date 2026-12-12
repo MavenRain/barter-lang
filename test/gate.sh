@@ -210,8 +210,8 @@ while IFS= read -r line; do
   esac
 done <"$tmp/crypto.txt"
 echo "crypto oracle: $crypto rows, $cryptobad mismatches"
-# The crypto row count (S8c2 u10, S8d + 34 ChaCha20 + 9 MPC + 7 S13b bind rows, S14b1 + 111 WRK base rows, S14b2 U2 + 93 ML-KEM/SHA3 rows, S14b2 U3 + 12 ML-KEM-768 ACVP KAT rows, S14b2 U4 + 21 base-OT rows, review + 8 high-index PRG/OT rows, S14b3 U2 + 32 OOS17/COT/tag rows, S14b3 U3 + 60 F_Commit/F_Rand/Pi_Open/bits/triples rows, S14b3 U4 + 17 bucketing rows): a lost row or a new row is a FAIL.
-[ "$crypto" = "1355" ] || { echo "FAIL crypto rows: want 1355, got $crypto"; fail=$((fail + 1)); }
+# The crypto row count (S8c2 u10, S8d + 34 ChaCha20 + 9 MPC + 7 S13b bind rows, S14b1 + 111 WRK base rows, S14b2 U2 + 93 ML-KEM/SHA3 rows, S14b2 U3 + 12 ML-KEM-768 ACVP KAT rows, S14b2 U4 + 21 base-OT rows, review + 8 high-index PRG/OT rows, S14b3 U2 + 32 OOS17/COT/tag rows, S14b3 U3 + 60 F_Commit/F_Rand/Pi_Open/bits/triples rows, S14b3 U4 + 17 bucketing rows, S14b4 U2 + 57 garbling rows, S14b4 U3 + 47 online/digest rows, S14b4 U4 + 49 attestation/T4 rows): a lost row or a new row is a FAIL.
+[ "$crypto" = "1508" ] || { echo "FAIL crypto rows: want 1508, got $crypto"; fail=$((fail + 1)); }
 
 # The fuel row of the pairing rows (S8c u4): prPccFuel has 57 pairs. In the
 # 160000000 steps of `langc eval` (S8c2 u6), the check of pairing.lang uses
@@ -447,6 +447,7 @@ ir_lowered memnohost.lang
 ir_lowered slot.lang
 ir_lowered domain/t1.lang
 ir_lowered domain/wrk.lang
+ir_lowered domain/wrkon.lang
 # S9b (Q-S9b-2 (a)): the 4 kernel files of S8b2 and the 2 kernel row
 # modules lower with IR_STMT_KERNEL.
 ir_lowered ptmulc.lang
@@ -604,11 +605,11 @@ bcases=0
 bmismatches=0
 difkit() {
   case "$1" in
-    test/ir/* | domain/t1.lang | domain/wrk.lang) echo --kit ;;
+    test/ir/* | domain/t1.lang | domain/wrk.lang | domain/wrkon.lang) echo --kit ;;
     *) kit examples/kit.txt "$(basename "$1")" ;;
   esac
 }
-for f in examples/*.lang test/ir/natops.lang test/ir/block.lang test/ir/proof-trap.lang test/ir/memnohost.lang test/ir/slot.lang domain/t1.lang domain/wrk.lang test/ir/ptmulc.lang test/ir/p2c.lang test/ir/scc.lang test/ir/pcc.lang test/ir/kernel.lang test/ir/pairing.lang test/ir/honk.lang; do
+for f in examples/*.lang test/ir/natops.lang test/ir/block.lang test/ir/proof-trap.lang test/ir/memnohost.lang test/ir/slot.lang domain/t1.lang domain/wrk.lang domain/wrkon.lang test/ir/ptmulc.lang test/ir/p2c.lang test/ir/scc.lang test/ir/pcc.lang test/ir/kernel.lang test/ir/pairing.lang test/ir/honk.lang; do
   w="$tmp/$(basename "$f" .lang).wasm"
   wasms=$((wasms + 1))
   if ! build/langc $(difkit "$f") build "$f" -o "$w" 2>"$tmp/w.err" || ! wasm-validate "$w" 2>>"$tmp/w.err" ||
@@ -630,9 +631,9 @@ for f in examples/*.lang test/ir/natops.lang test/ir/block.lang test/ir/proof-tr
   # S9a: memnohost, slot and domain/t1.lang skip grid.awk; slot and
   # domain/t1.lang run hostrows below. S9b: the 6 kernel modules skip
   # grid.awk; kernel.lang and pairing.lang run hostrows below.
-  # S14b1: domain/wrk.lang skips grid.awk and runs hostrows below.
+  # S14b1/S14b4: domain/wrk.lang and domain/wrkon.lang skip grid.awk and run hostrows below.
   case "$f" in
-    test/ir/memnohost.lang | test/ir/slot.lang | domain/t1.lang | domain/wrk.lang) continue ;;
+    test/ir/memnohost.lang | test/ir/slot.lang | domain/t1.lang | domain/wrk.lang | domain/wrkon.lang) continue ;;
     test/ir/ptmulc.lang | test/ir/p2c.lang | test/ir/scc.lang) continue ;;
     test/ir/pcc.lang | test/ir/kernel.lang | test/ir/pairing.lang) continue ;;
     test/ir/honk.lang) continue ;;
@@ -847,18 +848,15 @@ hostrows() {
 }
 hostrows t1 domain/t1.lang test/ir/t1-rows.txt
 hostrows wrk domain/wrk.lang test/ir/wrk-rows.txt
-# S14b3 U4 (Q-S14b3-7 (a)): wrktool preprocessing gate rows (n = 3: 1/1, 4/3, abort 6/6).
-for wt_case in "1/1:triples 15, bits 21, clear ok, tri_bad 0, mac_bad 0" "4/3:triples 159, bits 180, clear ok, tri_bad 0, mac_bad 0"; do
-  wt_circ=${wt_case%%:*}
-  wt_want=${wt_case#*:}
-  wt_status=0
-  build/wrktool prep 3 "$wt_circ" --wasm "$tmp/wrk.wasm" >"$tmp/wt.out" 2>"$tmp/wt.err" || wt_status=$?
-  wt_line=$(tail -n 1 "$tmp/wt.out")
-  case "$wt_status|$wt_line" in
-    "0|wrktool prep n=3 "*" $wt_want"*) echo "$wt_line" ;;
-    *) echo "FAIL wrktool prep 3 $wt_circ: exit $wt_status: $wt_line $(head -n 1 "$tmp/wt.err")"; fail=$((fail + 1)) ;;
-  esac
-done
+# S14b3 U4 + S14b4 U4 (Q-S14b3-7 (a), Q-S14b4-10 (a), Q-S14b4-U4-D1 (a)):
+# wrktool preprocessing and online e2e gate rows.
+wt_status=0
+build/wrktool prep 3 1/1 --wasm "$tmp/wrk.wasm" >"$tmp/wt.out" 2>"$tmp/wt.err" || wt_status=$?
+wt_line=$(tail -n 1 "$tmp/wt.out")
+case "$wt_status|$wt_line" in
+  "0|wrktool prep n=3 "*" triples 15, bits 21, clear ok, tri_bad 0, mac_bad 0"*) echo "$wt_line" ;;
+  *) echo "FAIL wrktool prep 3 1/1: exit $wt_status: $wt_line $(head -n 1 "$tmp/wt.err")"; fail=$((fail + 1)) ;;
+esac
 wt_status=0
 build/wrktool abort 3 --wasm "$tmp/wrk.wasm" >"$tmp/wt.out" 2>"$tmp/wt.err" || wt_status=$?
 wt_line=$(tail -n 1 "$tmp/wt.out")
@@ -866,6 +864,27 @@ case "$wt_status|$wt_line" in
   "0|wrktool abort n=3: 6/6 rejected (COT CM OB BITS CC SAC)") echo "$wt_line" ;;
   *) echo "FAIL wrktool abort 3: exit $wt_status: $wt_line $(head -n 1 "$tmp/wt.err")"; fail=$((fail + 1)) ;;
 esac
+for wt_case in "2|1/1|and=15 in=6: out 1, clear ok, key_bad 0, lam_bad 0, sig ok, settle na," "4|1/1|and=15 in=6: out 1, clear ok, key_bad 0, lam_bad 0, sig ok, settle na," "3|4/3|and=159 in=21: out 1, clear ok, key_bad 0, lam_bad 0, sig ok, settle 1,"; do
+  wt_n=${wt_case%%|*}
+  wt_rest=${wt_case#*|}
+  wt_circ=${wt_rest%%|*}
+  wt_want=${wt_rest#*|}
+  wt_status=0
+  build/wrktool e2e "$wt_n" "$wt_circ" --wasm "$tmp/wrk.wasm" --wasm-on "$tmp/wrkon.wasm" >"$tmp/wt.out" 2>"$tmp/wt.err" || wt_status=$?
+  wt_line=$(tail -n 1 "$tmp/wt.out")
+  case "$wt_status|$wt_line" in
+    "0|wrktool e2e n=$wt_n $wt_want"*) echo "$wt_line" ;;
+    *) echo "FAIL wrktool e2e $wt_n $wt_circ: exit $wt_status: $wt_line $(head -n 1 "$tmp/wt.err")"; fail=$((fail + 1)) ;;
+  esac
+done
+wt_status=0
+build/wrktool abortonline 3 --wasm "$tmp/wrk.wasm" --wasm-on "$tmp/wrkon.wasm" >"$tmp/wt.out" 2>"$tmp/wt.err" || wt_status=$?
+wt_line=$(tail -n 1 "$tmp/wt.out")
+case "$wt_status|$wt_line" in
+  "0|wrktool abortonline n=3: 7/7 rejected (MULD LAM GC KEY SIG CD OUT)") echo "$wt_line" ;;
+  *) echo "FAIL wrktool abortonline 3: exit $wt_status: $wt_line $(head -n 1 "$tmp/wt.err")"; fail=$((fail + 1)) ;;
+esac
+hostrows wrkon domain/wrkon.lang test/ir/wrkon-rows.txt
 hostrows slot test/ir/slot.lang test/ir/slot-rows.txt
 hostrows kernel test/ir/kernel.lang test/ir/kernel-rows.txt
 hostrows pairing test/ir/pairing.lang test/ir/pairing-rows.txt
@@ -1013,18 +1032,17 @@ else
   echo "FAIL barterd limit: want exit 3 and halt genesis limit steps, got exit $bd_status: $bd_got"
   fail=$((fail + 1))
 fi
-# barterd no crypto (Q-S0-17 (b)): the replay host, its tools and its
-# fixtures have no include of crypto/ and no name of the fixed word list.
-# The BARTERD_, PRICE_ and REPORT_ lists of the Makefile name no file of
-# src/crypto or src/front. src/barterd and test/reporttool.c have no include
-# of front/ or crypto/.
-if rg -n -i 'crypto/|keccak|poseidon|bn254|schnorr|honk|pairing|u256' src/barterd test/barterdtool.c test/pricetool.c test/reporttool.c test/barterd >"$tmp/bd-crypto.txt" ||
-  rg -n '^(BARTERD|PRICE|REPORT)_[A-Z_]* *=.*src/(crypto|front)' Makefile >>"$tmp/bd-crypto.txt" ||
-  rg -n '#include "(front|crypto)/' src/barterd test/reporttool.c >>"$tmp/bd-crypto.txt"; then
+# barterd and wrktool no crypto (Q-S0-17 (b), D-4): the replay host, wrktool,
+# their tools and fixtures have no include of crypto/ and no name of the fixed
+# word list. The BARTERD_, WRK_, PRICE_ and REPORT_ lists of the Makefile name
+# no file of src/crypto or src/front.
+if rg -n -i 'crypto/|keccak|poseidon|bn254|schnorr|honk|pairing|u256' src/barterd test/barterdtool.c test/wrktool.c test/wrkparamtool.c test/pricetool.c test/reporttool.c test/barterd >"$tmp/bd-crypto.txt" ||
+  rg -n '^(BARTERD|WRK|PRICE|REPORT)_[A-Z_]* *=.*src/(crypto|front)' Makefile >>"$tmp/bd-crypto.txt" ||
+  rg -n '#include "(front|crypto)/' src/barterd test/wrktool.c test/wrkparamtool.c test/reporttool.c >>"$tmp/bd-crypto.txt"; then
   echo "FAIL barterd no crypto: $(head -n 1 "$tmp/bd-crypto.txt" | cut -c 1-160)"
   fail=$((fail + 1))
 else
-  echo "barterd no crypto: 5 paths, the Makefile lists and the includes checked"
+  echo "barterd no crypto: 7 paths, the Makefile lists and the includes checked"
 fi
 
 # T2 Noir export: poseidon_nr table matches `build/poseidongen nrh`,

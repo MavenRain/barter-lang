@@ -4853,7 +4853,9 @@ static int bound_domain(const Machine *m, const Core *h) {
     domain_global(m, h, "cross") || domain_global(m, h, "settleFloor") || domain_global(m, h, "settleProof") ||
     domain_global(m, h, "settlePair") || domain_global(m, h, "settleRest") || domain_global(m, h, "settle") ||
     domain_global(m, h, "settleCert") || domain_global(m, h, "settleShare") || domain_global(m, h, "settleFunds") ||
-    domain_global(m, h, "gsFill");
+    domain_global(m, h, "settle4Att") || domain_global(m, h, "settle4Share") || domain_global(m, h, "settle4Cert") ||
+    domain_global(m, h, "settle4Proof") || domain_global(m, h, "settle4Pair") || domain_global(m, h, "settle4Rest") ||
+    domain_global(m, h, "settle4") || domain_global(m, h, "gsFill");
 }
 
 /* The spine T with the global head H and N arguments (N is 0 for a bare

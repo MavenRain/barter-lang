@@ -1,0 +1,119 @@
+-- S14b4 (Q-S14b4-1 (a) Plan B): the WRK online module entries of barter-lang
+-- (build/wrkon.wasm). Host form Seed -> WkBuf -> Verdict WkBuf (Seed at bytes
+-- 192..255, WkBuf at byte 256, wide_base 524552; wkSegs dest 0xffffffffw all).
+-- S14b4 U2 (U1-design Sec. 3, HSS17 Fig. 4.6, 4.7, 4.18): garbling. n in 2..4,
+-- me < n. AREC = bit ++ (M_q, K_q) for each peer q != me ascending
+-- (1 + 8*(n-1) W); WREC = AREC ++ k0 (4 W). Each entry rejects with badShare
+-- on a bad header, a bit / op / d / e outside {0, 1}, or a length that is not
+-- exact (truncated or trailing Words).
+-- wkGbKeys takes [n, me, k0, cnt] (k0 % 4 == 0, k0 < 2^31, cnt % 4 == 0,
+-- 0 < cnt <= 4096) and accepts cnt zero keys (4*cnt W) from tag 0x574b0000w.
+def wkGbKeys : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => gbKeys sd inp
+-- wkGbLin takes [n, me, cnt] ++ cnt * [op, WREC_u, WREC_v] (0 < cnt <= 512)
+-- and accepts cnt * WREC_w. op 0 = XOR (AREC_u XOR AREC_v, k0_u XOR k0_v).
+-- op 1 = INV (me == 0 flips bit; me != 0 sets K_0 ^= R_me; k0_w = k0_u) and
+-- requires an all-zero WREC_v.
+def wkGbLin : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => gbLin sd inp
+-- wkGbMulDE takes [n, me, cnt] ++ cnt * [AREC(lu), AREC(x), AREC(lv), AREC(y)]
+-- (0 < cnt <= 512) and accepts cnt * [AREC(d), AREC(e)], [d] = [lu] XOR [x],
+-- [e] = [lv] XOR [y]. The host copies the bit, M_q and K_q fields into the
+-- wkTnOpenOut / wkTnOpenChk runs (copy and bit packing only).
+def wkGbMulDE : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => gbMulDE sd inp
+-- wkGbMulZ takes [n, me, cnt] ++ cnt * [d, e, AREC(x), AREC(y), AREC(z),
+-- AREC(lw)] (0 < cnt <= 512) and accepts cnt * AREC(luvw), [luvw] = [z] XOR
+-- d [y] XOR e [x] XOR d e XOR [lw].
+def wkGbMulZ : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => gbMulZ sd inp
+-- wkGbRows takes [n, me, cnt] ++ cnt * [g, k0_u, k0_v, k0_w, AREC(lu),
+-- AREC(lv), AREC(luvw)] (0 < cnt <= 512) and accepts 16*n W for each gate:
+-- for j in 0..n-1 and (a, b) in 00, 01, 10, 11 the share GS_{j,a,b} =
+-- wkHash k_{u,a} k_{v,b} g j XOR S_j(luvw) XOR a S_j(lv) XOR b S_j(lu) XOR
+-- [j == me] (a b R_me XOR k0_w).
+def wkGbRows : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => gbRows sd inp
+-- wkGbZs takes [n, me] and emits wkSegs peer slot 12 (ZS): for each q with
+-- me < q < n the pair seed s_{me,q} (8 W, tag 0x5a530000w | ((me*n + q) << 8))
+-- to q. me == n - 1 gives [0w].
+def wkGbZs : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => gbZs sd inp
+-- wkGbMask takes [n, me, blk0, nblks] ++ (n-1) pair seeds (8 W each, peers
+-- ascending) ++ GS (16*nblks W; 0 < nblks <= 1024, blk0 < 2^31) and emits
+-- wkSegs slot 13 (GS) to all: GS XOR the tag 0x5a580000w streams of the seeds.
+def wkGbMask : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => gbMask sd inp
+-- wkGbJoin takes [n, nw] ++ n masked shares (nw W each; 0 < nw <= 16384,
+-- nw % 16 == 0, 2 + n * nw <= 65536 so nw <= 16368 when n = 4) and emits
+-- wkSegs slot 14 (GC) to all: the XOR of the n shares.
+def wkGbJoin : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => gbJoin sd inp
+-- S14b4 U3 (U1-design Sec. 5, 6, HSS17 Fig. 4.11): online phase and circuit
+-- digest. Op codes: 0 = XOR, 1 = INV, 2 = AND. Each entry rejects with
+-- badShare on a bad header, a bit outside {0, 1}, an op outside {0, 1, 2},
+-- or a length that is not exact (truncated or trailing Words).
+-- wkOnIn takes [n, me, cnt] ++ cnt * [Lambda_w, k0_w (4 W)] (0 < cnt <= 512)
+-- and emits wkSegs slot 15 (ON) to all: for each wire the active key
+-- k0_w XOR Lambda_w R_me (4*cnt W).
+def wkOnIn : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => onIn sd inp
+-- wkOnEval takes [n, me, cnt] ++ cnt gates (0 < cnt <= 512; one batch can
+-- mix ops). Each gate is [op, g, Lambda_u, Lambda_v, keys_u (4*n W), keys_v
+-- (4*n W)]. An AND gate adds [C_tilde rows of g (16*n W: for j in 0..n-1 the
+-- rows 00, 01, 10, 11), k0_w (4 W)]. INV requires Lambda_v = 0 and all-zero
+-- keys_v. g is read only for AND. Accepts [Lambda_w, keys_w (4*n W)] for
+-- each gate. XOR: Lambda_u XOR Lambda_v, keys_u XOR keys_v. INV: Lambda_u,
+-- keys_u (the mask carries the flip). AND, with a = Lambda_u, b = Lambda_v:
+-- keys_w[j] = row_{j,a,b} XOR (XOR over i of wkHash keys_u[i] keys_v[i] g j).
+-- keys_w[me] must be k0_w (Lambda_w = 0) or k0_w XOR R_me (Lambda_w = 1); if
+-- it is neither, the full batch rejects. Exact length: 3 + cnt * (4 + 8*n),
+-- plus 16*n + 4 for each AND gate.
+def wkOnEval : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => onEval sd inp
+-- wkOnOut takes [lambda_out, Lambda_out] and accepts [rho_out] = [lambda_out
+-- XOR Lambda_out].
+def wkOnOut : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => onOut sd inp
+-- wkCdStep takes [cd_prev (8 W), flags, cnt] ++ cnt * [op, a, b, out]
+-- (flags in 0..3, 0 < cnt <= 8192; INV has b = 0) and absorbs cd_prev,
+-- first = flags & 1, cnt and the gate words as LE32 bytes into Keccak256.
+-- Bit 1 of flags (flags >= 2) finalizes the output modulo BN254 Fr via
+-- kcModR; otherwise the raw 8-word Keccak digest is returned. cd_0 is
+-- Keccak256 of the 9 LE32 header Words [G, W, the 6 input widths, the
+-- output width]. Chunks of 8192 gates in file order; first = 1 for chunk 0
+-- only, and fin = 1 on the last chunk.
+def wkCdStep : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => cdStep sd inp
+-- S14b4 U4 (U1-design Sec. 7, 8): member attestation and T4 settlement.
+-- The member signing key is sk = kcModR of Words 0..7 of sdExpand sd
+-- 0x4154534bw 0w (tag ATSK, Q-S14b4-9 (a)).
+-- wkAttKey takes an empty WkBuf (exact length 0) and accepts the member
+-- public key P = sk G1 (16 W: P.x, P.y in Montgomery form, the Members
+-- layout). It rejects with badShare on a non-empty input or sk = 0.
+def wkAttKey : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => atKey sd inp
+-- wkAttSign takes [stmt (8 W), cd (8 W), pub (8 W), bit, r (8 W), solver
+-- (16 W), qtOut (2 W)] (exact length 51) and emits wkSegs slot 16 (ATT) to
+-- all: the signature [R.x, R.y, s] (24 W) by sk over msOutput r d,
+-- d = t4AttDigest stmt cd pub solver qtOut bit, with nonce k = kcModR
+-- (kcHash64 sk m). It rejects with badShare on bit >= 2, non-canonical
+-- Fe >= r, off-curve or infinity solver, nonzero qtOut at bit = 0, a length
+-- that is not exact, sk = 0 or k = 0.
+def wkAttSign : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) => atSign sd inp
+-- settleT4 is settleT1 with the T4 successor (Q-S14b-7 (a)): the 8 T1 slots,
+-- then pf (0 tiny 1/1, 1 small 4/3, 2 full 64/32), bit (the MPC output
+-- rho_out) and the member signatures s (Q-S14b4-8 (a): no run id slot).
+-- pf >= 3, bit >= 2, a public input or bound quote output wider than the
+-- profile, an invalid solver key, or a bad attestation rejects with badCert;
+-- a valid bit = 0 rejects with belowFloor.
+def settleT4 : Params -> Book -> Intent -> Quote -> Certificate -> Height -> Fe -> Share -> Word -> Word -> Sigs -> Verdict (Sum Unit Unit) :=
+  fun (p : Params) (b : Book) (i : Intent) (q : Quote) (c : Certificate) (h : Height) (z : Fe) (e : Share) (pf : Word) (bit : Word) (sigs : Sigs) =>
+    vdCheck (Sum Unit Unit) (htLe tMin (prT p)) belowTMin
+      (vdCheck (Sum Unit Unit) (pcIn (prPrices p)) badPrice
+        (vdCheck (Sum Unit Unit) (sNot (wLt 22w (shN e))) badShare
+          (vdThen Outcome (Sum Unit Unit) (settle4 p b i q c h z e pf bit sigs)
+            (fun (o : Outcome) => accept (Sum Unit Unit)
+              (elim (fun (u : Outcome) => Sum Unit Unit)
+                (fun (x : Transfer) (y : Transfer) => inr unit) (inl unit) o)))))

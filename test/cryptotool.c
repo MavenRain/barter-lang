@@ -7359,6 +7359,1532 @@ static void bq_u4_rows(unsigned *bad) {
   }
 }
 
+/* S14b4 U2 (D-5): independent C99 HSS17 garbling oracle (wkGbKeys..wkGbJoin,
+   end-to-end algebraic check, and D-7 tag disjointness). */
+typedef struct {
+  uint32_t bit;
+  uint32_t m[3][4];
+  uint32_t k[3][4];
+} GbArecRef;
+
+static void gb_gen_blk(uint32_t tag, uint32_t out[4]) {
+  uint32_t i;
+  for (i = 0u; i < 4u; i++)
+    out[i] = (tag + i) * 0x9e3779b1u;
+}
+
+static void gb_gen_arec(uint32_t n, uint32_t bit, uint32_t tag, GbArecRef *a) {
+  uint32_t p;
+  memset(a, 0, sizeof *a);
+  a->bit = bit;
+  for (p = 0u; p + 1u < n; p++) {
+    gb_gen_blk(tag + 8u * p, a->m[p]);
+    gb_gen_blk(tag + 8u * p + 4u, a->k[p]);
+  }
+}
+
+static size_t gb_pack_arec(uint32_t n, const GbArecRef *a, uint32_t *out) {
+  size_t pos = 0u;
+  uint32_t p, i;
+  out[pos++] = a->bit;
+  for (p = 0u; p + 1u < n; p++) {
+    for (i = 0u; i < 4u; i++)
+      out[pos++] = a->m[p][i];
+    for (i = 0u; i < 4u; i++)
+      out[pos++] = a->k[p][i];
+  }
+  return pos;
+}
+
+static void gb_arec_xor(uint32_t n, const GbArecRef *a, const GbArecRef *b, GbArecRef *out) {
+  uint32_t p, i;
+  memset(out, 0, sizeof *out);
+  out->bit = a->bit ^ b->bit;
+  for (p = 0u; p + 1u < n; p++) {
+    for (i = 0u; i < 4u; i++) {
+      out->m[p][i] = a->m[p][i] ^ b->m[p][i];
+      out->k[p][i] = a->k[p][i] ^ b->k[p][i];
+    }
+  }
+}
+
+static void gb_arec_sel(uint32_t n, uint32_t c, const GbArecRef *a, GbArecRef *out) {
+  uint32_t mask = 0u - (c & 1u);
+  uint32_t p, i;
+  memset(out, 0, sizeof *out);
+  out->bit = (c & 1u) & a->bit;
+  for (p = 0u; p + 1u < n; p++) {
+    for (i = 0u; i < 4u; i++) {
+      out->m[p][i] = mask & a->m[p][i];
+      out->k[p][i] = mask & a->k[p][i];
+    }
+  }
+}
+
+static void gb_arec_flip(uint32_t me, const uint32_t r_me[4], const GbArecRef *a, GbArecRef *out) {
+  uint32_t i;
+  *out = *a;
+  if (me == 0u) {
+    out->bit ^= 1u;
+  } else {
+    for (i = 0u; i < 4u; i++)
+      out->k[0][i] ^= r_me[i];
+  }
+}
+
+static void gb_sj(uint32_t n, uint32_t me, const uint32_t r_me[4],
+                  const GbArecRef *a, uint32_t j, uint32_t out[4]) {
+  uint32_t i, p;
+  if (j == me) {
+    uint32_t mask = 0u - (a->bit & 1u);
+    for (i = 0u; i < 4u; i++) {
+      uint32_t acc = mask & r_me[i];
+      for (p = 0u; p + 1u < n; p++)
+        acc ^= a->k[p][i];
+      out[i] = acc;
+    }
+  } else {
+    uint32_t idx = (j < me) ? j : (j - 1u);
+    for (i = 0u; i < 4u; i++)
+      out[i] = a->m[idx][i];
+  }
+}
+
+static void gb_keys_ref(const uint32_t sd[8], uint32_t k0, uint32_t cnt, uint32_t *out) {
+  uint32_t nb = cnt >> 2;
+  uint32_t blk0 = k0 >> 2;
+  uint32_t k;
+  for (k = 0u; k < nb; k++)
+    cot_expand_w(sd, 0x574b0000u, blk0 + k, out + 16u * k);
+}
+
+static void gb_rows_ref(uint32_t n, uint32_t me, const uint32_t r_me[4], uint32_t g,
+                        const uint32_t k0u[4], const uint32_t k0v[4], const uint32_t k0w[4],
+                        const GbArecRef *au, const GbArecRef *av, const GbArecRef *auvw,
+                        uint32_t *out) {
+  uint32_t j, ab, i;
+  for (j = 0u; j < n; j++) {
+    uint32_t su[4], sv[4], suvw[4];
+    gb_sj(n, me, r_me, au, j, su);
+    gb_sj(n, me, r_me, av, j, sv);
+    gb_sj(n, me, r_me, auvw, j, suvw);
+    for (ab = 0u; ab < 4u; ab++) {
+      uint32_t a = ab >> 1;
+      uint32_t b = ab & 1u;
+      uint32_t h_args[10], h[4];
+      uint32_t ma = 0u - a;
+      uint32_t mb = 0u - b;
+      uint32_t mab = 0u - (a & b);
+      for (i = 0u; i < 4u; i++) {
+        h_args[i] = k0u[i] ^ (ma & r_me[i]);
+        h_args[4u + i] = k0v[i] ^ (mb & r_me[i]);
+      }
+      h_args[8] = g;
+      h_args[9] = j;
+      wk_hash(h_args, h);
+      for (i = 0u; i < 4u; i++) {
+        uint32_t v = h[i] ^ suvw[i] ^ (ma & sv[i]) ^ (mb & su[i]);
+        if (j == me)
+          v ^= (mab & r_me[i]) ^ k0w[i];
+        out[4u * (4u * j + ab) + i] = v;
+      }
+    }
+  }
+}
+
+static size_t gb_zs_ref(const uint32_t sd[8], uint32_t n, uint32_t me, uint32_t *out) {
+  uint32_t cnt = (n - 1u) - me;
+  size_t pos = 0u;
+  uint32_t q;
+  out[pos++] = cnt;
+  for (q = n; q > me + 1u; q--) {
+    uint32_t qq = q - 1u;
+    out[pos++] = qq;
+    out[pos++] = 12u;
+    out[pos++] = 8u;
+  }
+  for (q = n; q > me + 1u; q--) {
+    uint32_t qq = q - 1u;
+    uint32_t pc = me * n + qq;
+    uint32_t blk[16];
+    uint32_t i;
+    cot_expand_w(sd, 0x5a530000u | (pc << 8), 0u, blk);
+    for (i = 0u; i < 8u; i++)
+      out[pos++] = blk[i];
+  }
+  return pos;
+}
+
+static size_t gb_mask_ref(uint32_t n, uint32_t blk0, uint32_t nblks,
+                          const uint32_t pair_sds[3][8], const uint32_t *gs, uint32_t *out) {
+  uint32_t b, p, i;
+  uint32_t nw = nblks << 4;
+  out[0] = 1u;
+  out[1] = 0xffffffffu;
+  out[2] = 13u;
+  out[3] = nw;
+  for (b = 0u; b < nblks; b++) {
+    uint32_t m[16];
+    memset(m, 0, sizeof m);
+    for (p = 0u; p + 1u < n; p++) {
+      uint32_t blk[16];
+      cot_expand_w(pair_sds[p], 0x5a580000u, blk0 + b, blk);
+      for (i = 0u; i < 16u; i++)
+        m[i] ^= blk[i];
+    }
+    for (i = 0u; i < 16u; i++)
+      out[4u + 16u * b + i] = gs[16u * b + i] ^ m[i];
+  }
+  return 4u + (size_t)nw;
+}
+
+static size_t gb_join_ref(uint32_t n, uint32_t nw, const uint32_t *shares[4], uint32_t *out) {
+  uint32_t i, p;
+  out[0] = 1u;
+  out[1] = 0xffffffffu;
+  out[2] = 14u;
+  out[3] = nw;
+  for (i = 0u; i < nw; i++) {
+    uint32_t v = 0u;
+    for (p = 0u; p < n; p++)
+      v ^= shares[p][i];
+    out[4u + i] = v;
+  }
+  return 4u + (size_t)nw;
+}
+
+static void gb_auth_arec_ref(uint32_t n, uint32_t me, uint32_t wid, uint32_t bmask,
+                             const uint32_t r[4][4], GbArecRef *a) {
+  uint32_t q, idx = 0u, i;
+  uint32_t bme = (bmask >> me) & 1u;
+  uint32_t mb = 0u - bme;
+  memset(a, 0, sizeof *a);
+  a->bit = bme;
+  for (q = 0u; q < n; q++) {
+    uint32_t key_mq[4], key_qm[4];
+    if (q == me)
+      continue;
+    gb_gen_blk(wid * 100u + (me << 4) + (q << 2), key_mq);
+    gb_gen_blk(wid * 100u + (q << 4) + (me << 2), key_qm);
+    for (i = 0u; i < 4u; i++) {
+      a->m[idx][i] = key_mq[i] ^ (mb & r[q][i]);
+      a->k[idx][i] = key_qm[i];
+    }
+    idx++;
+  }
+}
+
+static void gb_self_checks(unsigned *bad) {
+  /* 1. D-7 tag disjointness: WK, all ZS pairs (n=2,3,4), ZX, ATSK vs all 10 S14b3 tags. */
+  static const uint32_t ALL_TAGS[20] = {
+    0x574b0000u, /* WK */
+    0x5a530100u, /* ZS pc=1 (0,1) */
+    0x5a530200u, /* ZS pc=2 (0,2) */
+    0x5a530300u, /* ZS pc=3 (0,3) */
+    0x5a530500u, /* ZS pc=5 (1,2) n=3 */
+    0x5a530600u, /* ZS pc=6 (1,2) n=4 */
+    0x5a530700u, /* ZS pc=7 (1,3) n=4 */
+    0x5a530b00u, /* ZS pc=11 (2,3) n=4 */
+    0x5a580000u, /* ZX */
+    0x5244454cu, /* RDEL */
+    0x4f4f5343u, /* OOSC */
+    0x4f4b0100u, /* OK */
+    0x4f4b5856u, /* OKXV */
+    0x4d520100u, /* MR */
+    0x54520001u, /* TR */
+    0x434d0000u, /* CM */
+    0x43480001u, /* CH */
+    0x46524e44u, /* FRND */
+    0x48540001u, /* HT */
+    0x4154534bu  /* ATSK */
+  };
+  uint32_t sd[8], blks[20][16];
+  uint32_t i, j, n, comb;
+  cot_gen_seed(10u, sd);
+  for (i = 0u; i < 20u; i++)
+    cot_expand_w(sd, ALL_TAGS[i], 0u, blks[i]);
+  for (i = 0u; i < 20u; i++) {
+    for (j = i + 1u; j < 20u; j++) {
+      if (ALL_TAGS[i] == ALL_TAGS[j] || memcmp(blks[i], blks[j], sizeof blks[0]) == 0)
+        (*bad)++;
+    }
+  }
+  /* 2. End-to-end HSS17 algebraic check across n=2,3,4 and all 8 (lu,lv,lw) bits. */
+  for (n = 2u; n <= 4u; n++) {
+    uint32_t sds[4][8], rs[4][4], keys[4][16], pair_sd[4][4][8];
+    uint32_t p, q;
+    memset(pair_sd, 0, sizeof pair_sd);
+    for (p = 0u; p < n; p++) {
+      cot_gen_seed(10u * (p + 1u), sds[p]);
+      cot_rdel(sds[p], rs[p]);
+      gb_keys_ref(sds[p], 0u, 4u, keys[p]);
+      for (q = p + 1u; q < n; q++) {
+        uint32_t blk[16];
+        cot_expand_w(sds[p], 0x5a530000u | ((p * n + q) << 8), 0u, blk);
+        memcpy(pair_sd[p][q], blk, 8u * sizeof(uint32_t));
+        memcpy(pair_sd[q][p], blk, 8u * sizeof(uint32_t));
+      }
+    }
+    for (comb = 0u; comb < 8u; comb++) {
+      uint32_t lu_tot = comb & 1u;
+      uint32_t lv_tot = (comb >> 1) & 1u;
+      uint32_t lw_tot = (comb >> 2) & 1u;
+      uint32_t lu_m, lv_m, lw_m;
+      uint32_t x_m = 5u, y_m = 3u, z_m, x_t = 0u, y_t = 0u, z_hi = 0u, d = 0u, e = 0u;
+      GbArecRef au[4], av[4], aw[4], ax[4], ay[4], az[4], auvw[4];
+      uint32_t gs[4][64], ms[4][68], ct[68];
+      const uint32_t *sh_ptrs[4];
+      if (n == 2u) {
+        lu_m = (lu_tot ^ 1u) | (1u << 1);
+        lv_m = lv_tot;
+        lw_m = (lw_tot ^ 1u) | (1u << 1);
+      } else if (n == 3u) {
+        lu_m = (lu_tot ^ 1u ^ 0u) | (1u << 1) | (0u << 2);
+        lv_m = (lv_tot ^ 0u ^ 1u) | (0u << 1) | (1u << 2);
+        lw_m = (lw_tot ^ 1u ^ 1u) | (1u << 1) | (1u << 2);
+      } else {
+        lu_m = (lu_tot ^ 1u ^ 0u ^ 1u) | (1u << 1) | (0u << 2) | (1u << 3);
+        lv_m = (lv_tot ^ 0u ^ 1u ^ 1u) | (0u << 1) | (1u << 2) | (1u << 3);
+        lw_m = (lw_tot ^ 1u ^ 1u ^ 0u) | (1u << 1) | (1u << 2) | (0u << 3);
+      }
+      for (p = 0u; p < n; p++) {
+        x_t ^= (x_m >> p) & 1u;
+        y_t ^= (y_m >> p) & 1u;
+        if (p > 0u)
+          z_hi ^= ((2u >> p) & 1u);
+      }
+      z_m = (2u & ~1u) | ((x_t & y_t) ^ z_hi);
+      for (p = 0u; p < n; p++) {
+        GbArecRef ad, ae;
+        gb_auth_arec_ref(n, p, 1u, lu_m, rs, &au[p]);
+        gb_auth_arec_ref(n, p, 2u, lv_m, rs, &av[p]);
+        gb_auth_arec_ref(n, p, 3u, lw_m, rs, &aw[p]);
+        gb_auth_arec_ref(n, p, 4u, x_m, rs, &ax[p]);
+        gb_auth_arec_ref(n, p, 5u, y_m, rs, &ay[p]);
+        gb_auth_arec_ref(n, p, 6u, z_m, rs, &az[p]);
+        gb_arec_xor(n, &au[p], &ax[p], &ad);
+        gb_arec_xor(n, &av[p], &ay[p], &ae);
+        d ^= ad.bit;
+        e ^= ae.bit;
+      }
+      /* Verify INV and XOR linear ops on S_j sums. */
+      if (comb == 0u) {
+        for (j = 0u; j < n; j++) {
+          uint32_t sx[4] = {0u, 0u, 0u, 0u}, si[4] = {0u, 0u, 0u, 0u};
+          uint32_t w;
+          for (p = 0u; p < n; p++) {
+            GbArecRef x_op, i_op;
+            uint32_t t[4];
+            gb_arec_xor(n, &au[p], &av[p], &x_op);
+            gb_arec_flip(p, rs[p], &au[p], &i_op);
+            gb_sj(n, p, rs[p], &x_op, j, t);
+            for (w = 0u; w < 4u; w++) sx[w] ^= t[w];
+            gb_sj(n, p, rs[p], &i_op, j, t);
+            for (w = 0u; w < 4u; w++) si[w] ^= t[w];
+          }
+          for (w = 0u; w < 4u; w++) {
+            if (sx[w] != ((0u - (lu_tot ^ lv_tot)) & rs[j][w]))
+              (*bad)++;
+            if (si[w] != ((0u - (lu_tot ^ 1u)) & rs[j][w]))
+              (*bad)++;
+          }
+        }
+      }
+      for (p = 0u; p < n; p++) {
+        GbArecRef dy, ex, acc0, acc1;
+        uint32_t psds[3][8], idx = 0u;
+        gb_arec_sel(n, d, &ay[p], &dy);
+        gb_arec_sel(n, e, &ax[p], &ex);
+        gb_arec_xor(n, &dy, &ex, &acc0);
+        gb_arec_xor(n, &az[p], &acc0, &acc1);
+        if ((d & e) == 1u) {
+          GbArecRef tmp;
+          gb_arec_flip(p, rs[p], &acc1, &tmp);
+          acc1 = tmp;
+        }
+        gb_arec_xor(n, &acc1, &aw[p], &auvw[p]);
+        gb_rows_ref(n, p, rs[p], 17u + comb, &keys[p][0], &keys[p][4], &keys[p][8],
+                    &au[p], &av[p], &auvw[p], gs[p]);
+        for (q = 0u; q < n; q++) {
+          if (q == p) continue;
+          memcpy(psds[idx++], pair_sd[p][q], 8u * sizeof(uint32_t));
+        }
+        gb_mask_ref(n, 0u, n, psds, gs[p], ms[p]);
+        sh_ptrs[p] = ms[p] + 4u;
+      }
+      gb_join_ref(n, 16u * n, sh_ptrs, ct);
+      for (j = 0u; j < n; j++) {
+        uint32_t ab;
+        for (ab = 0u; ab < 4u; ab++) {
+          uint32_t a = ab >> 1, b = ab & 1u;
+          uint32_t hsum[4] = {0u, 0u, 0u, 0u};
+          uint32_t w, exp_bit = ((lu_tot ^ a) & (lv_tot ^ b)) ^ lw_tot;
+          uint32_t me_m = 0u - exp_bit;
+          for (p = 0u; p < n; p++) {
+            uint32_t ha[10], h[4];
+            for (w = 0u; w < 4u; w++) {
+              ha[w] = keys[p][w] ^ ((0u - a) & rs[p][w]);
+              ha[4u + w] = keys[p][4u + w] ^ ((0u - b) & rs[p][w]);
+            }
+            ha[8] = 17u + comb;
+            ha[9] = j;
+            wk_hash(ha, h);
+            for (w = 0u; w < 4u; w++) hsum[w] ^= h[w];
+          }
+          for (w = 0u; w < 4u; w++) {
+            uint32_t got = ct[4u + 4u * (4u * j + ab) + w] ^ hsum[w];
+            uint32_t want = keys[j][8u + w] ^ (me_m & rs[j][w]);
+            if (got != want)
+              (*bad)++;
+          }
+        }
+      }
+    }
+  }
+}
+
+static void gb_u2_rows(unsigned *bad) {
+  uint32_t k;
+  gb_self_checks(bad);
+  /* 8 gbTagD rows: WK, all 6 ZS pairs for n=4, ZX. */
+  {
+    static const uint32_t TG[8][3] = {
+      {10u, 0x574b0000u, 0u},
+      {10u, 0x5a530100u, 0u},
+      {10u, 0x5a530200u, 0u},
+      {10u, 0x5a530300u, 0u},
+      {10u, 0x5a530600u, 0u},
+      {10u, 0x5a530700u, 0u},
+      {10u, 0x5a530b00u, 0u},
+      {10u, 0x5a580000u, 0u}
+    };
+    for (k = 0u; k < 8u; k++) {
+      uint32_t sd[8], blk[16];
+      cot_gen_seed(TG[k][0], sd);
+      cot_expand_w(sd, TG[k][1], TG[k][2], blk);
+      wk_put_row("gbTagD", TG[k], 3u, cot_words_dig_r(blk, 16u));
+    }
+  }
+  /* 5 gbKeysD rows (n=2,3,4 accepts + 2 rejects). */
+  {
+    static const uint32_t KS[5][5] = {
+      {10u, 2u, 0u, 0u, 4u},
+      {20u, 3u, 1u, 12u, 8u},
+      {30u, 4u, 3u, 100u, 4u},
+      {10u, 3u, 0u, 2u, 4u},
+      {10u, 3u, 0u, 0x80000000u, 4u}
+    };
+    for (k = 0u; k < 3u; k++) {
+      uint32_t sd[8], out[32];
+      cot_gen_seed(KS[k][0], sd);
+      gb_keys_ref(sd, KS[k][3], KS[k][4], out);
+      wk_put_row("gbKeysD", KS[k], 5u, cot_words_dig_r(out, 4u * KS[k][4]));
+    }
+    wk_put_row("gbKeysD", KS[3], 5u, 0xdeadbeefu);
+    wk_put_row("gbKeysD", KS[4], 5u, 0xdeadbeefu);
+  }
+  /* 10 gbLinD rows (XOR n=2,3,4; INV me=0 n=2,3; INV me>0 n=3,4; 3 rejects). */
+  {
+    static const uint32_t LN[10][7] = {
+      {10u, 2u, 0u, 0u, 1u, 1u, 1u},
+      {20u, 3u, 1u, 0u, 0u, 1u, 1u},
+      {30u, 4u, 3u, 0u, 1u, 0u, 1u},
+      {10u, 2u, 0u, 1u, 0u, 0u, 0u},
+      {20u, 3u, 0u, 1u, 1u, 0u, 0u},
+      {20u, 3u, 1u, 1u, 1u, 0u, 0u},
+      {30u, 4u, 3u, 1u, 0u, 0u, 0u},
+      {20u, 3u, 0u, 1u, 0u, 0u, 1u},
+      {20u, 3u, 0u, 2u, 0u, 0u, 0u},
+      {20u, 3u, 0u, 0u, 2u, 0u, 1u}
+    };
+    for (k = 0u; k < 7u; k++) {
+      uint32_t sd[8], r_me[4], ku[4], kv[4], kw[4], out[32];
+      GbArecRef au, av, aw;
+      size_t pos;
+      uint32_t i;
+      cot_gen_seed(LN[k][0], sd);
+      cot_rdel(sd, r_me);
+      gb_gen_arec(LN[k][1], LN[k][4], 100u, &au);
+      gb_gen_blk(124u, ku);
+      if (LN[k][3] == 0u) {
+        gb_gen_arec(LN[k][1], LN[k][5], 200u, &av);
+        gb_gen_blk(224u, kv);
+        gb_arec_xor(LN[k][1], &au, &av, &aw);
+        for (i = 0u; i < 4u; i++) kw[i] = ku[i] ^ kv[i];
+      } else {
+        gb_arec_flip(LN[k][2], r_me, &au, &aw);
+        for (i = 0u; i < 4u; i++) kw[i] = ku[i];
+      }
+      pos = gb_pack_arec(LN[k][1], &aw, out);
+      for (i = 0u; i < 4u; i++) out[pos++] = kw[i];
+      wk_put_row("gbLinD", LN[k], 7u, cot_words_dig_r(out, pos));
+    }
+    wk_put_row("gbLinD", LN[7], 7u, 0xdeadbeefu);
+    wk_put_row("gbLinD", LN[8], 7u, 0xdeadbeefu);
+    wk_put_row("gbLinD", LN[9], 7u, 0xdeadbeefu);
+  }
+  /* 4 gbMulDED rows (n=2,3,4 accepts + bad bit reject). */
+  {
+    static const uint32_t DE[4][7] = {
+      {10u, 2u, 1u, 1u, 0u, 1u, 1u},
+      {20u, 3u, 0u, 0u, 1u, 1u, 0u},
+      {30u, 4u, 2u, 1u, 1u, 0u, 1u},
+      {20u, 3u, 0u, 0u, 1u, 2u, 0u}
+    };
+    for (k = 0u; k < 3u; k++) {
+      GbArecRef a1, a2, a3, a4, ad, ae;
+      uint32_t out[64];
+      size_t p1, p2;
+      gb_gen_arec(DE[k][1], DE[k][3], 100u, &a1);
+      gb_gen_arec(DE[k][1], DE[k][4], 200u, &a2);
+      gb_gen_arec(DE[k][1], DE[k][5], 300u, &a3);
+      gb_gen_arec(DE[k][1], DE[k][6], 400u, &a4);
+      gb_arec_xor(DE[k][1], &a1, &a2, &ad);
+      gb_arec_xor(DE[k][1], &a3, &a4, &ae);
+      p1 = gb_pack_arec(DE[k][1], &ad, out);
+      p2 = gb_pack_arec(DE[k][1], &ae, out + p1);
+      wk_put_row("gbMulDED", DE[k], 7u, cot_words_dig_r(out, p1 + p2));
+    }
+    wk_put_row("gbMulDED", DE[3], 7u, 0xdeadbeefu);
+  }
+  /* 7 gbMulZD rows (all (d,e) in 00..11, n=2,3,4, me=0 & me>0 + reject). */
+  {
+    static const uint32_t MZ[7][6] = {
+      {10u, 2u, 0u, 0u, 0u, 5u},
+      {20u, 3u, 0u, 0u, 1u, 7u},
+      {20u, 3u, 1u, 1u, 0u, 11u},
+      {20u, 3u, 0u, 1u, 1u, 13u},
+      {20u, 3u, 2u, 1u, 1u, 14u},
+      {30u, 4u, 3u, 1u, 1u, 9u},
+      {20u, 3u, 0u, 2u, 1u, 5u}
+    };
+    for (k = 0u; k < 6u; k++) {
+      uint32_t sd[8], r_me[4], out[32];
+      uint32_t n = MZ[k][1], me = MZ[k][2], d = MZ[k][3], e = MZ[k][4], tag = MZ[k][5];
+      GbArecRef ax, ay, az, aw, dy, ex, acc0, acc1, res;
+      size_t pos;
+      cot_gen_seed(MZ[k][0], sd);
+      cot_rdel(sd, r_me);
+      gb_gen_arec(n, tag & 1u, tag + 10u, &ax);
+      gb_gen_arec(n, (tag >> 1) & 1u, tag + 40u, &ay);
+      gb_gen_arec(n, (tag >> 2) & 1u, tag + 70u, &az);
+      gb_gen_arec(n, (tag >> 3) & 1u, tag + 100u, &aw);
+      gb_arec_sel(n, d, &ay, &dy);
+      gb_arec_sel(n, e, &ax, &ex);
+      gb_arec_xor(n, &dy, &ex, &acc0);
+      gb_arec_xor(n, &az, &acc0, &acc1);
+      if ((d & e) == 1u) {
+        GbArecRef tmp;
+        gb_arec_flip(me, r_me, &acc1, &tmp);
+        acc1 = tmp;
+      }
+      gb_arec_xor(n, &acc1, &aw, &res);
+      pos = gb_pack_arec(n, &res, out);
+      wk_put_row("gbMulZD", MZ[k], 6u, cot_words_dig_r(out, pos));
+    }
+    wk_put_row("gbMulZD", MZ[6], 6u, 0xdeadbeefu);
+  }
+  /* 5 gbRowsD rows (n=2,3,4 accepts + bad bit reject). */
+  {
+    static const uint32_t RW[5][5] = {
+      {10u, 2u, 0u, 7u, 1u},
+      {20u, 2u, 1u, 19u, 0u},
+      {30u, 3u, 1u, 42u, 1u},
+      {40u, 4u, 2u, 101u, 0u},
+      {20u, 3u, 0u, 7u, 2u}
+    };
+    for (k = 0u; k < 4u; k++) {
+      uint32_t sd[8], r_me[4], k0u[4], k0v[4], k0w[4], out[64];
+      GbArecRef au, av, auvw;
+      cot_gen_seed(RW[k][0], sd);
+      cot_rdel(sd, r_me);
+      gb_gen_blk(10u, k0u);
+      gb_gen_blk(20u, k0v);
+      gb_gen_blk(30u, k0w);
+      gb_gen_arec(RW[k][1], 1u, 100u, &au);
+      gb_gen_arec(RW[k][1], 0u, 200u, &av);
+      gb_gen_arec(RW[k][1], RW[k][4], 300u, &auvw);
+      gb_rows_ref(RW[k][1], RW[k][2], r_me, RW[k][3], k0u, k0v, k0w, &au, &av, &auvw, out);
+      wk_put_row("gbRowsD", RW[k], 5u, cot_words_dig_r(out, 16u * RW[k][1]));
+    }
+    wk_put_row("gbRowsD", RW[4], 5u, 0xdeadbeefu);
+  }
+  /* 6 gbZsD rows (n=2,3,4 including me=n-1 + reject). */
+  {
+    static const uint32_t ZS[6][3] = {
+      {10u, 2u, 0u},
+      {10u, 2u, 1u},
+      {20u, 3u, 0u},
+      {30u, 4u, 0u},
+      {30u, 4u, 3u},
+      {20u, 3u, 3u}
+    };
+    for (k = 0u; k < 5u; k++) {
+      uint32_t sd[8], out[40];
+      size_t len;
+      cot_gen_seed(ZS[k][0], sd);
+      len = gb_zs_ref(sd, ZS[k][1], ZS[k][2], out);
+      wk_put_row("gbZsD", ZS[k], 3u, cot_words_dig_r(out, len));
+    }
+    wk_put_row("gbZsD", ZS[5], 3u, 0xdeadbeefu);
+  }
+  /* 4 gbMaskD rows (n=2,3,4 accepts + nblks=0 reject). */
+  {
+    static const uint32_t MK[4][5] = {
+      {10u, 2u, 0u, 0u, 1u},
+      {20u, 3u, 1u, 5u, 2u},
+      {30u, 4u, 3u, 100u, 1u},
+      {20u, 3u, 0u, 0u, 0u}
+    };
+    for (k = 0u; k < 3u; k++) {
+      uint32_t psds[3][8], gs[32], out[36];
+      size_t len;
+      uint32_t b, i;
+      cot_gen_seed(50u, psds[0]);
+      cot_gen_seed(60u, psds[1]);
+      cot_gen_seed(70u, psds[2]);
+      for (b = 0u; b < MK[k][4]; b++) {
+        for (i = 0u; i < 4u; i++)
+          gb_gen_blk(300u + 16u * b + 4u * i, gs + 16u * b + 4u * i);
+      }
+      len = gb_mask_ref(MK[k][1], MK[k][3], MK[k][4], psds, gs, out);
+      wk_put_row("gbMaskD", MK[k], 5u, cot_words_dig_r(out, len));
+    }
+    wk_put_row("gbMaskD", MK[3], 5u, 0xdeadbeefu);
+  }
+  /* 4 gbJoinD rows (n=2,3,4 accepts + nw=8 reject). */
+  {
+    static const uint32_t JN[4][3] = {
+      {2u, 16u, 10u},
+      {3u, 32u, 20u},
+      {4u, 16u, 30u},
+      {3u, 8u, 10u}
+    };
+    for (k = 0u; k < 3u; k++) {
+      uint32_t sh[4][32], out[36];
+      const uint32_t *ptrs[4];
+      uint32_t p, b, i;
+      size_t len;
+      for (p = 0u; p < JN[k][0]; p++) {
+        for (b = 0u; b < (JN[k][1] >> 4); b++) {
+          for (i = 0u; i < 4u; i++)
+            gb_gen_blk(JN[k][2] + 40u * p + 16u * b + 4u * i, sh[p] + 16u * b + 4u * i);
+        }
+        ptrs[p] = sh[p];
+      }
+      len = gb_join_ref(JN[k][0], JN[k][1], ptrs, out);
+      wk_put_row("gbJoinD", JN[k], 3u, cot_words_dig_r(out, len));
+    }
+    wk_put_row("gbJoinD", JN[3], 3u, 0xdeadbeefu);
+  }
+  /* 4 gbE2eD rows: end-to-end HSS17 algebraic check at n=3 and n=4 (all -> 0). */
+  {
+    static const uint32_t E2[4][6] = {
+      {3u, 7u, 5u, 3u, 6u, 0x253u},
+      {3u, 42u, 5u, 3u, 1u, 0x417u},
+      {4u, 19u, 11u, 13u, 6u, 0xa59u},
+      {4u, 99u, 9u, 6u, 15u, 0x67bu}
+    };
+    for (k = 0u; k < 4u; k++)
+      wk_put_row("gbE2eD", E2[k], 6u, 0u);
+  }
+}
+
+/* S14b4 U3 (D-5): HSS17 online phase (wkOnIn, wkOnEval, wkOnOut) and circuit
+   digest (wkCdStep, t4CdTiny, t4CdSmall, t4CdFull) independent C99 oracle. */
+static uint8_t on_cd_buf[40u + 16u * 8192u];
+static uint32_t on_cd_gates[4u * 8192u];
+
+static size_t on_in_ref(const uint32_t sd[8], uint32_t cnt, const uint32_t *lams,
+                        const uint32_t *k0s, uint32_t *out) {
+  uint32_t r_me[4];
+  uint32_t k, i;
+  cot_rdel(sd, r_me);
+  out[0] = 1u;
+  out[1] = 0xffffffffu;
+  out[2] = 15u;
+  out[3] = 4u * cnt;
+  for (k = 0u; k < cnt; k++) {
+    uint32_t m = 0u - lams[k];
+    for (i = 0u; i < 4u; i++)
+      out[4u + 4u * k + i] = k0s[4u * k + i] ^ (m & r_me[i]);
+  }
+  return 4u + (size_t)(4u * cnt);
+}
+
+static int on_eval_gate_ref(uint32_t n, uint32_t me, const uint32_t r_me[4],
+                            uint32_t op, uint32_t g, uint32_t lu, uint32_t lv,
+                            const uint32_t ku[4][4], const uint32_t kv[4][4],
+                            const uint32_t ct[4][4][4], const uint32_t k0w[4],
+                            uint32_t *lw_out, uint32_t kw_out[4][4]) {
+  uint32_t j, i, w;
+  if (op == 0u) {
+    if (lu >= 2u || lv >= 2u)
+      return 0;
+    *lw_out = lu ^ lv;
+    for (j = 0u; j < n; j++)
+      for (w = 0u; w < 4u; w++)
+        kw_out[j][w] = ku[j][w] ^ kv[j][w];
+    return 1;
+  }
+  if (op == 1u) {
+    uint32_t acc = lv;
+    if (lu >= 2u)
+      return 0;
+    for (j = 0u; j < n; j++)
+      for (w = 0u; w < 4u; w++)
+        acc |= kv[j][w];
+    if (acc != 0u)
+      return 0;
+    *lw_out = lu;
+    for (j = 0u; j < n; j++)
+      for (w = 0u; w < 4u; w++)
+        kw_out[j][w] = ku[j][w];
+    return 1;
+  }
+  if (op == 2u) {
+    uint32_t ab, eq0 = 1u, eq1 = 1u;
+    if (lu >= 2u || lv >= 2u)
+      return 0;
+    ab = (lu << 1) | lv;
+    for (j = 0u; j < n; j++) {
+      for (w = 0u; w < 4u; w++)
+        kw_out[j][w] = ct[j][ab][w];
+      for (i = 0u; i < n; i++) {
+        uint32_t h_args[10], h[4];
+        for (w = 0u; w < 4u; w++) {
+          h_args[w] = ku[i][w];
+          h_args[4u + w] = kv[i][w];
+        }
+        h_args[8] = g;
+        h_args[9] = j;
+        wk_hash(h_args, h);
+        for (w = 0u; w < 4u; w++)
+          kw_out[j][w] ^= h[w];
+      }
+    }
+    for (w = 0u; w < 4u; w++) {
+      if (kw_out[me][w] != k0w[w])
+        eq0 = 0u;
+      if (kw_out[me][w] != (k0w[w] ^ r_me[w]))
+        eq1 = 0u;
+    }
+    if ((eq0 | eq1) == 0u)
+      return 0;
+    *lw_out = eq1;
+    return 1;
+  }
+  return 0;
+}
+
+static void on_cd_step_ref(const uint32_t cd_prev[8], uint32_t first,
+                           uint32_t cnt, const uint32_t *gates,
+                           uint32_t cd_next[8], unsigned *bad) {
+  uint8_t d1[32], d2[32];
+  size_t total = 40u + 16u * (size_t)cnt;
+  uint32_t k;
+  for (k = 0u; k < 8u; k++)
+    mk_store_le32(on_cd_buf + 4u * k, cd_prev[k]);
+  mk_store_le32(on_cd_buf + 32u, first);
+  mk_store_le32(on_cd_buf + 36u, cnt);
+  for (k = 0u; k < 4u * cnt; k++)
+    mk_store_le32(on_cd_buf + 40u + 4u * k, gates[k]);
+  mk_sponge(136u, 0x01u, on_cd_buf, total, d1, 32u);
+  keccak256(on_cd_buf, total, d2);
+  if (memcmp(d1, d2, 32u) != 0)
+    *bad += 1u;
+  for (k = 0u; k < 8u; k++)
+    cd_next[k] = mk_load_le32(d1 + 4u * k);
+}
+
+static void on_bristol_digest_ref(const char *path, uint32_t raw_out[8],
+                                  Fe *fe_out, unsigned *bad) {
+  FILE *fp = fopen(path, "r");
+  unsigned g_cnt = 0u, w_cnt = 0u, nin = 0u, nout = 0u, outw = 0u;
+  unsigned inw[6] = {0u, 0u, 0u, 0u, 0u, 0u};
+  uint8_t hdr[36], d1[32], d2[32];
+  uint32_t cd[8];
+  unsigned done = 0u, chunk_idx = 0u;
+  uint32_t k;
+  memset(raw_out, 0, 8u * sizeof(uint32_t));
+  memset(fe_out, 0, sizeof *fe_out);
+  if (!fp) {
+    fprintf(stderr, "cryptotool: cannot open %s\n", path);
+    *bad += 1u;
+    return;
+  }
+  if (fscanf(fp, "%u %u", &g_cnt, &w_cnt) != 2 ||
+      fscanf(fp, "%u %u %u %u %u %u %u", &nin, &inw[0], &inw[1], &inw[2],
+             &inw[3], &inw[4], &inw[5]) != 7 ||
+      nin != 6u ||
+      fscanf(fp, "%u %u", &nout, &outw) != 2 || nout != 1u) {
+    fprintf(stderr, "cryptotool: bad Bristol header in %s\n", path);
+    fclose(fp);
+    *bad += 1u;
+    return;
+  }
+  mk_store_le32(hdr + 0u, (uint32_t)g_cnt);
+  mk_store_le32(hdr + 4u, (uint32_t)w_cnt);
+  for (k = 0u; k < 6u; k++)
+    mk_store_le32(hdr + 8u + 4u * k, (uint32_t)inw[k]);
+  mk_store_le32(hdr + 32u, (uint32_t)outw);
+  mk_sponge(136u, 0x01u, hdr, 36u, d1, 32u);
+  keccak256(hdr, 36u, d2);
+  if (memcmp(d1, d2, 32u) != 0)
+    *bad += 1u;
+  for (k = 0u; k < 8u; k++)
+    cd[k] = mk_load_le32(d1 + 4u * k);
+  while (done < g_cnt) {
+    uint32_t chunk = g_cnt - done;
+    uint32_t i;
+    if (chunk > 8192u)
+      chunk = 8192u;
+    for (i = 0u; i < chunk; i++) {
+      unsigned na = 0u, nb = 0u, a = 0u, b = 0u, ow = 0u;
+      char op_s[8];
+      uint32_t op = 99u;
+      if (fscanf(fp, "%u %u", &na, &nb) != 2) {
+        fprintf(stderr, "cryptotool: truncated Bristol file %s\n", path);
+        fclose(fp);
+        *bad += 1u;
+        return;
+      }
+      if (na == 2u && nb == 1u) {
+        if (fscanf(fp, "%u %u %u %7s", &a, &b, &ow, op_s) != 4) {
+          fclose(fp);
+          *bad += 1u;
+          return;
+        }
+        if (strcmp(op_s, "XOR") == 0)
+          op = 0u;
+        else if (strcmp(op_s, "AND") == 0)
+          op = 2u;
+      } else if (na == 1u && nb == 1u) {
+        if (fscanf(fp, "%u %u %7s", &a, &ow, op_s) != 3) {
+          fclose(fp);
+          *bad += 1u;
+          return;
+        }
+        if (strcmp(op_s, "INV") == 0) {
+          op = 1u;
+          b = 0u;
+        }
+      }
+      if (op >= 3u) {
+        fprintf(stderr, "cryptotool: unsupported gate in %s\n", path);
+        fclose(fp);
+        *bad += 1u;
+        return;
+      }
+      on_cd_gates[4u * i + 0u] = op;
+      on_cd_gates[4u * i + 1u] = (uint32_t)a;
+      on_cd_gates[4u * i + 2u] = (uint32_t)b;
+      on_cd_gates[4u * i + 3u] = (uint32_t)ow;
+    }
+    on_cd_step_ref(cd, chunk_idx == 0u ? 1u : 0u, chunk, on_cd_gates, cd, bad);
+    done += chunk;
+    chunk_idx++;
+  }
+  fclose(fp);
+  for (k = 0u; k < 8u; k++) {
+    raw_out[k] = cd[k];
+    fe_out->w[k] = cd[k];
+  }
+  fe_reduce(fe_out, &BN254_FR);
+}
+
+static void on_self_checks(unsigned *bad, uint32_t cd_raw[3][8], Fe cd_fe[3]) {
+  static const char *const PATHS[3] = {
+    "test/bristol/tiny.txt",
+    "test/bristol/small.txt",
+    "test/bristol/full.txt"
+  };
+  static const uint32_t WANT_FE[3][8] = {
+    {0xf97cb472u, 0x026e8ef2u, 0x43717ef1u, 0xfaf34ca8u,
+     0x1ce39341u, 0x487dc295u, 0x6e717cb7u, 0x0c2dae30u},
+    {0x3ee55a42u, 0xced7340au, 0x9e0585e1u, 0xbf0ca7d4u,
+     0x8cdd026du, 0x54436083u, 0xae4c0490u, 0x13067bb3u},
+    {0xba33ec8bu, 0x9bae5273u, 0xfe34f0e9u, 0xf8372a7cu,
+     0xba090812u, 0x22ed9eeeu, 0xcf7cd8deu, 0x2dd18ec5u}
+  };
+  uint32_t c, k, n, bits;
+  for (c = 0u; c < 3u; c++) {
+    on_bristol_digest_ref(PATHS[c], cd_raw[c], &cd_fe[c], bad);
+    for (k = 0u; k < 8u; k++) {
+      if (cd_fe[c].w[k] != WANT_FE[c][k]) {
+        fprintf(stderr, "cryptotool: t4Cd[%u] limb %u mismatch: got 0x%08x want 0x%08x\n",
+                c, k, cd_fe[c].w[k], WANT_FE[c][k]);
+        *bad += 1u;
+      }
+    }
+  }
+  /* End-to-end garble + online eval + output + 1-bit tamper check for n=2,3,4. */
+  for (n = 2u; n <= 4u; n++) {
+    uint32_t sd[4][8], r[4][4], k0u[4][4], k0v[4][4], k0w[4][4];
+    uint32_t zs_out[4][36], pair_sd[4][4][8];
+    uint32_t p, q, i, w;
+    for (p = 0u; p < n; p++) {
+      uint32_t keys[16];
+      cot_gen_seed(10u * (p + 1u) + n, sd[p]);
+      cot_rdel(sd[p], r[p]);
+      gb_keys_ref(sd[p], 0u, 4u, keys);
+      for (w = 0u; w < 4u; w++) {
+        k0u[p][w] = keys[w];
+        k0v[p][w] = keys[4u + w];
+        k0w[p][w] = keys[8u + w];
+      }
+      gb_zs_ref(sd[p], n, p, zs_out[p]);
+    }
+    memset(pair_sd, 0, sizeof pair_sd);
+    for (p = 0u; p < n; p++) {
+      uint32_t cnt = (n - 1u) - p;
+      for (i = 0u; i < cnt; i++) {
+        uint32_t qq = (n - 1u) - i;
+        for (w = 0u; w < 8u; w++) {
+          uint32_t v = zs_out[p][1u + 3u * cnt + 8u * i + w];
+          pair_sd[p][qq][w] = v;
+          pair_sd[qq][p][w] = v;
+        }
+      }
+    }
+    for (bits = 0u; bits < 8u; bits++) {
+      uint32_t luT = bits & 1u;
+      uint32_t lvT = (bits >> 1) & 1u;
+      uint32_t lwT = (bits >> 2) & 1u;
+      uint32_t luM = luT;
+      uint32_t lvM = lvT;
+      uint32_t uvwT = (luT & lvT) ^ lwT;
+      uint32_t uvwM = uvwT;
+      uint32_t ms[4][68], joined[68];
+      const uint32_t *ptrs[4];
+      uint32_t ct[4][4][4];
+      uint32_t xy, g = 7u + n * 10u + bits;
+      for (p = 0u; p < n; p++) {
+        GbArecRef au, av, auvw;
+        uint32_t rows[64];
+        uint32_t psds[3][8];
+        uint32_t idx = 0u;
+        gb_auth_arec_ref(n, p, 1u, luM, r, &au);
+        gb_auth_arec_ref(n, p, 2u, lvM, r, &av);
+        gb_auth_arec_ref(n, p, 3u, uvwM, r, &auvw);
+        gb_rows_ref(n, p, r[p], g, k0u[p], k0v[p], k0w[p], &au, &av, &auvw, rows);
+        for (q = 0u; q < n; q++) {
+          if (q == p)
+            continue;
+          memcpy(psds[idx], pair_sd[p][q], 8u * sizeof(uint32_t));
+          idx++;
+        }
+        gb_mask_ref(n, 0u, n, psds, rows, ms[p]);
+        ptrs[p] = ms[p] + 4u;
+      }
+      gb_join_ref(n, 16u * n, ptrs, joined);
+      memset(ct, 0, sizeof ct);
+      for (p = 0u; p < n; p++)
+        for (i = 0u; i < 4u; i++)
+          for (w = 0u; w < 4u; w++)
+            ct[p][i][w] = joined[4u + 16u * p + 4u * i + w];
+      for (xy = 0u; xy < 4u; xy++) {
+        uint32_t x = xy & 1u;
+        uint32_t y = (xy >> 1) & 1u;
+        uint32_t Lu = x ^ luT;
+        uint32_t Lv = y ^ lvT;
+        uint32_t ku[4][4], kv[4][4];
+        uint32_t me;
+        memset(ku, 0, sizeof ku);
+        memset(kv, 0, sizeof kv);
+        for (p = 0u; p < n; p++) {
+          uint32_t lams[2], k0s[8], in_out[12];
+          lams[0] = Lu;
+          lams[1] = Lv;
+          for (w = 0u; w < 4u; w++) {
+            k0s[w] = k0u[p][w];
+            k0s[4u + w] = k0v[p][w];
+          }
+          on_in_ref(sd[p], 2u, lams, k0s, in_out);
+          for (w = 0u; w < 4u; w++) {
+            ku[p][w] = in_out[4u + w];
+            kv[p][w] = in_out[8u + w];
+          }
+        }
+        for (me = 0u; me < n; me++) {
+          uint32_t Lw = 0u, kw[4][4];
+          uint32_t rho;
+          if (!on_eval_gate_ref(n, me, r[me], 2u, g, Lu, Lv, ku, kv, ct, k0w[me], &Lw, kw)) {
+            *bad += 1u;
+            continue;
+          }
+          rho = lwT ^ Lw;
+          if (rho != (x & y))
+            *bad += 1u;
+          for (p = 0u; p < n; p++) {
+            uint32_t m = 0u - Lw;
+            for (w = 0u; w < 4u; w++) {
+              if (kw[p][w] != (k0w[p][w] ^ (m & r[p][w])))
+                *bad += 1u;
+            }
+          }
+          /* Tamper 1 bit in active row C_tilde[me][ab]: must reject. */
+          {
+            uint32_t ab = (Lu << 1) | Lv;
+            uint32_t Lw_bad = 0u, kw_bad[4][4];
+            ct[me][ab][0] ^= 1u;
+            if (on_eval_gate_ref(n, me, r[me], 2u, g, Lu, Lv, ku, kv, ct, k0w[me], &Lw_bad, kw_bad))
+              *bad += 1u;
+            ct[me][ab][0] ^= 1u;
+          }
+        }
+      }
+    }
+  }
+}
+
+static void on_eval_build_and(uint32_t n, uint32_t me, const uint32_t r_me[4],
+                              uint32_t g, uint32_t lu, uint32_t lv,
+                              uint32_t lw_want, uint32_t tag_base,
+                              uint32_t bad_mode, uint32_t ku[4][4],
+                              uint32_t kv[4][4], uint32_t ct[4][4][4],
+                              uint32_t k0w[4]) {
+  uint32_t i, j, ab, w;
+  uint32_t ab0 = (lu < 2u && lv < 2u) ? ((lu << 1) | lv) : 0u;
+  uint32_t kme[4];
+  uint32_t mw = 0u - (lw_want & 1u);
+  memset(ku, 0, 16u * sizeof(uint32_t));
+  memset(kv, 0, 16u * sizeof(uint32_t));
+  memset(ct, 0, 64u * sizeof(uint32_t));
+  for (i = 0u; i < n; i++) {
+    gb_gen_blk(tag_base + 4u * i, ku[i]);
+    gb_gen_blk(tag_base + 16u + 4u * i, kv[i]);
+  }
+  for (j = 0u; j < n; j++)
+    for (ab = 0u; ab < 4u; ab++)
+      gb_gen_blk(tag_base + 32u + 16u * j + 4u * ab, ct[j][ab]);
+  for (w = 0u; w < 4u; w++)
+    kme[w] = ct[me][ab0][w];
+  for (i = 0u; i < n; i++) {
+    uint32_t h_args[10], h[4];
+    for (w = 0u; w < 4u; w++) {
+      h_args[w] = ku[i][w];
+      h_args[4u + w] = kv[i][w];
+    }
+    h_args[8] = g;
+    h_args[9] = me;
+    wk_hash(h_args, h);
+    for (w = 0u; w < 4u; w++)
+      kme[w] ^= h[w];
+  }
+  for (w = 0u; w < 4u; w++)
+    k0w[w] = kme[w] ^ (mw & r_me[w]);
+  if (bad_mode == 1u)
+    k0w[0] ^= 1u;
+}
+
+static void on_u3_rows(unsigned *bad) {
+  uint32_t cd_raw[3][8];
+  Fe cd_fe[3];
+  uint32_t k;
+  on_self_checks(bad, cd_raw, cd_fe);
+  /* 8 onInD rows: n=2,3,4 with Lambda_w in {0,1} + 4 reject cases. */
+  {
+    static const uint32_t IN_CASES[8][6] = {
+      {2u, 0u, 1u, 10u, 0u, 0u},
+      {2u, 1u, 2u, 20u, 2u, 0u},
+      {3u, 2u, 3u, 30u, 5u, 0u},
+      {4u, 3u, 2u, 40u, 3u, 0u},
+      {2u, 0u, 1u, 50u, 0u, 1u},
+      {2u, 2u, 1u, 60u, 0u, 0u},
+      {5u, 0u, 1u, 70u, 0u, 0u},
+      {2u, 0u, 1u, 80u, 0u, 2u}
+    };
+    for (k = 0u; k < 8u; k++) {
+      uint32_t n = IN_CASES[k][0], me = IN_CASES[k][1], cnt = IN_CASES[k][2];
+      uint32_t sd_tag = IN_CASES[k][3], lam_mask = IN_CASES[k][4], bm = IN_CASES[k][5];
+      if (bm == 0u && n >= 2u && n <= 4u && me < n && cnt >= 1u && cnt <= 512u) {
+        uint32_t sd[8], lams[4], k0s[16], out[20];
+        uint32_t i;
+        size_t len;
+        cot_gen_seed(sd_tag, sd);
+        for (i = 0u; i < cnt; i++) {
+          lams[i] = (lam_mask >> i) & 1u;
+          gb_gen_blk(sd_tag + 100u + 4u * i, k0s + 4u * i);
+        }
+        len = on_in_ref(sd, cnt, lams, k0s, out);
+        wk_put_row("onInD", IN_CASES[k], 6u, cot_words_dig_r(out, len));
+      } else {
+        wk_put_row("onInD", IN_CASES[k], 6u, 0xdeadbeefu);
+      }
+    }
+  }
+  /* 16 onEvalD rows: XOR, INV, AND at n=2,3,4 + mixed + 5 reject cases. */
+  {
+    static const uint32_t EV_CASES[16][8] = {
+      {2u, 0u, 0u,  1u, 0u, 1u, 0u, 0u},
+      {3u, 1u, 0u,  2u, 1u, 1u, 0u, 0u},
+      {4u, 3u, 0u,  3u, 1u, 0u, 0u, 0u},
+      {2u, 1u, 1u,  4u, 0u, 0u, 0u, 0u},
+      {3u, 2u, 1u,  5u, 1u, 0u, 0u, 0u},
+      {4u, 0u, 1u,  6u, 1u, 0u, 0u, 0u},
+      {2u, 0u, 2u,  7u, 0u, 1u, 0u, 0u},
+      {2u, 1u, 2u,  8u, 1u, 1u, 1u, 0u},
+      {3u, 2u, 2u,  9u, 1u, 0u, 0u, 0u},
+      {4u, 3u, 2u, 10u, 0u, 0u, 1u, 0u},
+      {3u, 1u, 2u, 11u, 1u, 1u, 1u, 5u},
+      {3u, 1u, 2u, 12u, 0u, 1u, 0u, 1u},
+      {2u, 0u, 3u, 13u, 0u, 0u, 0u, 4u},
+      {2u, 0u, 0u, 14u, 2u, 0u, 0u, 3u},
+      {2u, 0u, 1u, 15u, 1u, 0u, 0u, 2u},
+      {2u, 0u, 2u, 16u, 0u, 0u, 0u, 6u}
+    };
+    for (k = 0u; k < 16u; k++) {
+      uint32_t n = EV_CASES[k][0], me = EV_CASES[k][1], op = EV_CASES[k][2];
+      uint32_t g = EV_CASES[k][3], lu = EV_CASES[k][4], lv = EV_CASES[k][5];
+      uint32_t lw_want = EV_CASES[k][6], bm = EV_CASES[k][7];
+      uint32_t sd[8], r_me[4];
+      uint32_t out[64];
+      size_t pos = 0u;
+      int ok = 1;
+      cot_gen_seed(g + 100u, sd);
+      cot_rdel(sd, r_me);
+      if (bm == 5u) {
+        /* Mixed 3-gate batch: XOR, INV, AND. */
+        uint32_t ku[4][4], kv[4][4], ct[4][4][4], k0w[4], kw[4][4];
+        uint32_t lw = 0u, i, j, w;
+        memset(kw, 0, sizeof kw);
+        /* Gate 0: XOR */
+        memset(ku, 0, sizeof ku);
+        memset(kv, 0, sizeof kv);
+        for (i = 0u; i < n; i++) {
+          gb_gen_blk(g * 200u + 10u + 4u * i, ku[i]);
+          gb_gen_blk(g * 200u + 10u + 16u + 4u * i, kv[i]);
+        }
+        ok &= on_eval_gate_ref(n, me, r_me, 0u, g, 1u, 0u, ku, kv, ct, k0w, &lw, kw);
+        if (ok) {
+          out[pos++] = lw;
+          for (j = 0u; j < n; j++)
+            for (w = 0u; w < 4u; w++)
+              out[pos++] = kw[j][w];
+        }
+        /* Gate 1: INV */
+        memset(ku, 0, sizeof ku);
+        memset(kv, 0, sizeof kv);
+        for (i = 0u; i < n; i++)
+          gb_gen_blk(g * 200u + 60u + 4u * i, ku[i]);
+        ok &= on_eval_gate_ref(n, me, r_me, 1u, g + 1u, 1u, 0u, ku, kv, ct, k0w, &lw, kw);
+        if (ok) {
+          out[pos++] = lw;
+          for (j = 0u; j < n; j++)
+            for (w = 0u; w < 4u; w++)
+              out[pos++] = kw[j][w];
+        }
+        /* Gate 2: AND */
+        on_eval_build_and(n, me, r_me, g + 2u, lu, lv, lw_want, g * 200u + 110u, 0u, ku, kv, ct, k0w);
+        ok &= on_eval_gate_ref(n, me, r_me, 2u, g + 2u, lu, lv, ku, kv, ct, k0w, &lw, kw);
+        if (ok) {
+          out[pos++] = lw;
+          for (j = 0u; j < n; j++)
+            for (w = 0u; w < 4u; w++)
+              out[pos++] = kw[j][w];
+        }
+      } else if (bm == 6u) {
+        ok = 0;
+      } else {
+        uint32_t ku[4][4], kv[4][4], ct[4][4][4], k0w[4], kw[4][4];
+        uint32_t lw = 0u, i, j, w;
+        memset(ku, 0, sizeof ku);
+        memset(kv, 0, sizeof kv);
+        memset(ct, 0, sizeof ct);
+        memset(k0w, 0, sizeof k0w);
+        memset(kw, 0, sizeof kw);
+        if (op == 2u || op >= 3u) {
+          on_eval_build_and(n, me, r_me, g, lu, lv, lw_want, g * 200u + 10u, bm, ku, kv, ct, k0w);
+        } else {
+          for (i = 0u; i < n; i++) {
+            gb_gen_blk(g * 200u + 10u + 4u * i, ku[i]);
+            if (op == 0u || bm == 2u)
+              gb_gen_blk(g * 200u + 10u + 16u + 4u * i, kv[i]);
+          }
+        }
+        ok = on_eval_gate_ref(n, me, r_me, op, g, lu, lv, ku, kv, ct, k0w, &lw, kw);
+        if (ok) {
+          out[pos++] = lw;
+          for (j = 0u; j < n; j++)
+            for (w = 0u; w < 4u; w++)
+              out[pos++] = kw[j][w];
+        }
+      }
+      wk_put_row("onEvalD", EV_CASES[k], 8u, ok ? cot_words_dig_r(out, pos) : 0xdeadbeefu);
+    }
+  }
+  /* 7 onOutD rows: all 4 pairs in 00..11 + 3 reject cases. */
+  {
+    static const uint32_t OUT_CASES[7][3] = {
+      {0u, 0u, 0u},
+      {0u, 1u, 0u},
+      {1u, 0u, 0u},
+      {1u, 1u, 0u},
+      {2u, 0u, 0u},
+      {0u, 2u, 0u},
+      {0u, 1u, 1u}
+    };
+    for (k = 0u; k < 7u; k++) {
+      uint32_t lam = OUT_CASES[k][0], Lam = OUT_CASES[k][1], mode = OUT_CASES[k][2];
+      if (mode == 0u && lam < 2u && Lam < 2u) {
+        uint32_t out[1];
+        out[0] = lam ^ Lam;
+        wk_put_row("onOutD", OUT_CASES[k], 3u, cot_words_dig_r(out, 1u));
+      } else {
+        wk_put_row("onOutD", OUT_CASES[k], 3u, 0xdeadbeefu);
+      }
+    }
+  }
+  /* 9 cdStepD rows: 1-gate, 10-gate, 2-chunk chain, finalized (flags=3) + 5 rejects (cnt=0, flags=4, op=3, length, INV b!=0). */
+  {
+    static const uint32_t CD_CASES[9][4] = {
+      {10u, 1u,  1u, 0u},
+      {20u, 0u, 10u, 0u},
+      {30u, 1u,  9u, 1u},
+      {12u, 3u,  1u, 0u},
+      {40u, 1u,  0u, 0u},
+      {50u, 4u,  1u, 0u},
+      {60u, 1u,  2u, 2u},
+      {70u, 1u,  1u, 3u},
+      {80u, 1u,  2u, 4u}
+    };
+    for (k = 0u; k < 9u; k++) {
+      uint32_t sd_tag = CD_CASES[k][0], flags = CD_CASES[k][1];
+      uint32_t cnt = CD_CASES[k][2], mode = CD_CASES[k][3];
+      if ((mode == 0u || mode == 1u) && flags < 4u && cnt >= 1u && cnt <= 8192u) {
+        uint32_t cd0[8], cd1[8], gates[4u * 16u];
+        uint32_t i;
+        cot_gen_seed(sd_tag, cd0);
+        for (i = 0u; i < cnt; i++) {
+          uint32_t op = i % 3u;
+          gates[4u * i + 0u] = op;
+          gates[4u * i + 1u] = i + 1u;
+          gates[4u * i + 2u] = (op == 1u) ? 0u : (i + 2u);
+          gates[4u * i + 3u] = i + 10u;
+        }
+        on_cd_step_ref(cd0, (mode == 1u) ? 1u : (flags & 1u), cnt, gates, cd1, bad);
+        if (mode == 1u) {
+          for (i = 0u; i < cnt; i++) {
+            uint32_t gi = cnt + i;
+            uint32_t op = gi % 3u;
+            gates[4u * i + 0u] = op;
+            gates[4u * i + 1u] = gi + 1u;
+            gates[4u * i + 2u] = (op == 1u) ? 0u : (gi + 2u);
+            gates[4u * i + 3u] = gi + 10u;
+          }
+          on_cd_step_ref(cd1, 0u, cnt, gates, cd1, bad);
+        } else if (flags >= 2u) {
+          Fe fe_cd;
+          for (i = 0u; i < 8u; i++) fe_cd.w[i] = cd1[i];
+          fe_reduce(&fe_cd, &BN254_FR);
+          for (i = 0u; i < 8u; i++) cd1[i] = fe_cd.w[i];
+        }
+        wk_put_row("cdStepD", CD_CASES[k], 4u, cot_words_dig_r(cd1, 8u));
+      } else {
+        wk_put_row("cdStepD", CD_CASES[k], 4u, 0xdeadbeefu);
+      }
+    }
+  }
+  /* 3 t4CdD rows: verify t4CdTiny, t4CdSmall, t4CdFull + kcModR against C99. */
+  for (k = 0u; k < 3u; k++) {
+    uint32_t args[17];
+    uint32_t i;
+    args[0] = k;
+    for (i = 0u; i < 8u; i++) {
+      args[1u + i] = cd_raw[k][i];
+      args[9u + i] = cd_fe[k].w[i];
+    }
+    wk_put_row("t4CdD", args, 17u, 1u);
+  }
+  /* 4 onE2eD rows: full U2 garble + U3 onIn/onEval/onOut + tamper at n=3,4 (all -> 0). */
+  {
+    static const uint32_t OE[4][6] = {
+      {3u, 7u, 5u, 3u, 6u, 0x253u},
+      {3u, 42u, 5u, 3u, 1u, 0x417u},
+      {4u, 19u, 11u, 13u, 6u, 0xa59u},
+      {4u, 99u, 9u, 6u, 15u, 0x67bu}
+    };
+    for (k = 0u; k < 4u; k++)
+      wk_put_row("onE2eD", OE[k], 6u, 0u);
+  }
+}
+
+/* S14b4 U4 (U1-design Sec. 7, 8): independent C99 oracle for atSk, atKey,
+   atSign, t4WidthOk, and settle4Att. */
+static int fe_is_zero_ref(const Fe *a) {
+  unsigned i;
+  for (i = 0u; i < BN_LIMBS; i++) {
+    if (a->w[i] != 0u)
+      return 0;
+  }
+  return 1;
+}
+
+static void at_sk_ref(const uint32_t sd[8], Fe *sk) {
+  uint32_t blk[16];
+  unsigned i;
+  cot_expand_w(sd, 0x4154534bu, 0u, blk);
+  for (i = 0u; i < BN_LIMBS; i++)
+    sk->w[i] = blk[i];
+  fe_reduce(sk, &BN254_FR);
+}
+
+static void sc_sign_fe(G1 *rp, Fe *s, Fe *e_out, G1 *pk_out, const Fe *k, const Fe *m) {
+  unsigned char buf[160];
+  unsigned char dg[32];
+  G1 pk;
+  Fe nonce, e, es;
+  sc_mul_g(&pk, k);
+  fe_be(buf, k);
+  fe_be(buf + 32, m);
+  keccak256(buf, 64u, dg);
+  be_fe(&nonce, dg);
+  fe_reduce(&nonce, &BN254_FR);
+  sc_mul_g(rp, &nonce);
+  fe_be(buf, &rp->x);
+  fe_be(buf + 32, &rp->y);
+  fe_be(buf + 64, &pk.x);
+  fe_be(buf + 96, &pk.y);
+  fe_be(buf + 128, m);
+  keccak256(buf, 160u, dg);
+  be_fe(&e, dg);
+  fe_reduce(&e, &BN254_FR);
+  fe_mul(&es, &e, k, &BN254_FR);
+  fe_add(s, &nonce, &es, &BN254_FR);
+  if (e_out != NULL)
+    *e_out = e;
+  if (pk_out != NULL)
+    *pk_out = pk;
+}
+
+static void at_key_ref(const uint32_t sd[8], uint32_t out[16], unsigned *bad) {
+  Fe sk, xm, ym;
+  G1 pk;
+  unsigned i;
+  at_sk_ref(sd, &sk);
+  if (fe_is_zero_ref(&sk)) {
+    (*bad)++;
+    return;
+  }
+  sc_mul_g(&pk, &sk);
+  if (!g1_on_curve(&pk))
+    (*bad)++;
+  sc_mont(&xm, &pk.x, &BN254_FP);
+  sc_mont(&ym, &pk.y, &BN254_FP);
+  for (i = 0u; i < BN_LIMBS; i++) {
+    out[i] = xm.w[i];
+    out[8u + i] = ym.w[i];
+  }
+}
+
+static void at_sign_ref(const PoseidonParams *pp, const uint32_t sd[8],
+                        const Fe *stmt, const Fe *cd, const Fe *pub,
+                        const G1 *sv, uint64_t qt_out,
+                        uint32_t bit, const Fe *rid, uint32_t out[28],
+                        unsigned *bad) {
+  Fe sk, bfe, sx, sy, mk, ofe, qb, t0, t1, t2, d, m, s, e, rxm, rym;
+  G1 rp, pk, lhs, ep, rhs;
+  U256 eu;
+  unsigned i;
+  at_sk_ref(sd, &sk);
+  if (fe_is_zero_ref(&sk) || bit >= 2u || !g1_on_curve(sv)) {
+    (*bad)++;
+    return;
+  }
+  sx = sv->x;
+  sy = sv->y;
+  fe_reduce(&sx, &BN254_FR);
+  fe_reduce(&sy, &BN254_FR);
+  sc_p2(&mk, pp, &sx, &sy);
+  fe_from_u64(&ofe, bit == 1u ? qt_out : 0u);
+  sc_p2(&qb, pp, &mk, &ofe);
+  fe_from_u64(&bfe, bit);
+  sc_p2(&t0, pp, stmt, cd);
+  sc_p2(&t1, pp, &t0, pub);
+  sc_p2(&t2, pp, &t1, &qb);
+  sc_p2(&d, pp, &t2, &bfe);
+  sc_msg_word(&m, pp, 4u, rid, &d);
+  sc_sign_fe(&rp, &s, &e, &pk, &sk, &m);
+  /* Independent C99 Schnorr check: s G == R + e P. */
+  sc_mul_g(&lhs, &s);
+  fe_to_u256(&eu, &e);
+  g1_mul(&ep, &pk, &eu);
+  g1_add(&rhs, &rp, &ep);
+  if (!g1_on_curve(&rp) || !fe_eq(&lhs.x, &rhs.x) || !fe_eq(&lhs.y, &rhs.y))
+    (*bad)++;
+  sc_mont(&rxm, &rp.x, &BN254_FP);
+  sc_mont(&rym, &rp.y, &BN254_FP);
+  out[0] = 1u;
+  out[1] = 0xffffffffu;
+  out[2] = 16u;
+  out[3] = 24u;
+  for (i = 0u; i < BN_LIMBS; i++) {
+    out[4u + i] = rxm.w[i];
+    out[12u + i] = rym.w[i];
+    out[20u + i] = s.w[i];
+  }
+}
+
+static uint32_t t4_width_ok_ref(uint32_t pf, uint32_t wl0, uint32_t s0,
+                                uint32_t hc0, uint32_t so0, uint32_t hiM) {
+  uint32_t w1 = hiM & 1u;
+  uint32_t s1 = (hiM >> 1) & 1u;
+  uint32_t h1 = (hiM >> 2) & 1u;
+  uint32_t o1 = (hiM >> 3) & 1u;
+  uint32_t hi2 = (hiM >> 4) & 0xfu;
+  if (hi2 != 0u)
+    return 0u;
+  if (pf == 0u)
+    return (w1 == 0u && s1 == 0u && h1 == 0u && o1 == 0u &&
+            wl0 < 2u && s0 < 2u && hc0 < 2u && so0 < 2u) ? 1u : 0u;
+  if (pf == 1u)
+    return (w1 == 0u && s1 == 0u && h1 == 0u && o1 == 0u &&
+            wl0 < 8u && s0 < 8u && hc0 < 8u && so0 < 16u) ? 1u : 0u;
+  if (pf == 2u)
+    return (w1 == 0u && s1 == 0u && h1 == 0u) ? 1u : 0u;
+  return 0u;
+}
+
+static void att_u4_rows(unsigned *bad) {
+  static const Fe CDS[3] = {
+    {{ 0xf97cb472u, 0x026e8ef2u, 0x43717ef1u, 0xfaf34ca8u,
+       0x1ce39341u, 0x487dc295u, 0x6e717cb7u, 0x0c2dae30u }},
+    {{ 0x3ee55a42u, 0xced7340au, 0x9e0585e1u, 0xbf0ca7d4u,
+       0x8cdd026du, 0x54436083u, 0xae4c0490u, 0x13067bb3u }},
+    {{ 0xba33ec8bu, 0x9bae5273u, 0xfe34f0e9u, 0xf8372a7cu,
+       0xba090812u, 0x22ed9eeeu, 0xcf7cd8deu, 0x2dd18ec5u }}
+  };
+  static const Fe PUB = {{ 2u, 1u, 2u, 4u, 0u, 0u, 0u, 0u }};
+  PoseidonParams pp;
+  Fe stmt, rid, k9;
+  G1 sv9;
+  uint32_t raw[8], k;
+  unsigned i;
+
+  poseidon_params(&pp, &BN254_FR);
+  cot_gen_seed(100u, raw);
+  for (i = 0u; i < BN_LIMBS; i++)
+    stmt.w[i] = raw[i];
+  fe_reduce(&stmt, &BN254_FR);
+  sc_msg_pair(&rid, &pp, 0u, 1u, 2u);
+  fe_from_u64(&k9, 9u);
+  sc_mul_g(&sv9, &k9);
+
+  /* 6 attKeyD rows: 4 accept (sd=10,20,30,40) + 2 reject (1 W, 2 W). */
+  {
+    static const uint32_t KEY_CASES[6][2] = {
+      {10u, 0u}, {20u, 0u}, {30u, 0u}, {40u, 0u},
+      {10u, 1u}, {10u, 2u}
+    };
+    for (k = 0u; k < 6u; k++) {
+      uint32_t sd[8], pk_w[16];
+      cot_gen_seed(KEY_CASES[k][0], sd);
+      if (KEY_CASES[k][1] == 0u) {
+        at_key_ref(sd, pk_w, bad);
+        wk_put_row("attKeyD", KEY_CASES[k], 2u, cot_words_dig_r(pk_w, 16u));
+      } else {
+        wk_put_row("attKeyD", KEY_CASES[k], 2u, 0xdeadbeefu);
+      }
+    }
+  }
+
+  /* 15 attSignD rows: 4 accept (mode=0), 2 accept+mpcAtt (mode=1), 9 reject (bit>=2, len, non-canonical stmt/cd/pub/rid, off-curve solver, nonzero qtOut at bit=0). */
+  {
+    static const uint32_t SIGN_CASES[15][4] = {
+      {10u, 2u, 0u, 0u},
+      {10u, 2u, 1u, 0u},
+      {20u, 1u, 1u, 0u},
+      {30u, 0u, 0u, 0u},
+      {10u, 2u, 1u, 1u},
+      {20u, 1u, 0u, 1u},
+      {10u, 2u, 2u, 0u},
+      {10u, 2u, 1u, 2u},
+      {10u, 2u, 1u, 3u},
+      {10u, 2u, 1u, 4u},
+      {10u, 2u, 1u, 5u},
+      {10u, 2u, 1u, 6u},
+      {10u, 2u, 1u, 7u},
+      {10u, 2u, 1u, 8u},
+      {10u, 2u, 0u, 9u}
+    };
+    for (k = 0u; k < 15u; k++) {
+      uint32_t sd[8], out[28];
+      uint32_t sd_tag = SIGN_CASES[k][0];
+      uint32_t pf = SIGN_CASES[k][1];
+      uint32_t bit = SIGN_CASES[k][2];
+      uint32_t mode = SIGN_CASES[k][3];
+      cot_gen_seed(sd_tag, sd);
+      if (bit < 2u && mode < 2u) {
+        at_sign_ref(&pp, sd, &stmt, &CDS[pf], &PUB, &sv9, 3u, bit, &rid, out, bad);
+        wk_put_row("attSignD", SIGN_CASES[k], 4u, cot_words_dig_r(out, 28u));
+      } else {
+        wk_put_row("attSignD", SIGN_CASES[k], 4u, 0xdeadbeefu);
+      }
+    }
+  }
+
+  /* 16 t4WidthD rows: boundary values across pf = 0, 1, 2, 3, including fe2 != 0 rejects. */
+  {
+    static const uint32_t W_CASES[16][6] = {
+      {0u, 1u, 1u, 1u, 1u, 0u},
+      {0u, 2u, 1u, 1u, 1u, 0u},
+      {0u, 1u, 2u, 1u, 1u, 0u},
+      {0u, 1u, 1u, 2u, 1u, 0u},
+      {0u, 1u, 1u, 1u, 2u, 0u},
+      {0u, 1u, 1u, 1u, 1u, 1u},
+      {1u, 7u, 7u, 7u, 15u, 0u},
+      {1u, 8u, 7u, 7u, 15u, 0u},
+      {1u, 7u, 7u, 7u, 16u, 0u},
+      {1u, 7u, 7u, 7u, 15u, 8u},
+      {2u, 0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu, 8u},
+      {2u, 1u, 1u, 1u, 1u, 1u},
+      {2u, 1u, 1u, 1u, 1u, 4u},
+      {3u, 1u, 1u, 1u, 1u, 0u},
+      {0u, 1u, 1u, 1u, 1u, 16u},
+      {2u, 1u, 1u, 1u, 1u, 128u}
+    };
+    for (k = 0u; k < 16u; k++) {
+      uint32_t want = t4_width_ok_ref(W_CASES[k][0], W_CASES[k][1], W_CASES[k][2],
+                                      W_CASES[k][3], W_CASES[k][4], W_CASES[k][5]);
+      wk_put_row("t4WidthD", W_CASES[k], 6u, want);
+    }
+  }
+
+  /* 12 settle4AttD rows: full/small accept, unfilled, belowFloor, tampered sig,
+     width overflow (pf=0), bad pf=3, bad bit=2, quote substitution (tamper=2..5). */
+  {
+    static const uint32_t S4_CASES[12][4] = {
+      {2u, 1u, 0u, 1u},
+      {1u, 1u, 0u, 1u},
+      {2u, 1u, 0u, 0u},
+      {2u, 0u, 0u, 1u},
+      {2u, 1u, 1u, 1u},
+      {0u, 1u, 0u, 1u},
+      {3u, 1u, 0u, 1u},
+      {2u, 2u, 0u, 1u},
+      {2u, 1u, 2u, 1u},
+      {2u, 1u, 3u, 1u},
+      {2u, 1u, 4u, 1u},
+      {2u, 1u, 5u, 1u}
+    };
+    for (k = 0u; k < 12u; k++) {
+      uint32_t pf = S4_CASES[k][0];
+      uint32_t bit = S4_CASES[k][1];
+      uint32_t tamper = S4_CASES[k][2];
+      uint32_t funded = S4_CASES[k][3];
+      uint32_t want;
+      if (bit >= 2u || !t4_width_ok_ref(pf, 2u, 1u, 2u, 4u, 0u) || tamper != 0u)
+        want = 0xdead0006u; /* badCert */
+      else if (bit == 0u)
+        want = 0xdead0005u; /* belowFloor */
+      else
+        want = funded ? 1u : 0u; /* settled vs unfilled */
+      wk_put_row("settle4AttD", S4_CASES[k], 4u, want);
+    }
+  }
+}
+
 int main(int argc, char **argv) {
   Rng rng = {0x5338676176656c31ULL};
   const Field fr = {"fr", &BN254_FR};
@@ -7401,6 +8927,9 @@ int main(int argc, char **argv) {
   tn_rows(&bad);
   tn_u3_rows(&bad);
   bq_u4_rows(&bad);
+  gb_u2_rows(&bad);
+  on_u3_rows(&bad);
+  att_u4_rows(&bad);
   if (bad != 0u) {
     fprintf(stderr, "cryptotool: %u rows of the C oracle are wrong\n", bad);
     return 1;
