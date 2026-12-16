@@ -17,21 +17,42 @@ T2 Noir relation export (`langc [--kit] noir PROG`, `noir/barter` and the
 four packages `noir/{intent,cross,elig,share}`), the T3 TFHE Boolean
 circuit export (`langc [--kit] tfhe PROG [--amt A] [--ht H]` and
 `build/tfhetool`), and the T4 Bristol Fashion circuit export
-(`langc [--kit] bristol PROG [--amt A] [--ht H]` and `build/bristoltool`).
+(`langc [--kit] bristol PROG [--amt A] [--ht H]` and `build/bristoltool`),
+and S14c member mode (`barterd member`, one WRK member per process over
+loopback TCP, and the offline public record reader `barterd verify-t4`).
+See `docs/WRK-PARTY.md` and `docs/host/README.md`. S14c U6 closes with
+D-12 explicitly partial under the 2026-12-16 ruling. The 742 oracle
+positions and the t1, wrk and wrkon host labels remain held. See
+`docs/VALIDATION.md` and OI-31. Do not describe the full gate as passing.
 Read `docs/PLAN.md` section 12 for the slice table.
 
 ## Build and test
 
-- Build: `make build` builds `build/langc`, `build/barterd` and the C
+- `make -j 1 build` builds `build/langc`, `build/barterd` and the C
   test tools (`build/fronttool`, `build/pathtool`, `build/notraptool`,
   `build/barterdtool`, `build/pricetool`, `build/reporttool`,
   `build/cryptotool`, `build/tfhetool`, `build/bristoltool`,
-  `build/poseidongen`, `build/pairinggen`) with TinyCC.
-- Static check: `make check-clang` syntax-checks all C sources with
+  `build/poseidongen`, `build/pairinggen`, `build/wrktool`,
+  `build/wrkparamtool`) with TinyCC. TinyCC also builds `membertool`,
+  `memberpins`, `hostcheck`, `filloracle` and `fillvectors` in `build/`.
+  `CC` (Apple clang) builds `membertool-clang`, `memberlive`, `membergate`,
+  `fillparity` and `fillsettle`. The host needs the pinned `wrk.wasm`,
+  `wrkon.wasm` and `wrkfill.wasm`. `build/memberpins` embeds their bytes
+  in `build/member_pins.c`. The `member-pins` prerequisite checks both
+  SHA-256 lists under `test/wrkfill/` before linking.
+- `make -j 1 check-clang` checks the C sources listed in the Makefile with
   `cc -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only`.
-- Gate: `make check` in the repo root runs `test/gate.sh`,
-  `test/review.sh`, `build/fronttool` and `build/pathtool`. Run it
-  serially when you keep the log.
+- The `make check` recipe includes `test/gate.sh`, `test/review.sh`,
+  `build/fronttool`, `build/pathtool` and `build/wrkparamtool`.
+  It includes held work. Do not
+  run it unchanged. Both scripts check the D-10 host boundary. The gate
+  also accepts `--host-boundary` alone and `--member-rows DIR METER
+  LOGDIR LABEL` for G01..G12 then V01..V03.
+- S14c heavy work requires serial supervision with the tested meter.
+  Require whole-group RSS and physical footprint each strictly below
+  3758096384 B for admission, a 4294967296 B hard cap through reap and
+  sample gaps at most 100 ms. Preserve the holds and wall budgets in
+  `docs/VALIDATION.md`. Never call a subset a full gate.
 - Tests are in C (host) and in barter-lang (guest). Do not add a node,
   Python or shell test harness.
 

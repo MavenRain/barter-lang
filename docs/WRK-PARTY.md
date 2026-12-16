@@ -21,9 +21,9 @@ definitions. Each module exposes only the entries in its wrapper.
 the circuit, packs values, routes segments, stores both modules' results
 and runs clear checks. It has every secret and uses reproducible seeds.
 This tests interoperability and aborts. It provides no party isolation,
-private channels, fresh entropy or guaranteed output. Member transport,
-OS seeds and replay rows remain S14c work. The amendment tally and its
-attestation remain open (OI-26, OI-29).
+private channels, fresh entropy or guaranteed output. [Member mode](#member-mode-s14c)
+adds transport and OS seeds. Persistent T4 replay remains open (OI-30),
+as do the amendment tally and its attestation (OI-26, OI-29).
 
 The design assumes independent secret seeds, private authenticated
 links, consistent broadcasts and at least one honest member for
@@ -252,6 +252,77 @@ The member keys and output signatures are generated during the run.
 The 1/1 test signs but skips settlement (`settle na`). The test does
 not generate fresh proofs or establish a new private-input binding.
 
+## Member mode (S14c)
+
+`barterd member` runs one WRK member per process (Q-S1-3 (a)). The N
+members (2 to 4) connect over loopback TCP. Direct loopback assumes a
+trusted local machine. For external peers an operator must provide a
+private, authenticated stream per pair and bind each ingress to the
+expected member. The host provides no TLS or peer authentication.
+Each member reads its own private input from an
+inherited descriptor (`--private-fd`), takes 32 bytes from
+`getentropy` once per run as its seed (Q-S1-4 (a)), loads the pinned
+`wrk.wasm` and `wrkon.wasm` bytes and executes the schedule above with
+the other members. Full grammar, limits and exit classes are in
+[the host README](host/README.md#member-mode-s14c).
+
+Before admitting secrets the member disables core dumps. On orderly
+exit, including a controlled abort, it wipes its owned buffers and guest
+instances before release. SIGKILL can prevent cleanup. The wipe cannot
+cover OS paging, copies spilled by the compiler, hostile local inspection
+or side channels. Run each member on a trusted host and protect its state
+throughout the run.
+
+A member learns its own private input, the public context (the 240-byte
+BPC1 file), the result bit and the settlement
+outcome. It never prints keys, signatures, the session identifier, file
+names or payloads on stdout or stderr. A member reports only the first
+decisive local failure and never diagnoses a remote member. The session
+identifier (`--session`) is issued fresh by the coordinator for each
+attempt. There is no replay cache. Use a new identifier and fresh
+state on each attempt. Never retain link traffic.
+
+Mode 0 evaluates and signs (`settle=na`). The `signed=1` result means
+local signing and complete receipt. Mode 1 adds `--settle-s13b` with
+the pinned `wrkfill.wasm` and checks the fixed public S13b example
+at each member (profile `4/3` or `64/32`, quote 3). Keep full size
+offline. Neither mode establishes the correctness of private inputs.
+
+Export is a separate local choice, off by default. In mode 1 only,
+with `--t4-record-fd R` a member writes the canonical BTR1 record
+(`92 + 64*N` words covering the header, result claim, BPC1 context, SHA-256
+identifiers of `wrk`, `wrkon` and `wrkfill`, then per member the public
+key, fill signature and attestation) after unanimous completion and its
+own local verification, and before its success line. The record makes
+the statement, solver, quote, profile, digest, session identifier and
+ephemeral public keys public. Runs can be correlated. Use a new
+session and fresh keys each time. The caller supplies the descriptor
+and keeps the file only on exit 0. A late write failure can leave
+partial or complete bytes. A member run without the flag (opt-out)
+completes the same protocol and writes no record.
+
+`barterd verify-t4` rechecks a record offline. Provide `--record PATH`,
+`--public PATH`, `--members PATH` and `--wrkon PATH`. The trusted
+inputs are the exact BPC1 file and the
+ordered member public keys from the operator's own independent roster.
+The reader never derives membership from the record, from saved link
+traffic or from a previous record. It compares the `wrkon` bytes with a
+build-time reference, rebuilds the settlement image, uses the existing
+threshold and n-of-n checks and re-executes the verdict. The fill
+signature covers the fixed fill (nullifier 1, height 2). The output
+attestation covers a separate statement. Signatures do
+not bind the session identifier, the member order or the record
+version, so a record alone cannot prove freshness, authenticate its
+roster or show that a live run took place.
+
+A member that fails before the final barrier writes no success line,
+no stats line and no record. A verified zero (`settle=belowFloor`,
+bit 0, guest status 2 and tag 5 on the fixture) is a
+success (exit 0), and `verify-t4` reports it as `verify-t4 ok ...
+settle=belowFloor`. The single-process driver remains a separate
+tool. Governance, the v1 log and replay are unchanged. A public
+record never reaches `govStepT1`.
+
 ## Validation
 
 - D-5 compares guest evaluation with `test/cryptotool.c`. The 153
@@ -277,4 +348,6 @@ exited 0. It used 67,478 calls and 1,346,180,758,614 interpreter steps
 in 15,683.66 s.
 Peak RSS was 714.9 MiB and peak physical footprint was 692.5 MiB.
 See [validation](VALIDATION.md#offline-three-party-6432-run) for stage
-counts, artifact checks and test limits.
+counts, artifact checks and test limits. Member mode validation (rows
+G01..G12, V01..V03, the opt-out run and the S14c close) is in
+[validation](VALIDATION.md#s14c-u6-member-mode-close).

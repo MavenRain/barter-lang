@@ -15,6 +15,9 @@ These files make the language and its Wasm target:
 - the replay host: `src/barterd/` (`wasm_interp.h`, `wasm_interp.c`,
   `layout.h`, `log.h`, `log.c`, `replay.h`, `replay.c`, `price.h`,
   `price.c` and `main.c`)
+- member mode in `src/barterd/member*.{c,h}`, its fixed signer in
+  `domain/wrkfill.lang`, and tests in `test/member*`, `test/wrkfill/`
+  and `test/hostcheck.c`
 - the domain and its embed tool: `domain/` and `gen/`
 - the examples: `examples/`
 - the tests: `test/parse/`, `test/check/`, `test/eval/`, `test/ir/`,
@@ -34,12 +37,14 @@ These files make the language and its Wasm target:
 
 ## Build
 
-From the root of this repository:
+The build targets below run from the repository root. For S14c, use
+serial supervision and the memory and wall limits in
+[validation](../VALIDATION.md#s14c-u6-member-mode-close). The full
+`make check` recipe includes held work. Do not run it unchanged.
 
 ```sh
-make build
-make check
-make check-clang
+make -j 1 build
+make -j 1 check-clang
 ```
 
 `build` runs `tcc -run gen/embed.c` to copy `domain/domain.lang` into
@@ -51,15 +56,18 @@ test tools (`build/fronttool`, `build/pathtool`, `build/notraptool`,
 `tcc -std=c99 -Wall -Werror`. The domain is part of `build/langc`.
 `build/barterd`, `build/barterdtool`, `build/wrktool` and
 `build/pricetool` link no file of `src/crypto/` or `src/front/`.
-`check-clang` compiles the same sources with
+Member mode also needs `shasum`, TinyCC for the host, resource
+generator and diagnostics, and clang for `membertool-clang`,
+`memberlive`, `membergate`, `fillparity` and `fillsettle`.
+`check-clang` checks the Makefile's C source lists with
 `cc -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only`.
 `check` does both steps, then runs `test/gate.sh`, `test/review.sh`,
 `build/fronttool`, `build/pathtool` and `build/wrkparamtool`.
 The gate needs `node`, `wasm-validate`, `wasm-objdump` and `wat2wasm` on
 the `PATH`.
 `PIN` records the tool versions of the last GREEN gate.
-The build and the gate need no external network access (`build/pricetool`
-opens loopback `127.0.0.1` links only).
+The build and gate need no external network access. Price and member
+tests use loopback `127.0.0.1` links only.
 
 ## Source language
 
@@ -424,21 +432,23 @@ JavaScript engine.
 
 ### Build and no-crypto isolation
 
-`make build` builds `build/barterd` from `src/barterd/` (`wasm_interp.c`,
-`log.c`, `replay.c`, `report.c`, `price.c` and `main.c`) with
+`make -j 1 build` builds `build/barterd` from `src/barterd/` (the
+interpreter, log, replay, report, price, main and member sources) and
+the generated `build/member_pins.c` with
 `tcc -std=c99 -Wall -Werror`, together with `build/barterdtool`,
 `build/wrktool`, `build/pricetool` and `build/reporttool`. `make
-check-clang` compiles the same sources with
+-j 1 check-clang` checks the host sources with
 `cc -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only`.
 
 Per Q-S0-17 (b) and D-4, `src/barterd/`, `test/barterdtool.c`,
 `test/wrktool.c`, `test/wrkparamtool.c`, `test/pricetool.c`,
-`test/reporttool.c` and `test/barterd/` contain no crypto code, no
-`#include` of `crypto/` and no crypto identifiers; `src/barterd/`,
-`test/wrktool.c`, `test/wrkparamtool.c` and `test/reporttool.c` contain
-no `#include` of `front/` or `crypto/`; and `BARTERD_*`, `WRK_*`,
-`PRICE_*` and `REPORT_*` Makefile lists name no file of `src/crypto/`
-or `src/front/`. `build/wrktool` links libc and
+`test/reporttool.c`, `test/barterd/` and `test/membertool.c` contain
+no crypto code or identifiers. Both gate and review run `build/hostcheck`
+on those eight paths, the other member test files, `src/wasmop.h` and
+`test/wrkfill/vectors.c`. The check excludes `front/` and `crypto/`
+includes and checks the expanded `BARTERD_*`, `WRK_*`, `PRICE_*`,
+`REPORT_*` and `MEMBER_*` Makefile lists against the allowed sources.
+`build/wrktool` links libc and
 `src/barterd/wasm_interp.c` only. Its seven modes exercise the two WRK
 modules in one process. The guest runs the protocol primitives on the
 37-opcode interpreter of `src/wasmop.h`.
@@ -518,6 +528,98 @@ build/barterd serve --port P [--limit N] MODULE.wasm LOG
 | `1` | Refusal or domain reject: `check` refused the module, or `replay` / `price` hit a domain `Reason` reject |
 | `2` | Usage or IO error: bad arguments, `--json` with `--dump`, bad `--dump` range, unreadable or missing file (no JSON record on stdout), shortened/replaced log (`error io`), or `serve` listen failure |
 | `3` | Halt: bad module or ABI mismatch (in `call`/`replay`/`price`/`serve`; empty stdout in `replay --json`), trap, `--limit` exhaustion, bound error, unexpected status, `soNext`/`soPaid` cross-check failure, genesis probe reject, bad log, or out of memory |
+
+See [Member mode](#member-mode-s14c) for the member and offline
+verification exit classes. Only the member uses peer links.
+
+### Member mode (S14c)
+
+```text
+barterd member --me I --n N --listen 127.0.0.1:P
+  --peer J=127.0.0.1:Q ... --wrk PATH --wrkon PATH
+  --circ PATH --profile A/H --session HEX64 --public PATH --private-fd F
+  [--settle-s13b FILL_WASM] [--t4-record-fd R] [--timeout MS]
+  [--limit STEPS] [--stats]
+barterd verify-t4 --record PATH --public PATH --members PATH --wrkon PATH
+  [--limit STEPS] [--timeout MS]
+```
+
+- Supply flags in any order. Only `--peer` repeats. No positional arguments,
+  aliases, stdin, `-` paths, joined values, unknown or duplicate flags,
+  or values starting with `--`. Numbers are unsigned decimal without
+  leading zeroes.
+- N is 2..4 and I is 0..N-1, with N-1 distinct peers. Endpoints are the
+  literal `127.0.0.1` with a base port in 1..65536-N. Reserve N
+  consecutive ports per base without overlap. For i < j, member i
+  dials member j at base[j]+i. Direct loopback assumes a trusted host.
+  External links require authenticated, private forwarding for each
+  pair. Profile is `1/1`, `4/3` or `64/32`. Module files are at
+  most 16 MiB, the circuit 2 MiB and the public context exactly 240 bytes
+  (BPC1). HEX64 is 64 lowercase hex digits, nonzero, fresh per attempt.
+- `--timeout MS` (1..3600000, default 300000) bounds setup and each
+  logical round separately. `--limit STEPS` (1..50000000000, default
+  50000000000) bounds each guest call. `--stats` takes no
+  value.
+- Pass `--private-fd F` the inherited read end of a dedicated pipe
+  (F >= 3, read-only). Supply this member's XOR shares of o and m in order,
+  two little-endian 64-bit values fitting A bits, then EOF. The host
+  rejects short, extra or late data.
+- BPC1 mode 0 evaluates and signs with `settle=na`. Mode 1 requires
+  `--settle-s13b` with the fixed public fixture and profile `4/3` or
+  `64/32`. Only mode 1 allows `--t4-record-fd R`. Omitting that flag
+  suppresses export without changing settlement. Keep full size offline.
+- R must be a distinct inherited write-only descriptor >= 3 for an
+  empty regular file owned by the caller, one link, offset zero, mode
+  0200 or 0600, no append. The member sets close-on-exec. After DONE,
+  verification and teardown it writes and closes the record before
+  reporting success. **Discard the file on every nonzero exit.** Even
+  a complete file can precede a late close or reporting failure.
+- For `verify-t4`, supply the exact trusted BPC1 file and N distinct
+  public keys in authenticated index order (64 bytes each with no
+  header). Obtain both independently of the record. The reader checks
+  the fixed fixture offline and recomputes the verdict in `wrkon`.
+  It neither opens peer links nor updates the log or governance state.
+- A live member requests 32 bytes from `getentropy` once before
+  reading shares. Each requested module is compared with bytes embedded at
+  build time (`build/member_pins.c`, generated by `build/memberpins`
+  outside the host). The host computes no module digest. See the
+  [limits of memory cleanup](../WRK-PARTY.md#member-mode-s14c).
+
+On success the command prints exactly one stdout line `member ok me=I n=N
+profile=A/H bit=B signed=1 settle=OUTCOME` (or `verify-t4 ok n=N
+profile=A/H bit=B settle=OUTCOME`) and empty stderr, except one
+`member stats calls=C steps=S sent=TX received=RX` stderr line with
+`--stats`. On failure the diagnostic is one stderr line `member
+error reason=NAME detail=DETAIL stage=S peer=P slot=K tag=T` (or
+`verify-t4 error reason=NAME detail=DETAIL tag=T`), with a hyphen for an
+unknown field. No errno text, hex or untrusted strings. A closed R gives
+`bad_config/usage` on working stderr. The command suppresses diagnostics
+when stderr aliases the record file or it cannot rule out that alias.
+A failure before DONE emits no result, stats or record. Late output faults
+can interrupt delivery or leave earlier bytes in place. Always check the
+exit status.
+
+In mode 0 the outcome is `na`. The `signed=1` field reports local
+signing and complete receipt. Mode 1 and the offline reader accept
+exactly two verified outcomes for the fixed fixture. Bit 1 with guest
+status 0 and value 1 gives `filled`. Bit 0 with guest status 2 and tag 5
+gives `belowFloor`. Both exit 0. A status-0 value of 0 (`unfilled`)
+cannot pass this fixture. Other guest rejections remain failures.
+
+| Code | NAME | DETAIL |
+|---|---|---|
+| `0` | success | completed, including verified `belowFloor` |
+| `1` | guest_reject | guest status 2 with the reason name of tag 0..9 |
+| `2` | bad_config | `usage`, `map`, `file`, `public`, `private`, `circuit`, `listen` |
+| `3` | host_halt | `entropy`, `memory`, `module`, `abi`, `trap`, `limit`, `system`, `output` |
+| `4` | lost_link | `refused`, `connect`, `eof`, `reset`, `pipe`, `io` |
+| `5` | late_message | `read`, `write`, `round` |
+| `6` | bad_message | `length`, `count`, `magic`, `version`, `kind`, `session`, `sender`, `recipient`, `origin`, `stage`, `order`, `slot`, `batch`, `chunk`, `truncated`, `trailing`, `context`, `echo`, `value`, `check` |
+| `130`, `143` | interrupted | `int` (SIGINT) or `term` (SIGTERM) after controlled shutdown |
+
+An abort gives no guaranteed output (OI-12). A peer may observe only
+link loss. See [WRK member mode](../WRK-PARTY.md#member-mode-s14c)
+for disclosure, the opt-in record and its trust limits.
 
 ### Log grammar
 

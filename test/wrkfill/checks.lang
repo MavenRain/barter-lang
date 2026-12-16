@@ -1,0 +1,30 @@
+-- Test-only tail, checked against the actual production candidate definition.
+def u2Public : Seed -> Key :=
+  fun (sd : Seed) =>
+    elim (fun (u : Verdict WkBuf) => Key)
+      (fun (b : WkBuf) => key (pt1 (gbTakeFe b) (gbTakeFe (mkDrop8 b))))
+      (fun (r : Reason) => key g1Gen) (atKey sd wkNil)
+
+def u2Good : Seed -> Seed -> Sum Unit Unit :=
+  fun (sd : Seed) (other : Seed) =>
+    elim (fun (u : Verdict WkBuf) => Sum Unit Unit)
+      (fun (b : WkBuf) =>
+        ((fun (s : Sig) (m : Fe) =>
+          sAnd (wEq (mkBufLen b) 24w)
+            (sAnd (sgVrf (u2Public sd) s m)
+              (sAnd (sNot (sgVrf (u2Public other) s m))
+                (sAnd (sNot (sgVrf (u2Public sd) s (smMsg (smFill (nullifier 1) (htSucc htZero)))))
+                      (sNot (sgVrf (u2Public sd) s (msOutput m feZero)))))))
+          (sig (pt1 (gbTakeFe b) (gbTakeFe (mkDrop8 b))) (gbTakeFe (mkDrop8 (mkDrop8 b))))
+          (smMsg (smFill (nullifier 1) (htSucc (htSucc htZero))))))
+      (fun (r : Reason) => inl unit)
+      (wkFillCert sd wkNil)
+
+def u2Reject : Seed -> Sum Unit Unit :=
+  fun (sd : Seed) =>
+    elim (fun (u : Verdict WkBuf) => Sum Unit Unit)
+      (fun (b : WkBuf) => inl unit)
+      (fun (r : Reason) => elim (fun (why : Reason) => Sum Unit Unit)
+        (inl unit) (inr unit) (inl unit) (inl unit) (inl unit)
+        (inl unit) (inl unit) (inl unit) (inl unit) (inl unit) r)
+      (wkFillCert sd (wkCons 0w wkNil))

@@ -327,6 +327,7 @@ part 2, second commit).
 | 2026-12-08 | Q-S14-5 "(a) No new code (Recommended)": no new refusal code; a gate cap overflow, a wrong output wire and an AND count above the bound are `INTERNAL`; `src/front/codes.c` has zero edits and section 7 stays at fifteen codes. |
 | 2026-12-08 | Q-S14-6 "(a) Commit full.txt (Recommended)": commit `test/bristol/full.txt` (1830391 bytes) and compare bytes in the gate. |
 | 2026-12-08 | Q-S14-7 "(a) 8 GiB at the close only (Recommended)": grant an 8 GiB physical RSS cap (sampler on, peaks logged) for the `sh test/gate.sh` step of the S14 close only; all other runs stay at 4 GiB. |
+| 2026-12-16 | S14c U6 closure ruling (USER): the held oracle positions 614..953 (including 948), 1002..1112 and 1218..1508 (742 positions), and the t1, wrk and wrkon host labels (512 fixtures, 306 calls), are recorded as "not observed, held by user ruling". U6 may close with D-12 explicitly partial. No outcome is claimed for these positions. The intended coverage IDs 242..260 were approved for one separate supervised run, which completed with 19 rows and 0 mismatches. The 4 GiB cap, both engines and every assertion are unchanged. | USER, S14c U6 |
 
 The seed is `bin/new-lang.sh barter-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -2299,7 +2300,7 @@ gate; logs that are kept come from a serial run.
 | S13b | Packed `r_share` at fixed OI-14 profile (words mod `q`, lever 1 plus one-permutation chain step; lever 2 not applicable), real `shareVk` and offline proof of record under 4 GiB cap, two public inputs `[it, d]`, `zkCheck` `pubOne` and `settleShare` `it` bind (`itStmt` stays `itMsg`, no layout change; Q-S1-1 (a), Q-S12-2 (a), Q-S13-1 (a), Q-S13-5 to Q-S13-9 (a), Q-S13-12 to Q-S13-14 (a), OI-14, OI-24, OI-27, OI-28): `noir/share` at `N = 918` has 210016 ACIR opcodes, `circuit_size = 615790`, `n = 20` (compile peak 2122.4 MiB); proof of record `verified=1/1` (`vk` 1888 bytes with header `[20, 10, 5]`, `public_inputs` 64 bytes, proof 10304 bytes); `sh noir/make.sh lists OUT`; domain bind `pubOne`, `zkCheck`, `pubShare`, `zkShare`, and `settleShare` (`vdThen`, `itStmt i`) with `s1Accept`, `s1Unfilled`, `s1BadShare`, and `s1BelowFloor` restated and checked; `test/crypto/share.lang` (5 rows), `crypto oracle` 1001 rows, `noir guest parity` 4 rows, `test/ir/t1-rows.txt` regenerated (`L|settleT1|9670`, `L|govStepT1|9673`), `stepFresh.log` and `stepReused.log` regenerated; 43 offline Noir tests, 6 of 6 offline Noir mutants and 10 of 10 bind mutants killed; `docs/NOIR-RELATIONS.md`, `docs/VALIDATION.md` | DONE (2026-12-08) |
 | S14 | T4 Bristol Fashion circuit export for WRK (pure addition; Q-S0-16 (a), Q-S14-1 to Q-S14-7 (a)): `langc [--kit] bristol PROG [--amt A] [--ht H]` writes the `cross` circuit as strict Bristol Fashion text (full adders with 1 AND; 24676 AND gates and 73535 gates at `64 / 32`); independent `build/bristoltool`; 6 gate rows and 6 usage checks; 16 of 16 mutants killed | DONE |
 | S14b | T4 WRK party program (Q-S1-2 (a)). S14b1 to S14b3 built the wide ABI, OT and authenticated preprocessing in `wrk.wasm`. S14b4 adds garbling, evaluation, attestation and `settleT4` in `wrkon.wasm` (Plan B). The in-process `wrktool` exercises `cross` through 64/32. See [WRK party program](WRK-PARTY.md). Amendment remains open (OI-26, OI-29). | DONE |
-| S14c | `barterd` member mode: the TCP links (Q-S1-3 (a)), the OS seed (Q-S1-4 (a)), the WRK rows (OI-16) | NEXT |
+| S14c | `barterd` member mode: the TCP links (Q-S1-3 (a)), the OS seed (Q-S1-4 (a)), the WRK rows (OI-16). `barterd member` runs one WRK member per process over loopback TCP; `barterd verify-t4` rechecks the opt-in public BTR1 record (Q-S14c-8 (b)). Member rows G01..G12 and V01..V03 and the separate opt-out run completed. The full gate did not run as one assertion: 742 oracle positions and the t1, wrk and wrkon host labels were not observed and are recorded so by the 2026-12-16 user ruling (section 1.1). See [validation](VALIDATION.md#s14c-u6-member-mode-close). | CLOSED PARTIAL |
 | S15 | `langc mcp` and `SKILL.md` | |
 | S16 | `langc serve` and x402 with the C stub facilitator; the price from a local `barterd` at the log head (Q-S1-7 (a), OI-18) | |
 | S17 | `server.json`, `openapi.yaml`, `llms.txt`, `funding.json`, `.github/FUNDING.yml`; the price text (OI-19, OI-20) | |
@@ -2381,7 +2382,34 @@ and S14b. S9 needs S8b to S8d.
   split into several proofs, one eval call each. Closed at S8c2
   (`docs/VALIDATION.md`).
 - OI-16 The reason for a lost link, a late message or a bad message in
-  member mode is fixed at S14c.
+  member mode is fixed at S14c. DONE at S14c (Q-S14c-9). `barterd member`
+  prints one success line `member ok me=I n=N profile=A/H bit=B signed=1
+  settle=OUTCOME` on stdout after the last barrier and cleanup (with
+  `--stats` one more line `member stats calls=C steps=S sent=TX
+  received=RX` on stderr). For a failure before success output with
+  working streams, stdout is empty and stderr has exactly one line
+  `member error reason=NAME detail=DETAIL stage=S peer=P slot=K tag=T`
+  (hyphen for an unknown field). The first decisive local cause is
+  latched. A member never reports a remote diagnosis.
+
+  | Exit | NAME | DETAIL |
+  |---:|---|---|
+  | 0 | success | completed, including verified `belowFloor` |
+  | 1 | guest_reject | guest status 2, DETAIL is the `LAYOUT_REASON_NAMES` spelling of tag 0..9 |
+  | 2 | bad_config | `usage`, `map`, `file`, `public`, `private`, `circuit`, `listen` |
+  | 3 | host_halt | `entropy`, `memory`, `module`, `abi`, `trap`, `limit`, `system`, `output` |
+  | 4 | lost_link | `refused`, `connect`, `eof`, `reset`, `pipe`, `io` |
+  | 5 | late_message | `read`, `write`, `round` |
+  | 6 | bad_message | `length`, `count`, `magic`, `version`, `kind`, `session`, `sender`, `recipient`, `origin`, `stage`, `order`, `slot`, `batch`, `chunk`, `truncated`, `trailing`, `context`, `echo`, `value`, `check` |
+  | 130, 143 | interrupted | `int` (SIGINT), `term` (SIGTERM) after controlled shutdown |
+
+  Controlled abort (OI-12) gives no guaranteed output. Peers may see
+  only link loss. A failure before DONE writes no success line, no
+  stats and no public record. A late I/O failure can leave bytes
+  already written or prevent delivery of the diagnostic. Check the
+  exit status and discard any record on failure. See
+  [member mode](host/README.md#member-mode-s14c) and
+  [WRK roles](WRK-PARTY.md#member-mode-s14c).
 - OI-17 The signature scheme of `Sig` and of the certificates is not
   ruled. gavel-lang uses Schnorr on BN254 G1 with a keccak-256 challenge
   (gavel d71bd96:66). It is a question at S8b. RULED by Q-S8b-6 (a):
@@ -2442,7 +2470,13 @@ and S14b. S9 needs S8b to S8d.
   DONE at S14b (OI-13, Q-S8d-1 (a)). Direct WRK consumers include
   `mkBotR1One` and `mkBotSendPrg` for base OT, `cotRDel` for the party
   offset, the wire-key and pair-mask streams (WK, ZS, ZX) and `atSk`
-  for signing (ATSK). OS seed acquisition belongs to S14c.
+  for signing (ATSK). OS seed acquisition belongs to S14c. DONE at S14c
+  (Q-S1-4 (a), Q-S14c-7). After checking the public files and module
+  images, `barterd member` calls `getentropy(raw, 32)` once, before
+  the seeded circuit check and private pipe read. It passes the seed
+  as eight little-endian words. Failure exits 3 `host_halt` with
+  DETAIL `entropy` (`src/barterd/member_io.c`).
+  There is no fallback source and no persistent seed.
 - OI-26 The consumer of `mpcAtt` (the n-of-n MPC output check,
   Q-S8d-2 (a), Q-S8d-u1-4 (a)) does not exist at S8d (Q-S8d-3 (b)).
   Settlement DONE at S14b (Q-S14b-7 (a)). The separate `settleT4` path
@@ -2485,3 +2519,20 @@ and S14b. S9 needs S8b to S8d.
   has no amendment tally definition yet (the amendment check counts public
   signatures and has no secret input), so the T3 and T4 tally circuits wait
   until a tally word exists in the domain.
+- OI-30 Persistent T4 replay (S14c, Q-S14c-8 (b)). S14c adds the
+  opt-in public record BTR1 and the offline reader `barterd verify-t4`,
+  which rechecks one fixed public example (fixture ID 1) against an
+  independent roster and the exact BPC1 context. The offline recheck
+  leaves the v1 log, its four entry kinds, the T5 JSON report,
+  `govStepT1` and the governance state unchanged. No T4 result
+  reaches a state transition. A persistent T4 replay format stays OPEN.
+- OI-31 S14c full-gate coverage (2026-12-16 user ruling). The original
+  1508-row oracle assertion and the combined gate exit were not formed.
+  Oracle positions 614..953 (including the isolated row 948), 1002..1112
+  and 1218..1508 (742 positions) and the t1, wrk and wrkon host labels
+  (512 fixtures, 306 calls) are "not observed, held by user ruling". Each
+  remains without an outcome. An independent whole-group memory bound
+  could inform a future admission decision. Only a separately authorized
+  complete observation with the required engines and assertions could
+  supply a result. All holds and the 4 GiB cap remain in force. See
+  [validation](VALIDATION.md#s14c-u6-member-mode-close).

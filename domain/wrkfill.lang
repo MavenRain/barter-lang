@@ -1,0 +1,25 @@
+-- S14c U2. Synthetic public example only. The empty request can authorize
+-- exactly the fill of nullifier 1 at height 2. The 24 result words encode
+-- the two point coordinates followed by the response scalar.
+def wkFillCert : Seed -> WkBuf -> Verdict WkBuf :=
+  fun (sd : Seed) (inp : WkBuf) =>
+    either
+      (fun (u : Unit) => reject WkBuf badShare)
+      (fun (u : Unit) =>
+        ((fun (sk : Fe) (m : Fe) =>
+          ((fun (nonce : Fe) =>
+            either
+              (fun (v : Unit) =>
+                ((fun (pk : Pt1) (rp : Pt1) =>
+                  ((fun (e : Fe) =>
+                    ((fun (s : Fe) =>
+                      accept WkBuf (gbFeCons (ptX rp) (gbFeCons (ptY rp) (gbFeCons s wkNil))))
+                      (feAdd frMod nonce (feMulC frMod (feMulC frMod e sk) (modR2 frMod)))))
+                    (kcChallenge (scOut fpMod (ptX rp)) (scOut fpMod (ptY rp))
+                                 (scOut fpMod (ptX pk)) (scOut fpMod (ptY pk)) m)))
+                  (ptMulC fpMod sk g1Gen) (ptMulC fpMod nonce g1Gen)))
+              (fun (v : Unit) => reject WkBuf badShare)
+              (sOr (feIsZero sk) (feIsZero nonce)))
+            (kcModR (kcHash64 sk m))))
+          (atSk sd) (smMsg (smFill (nullifier 1) (htSucc (htSucc htZero))))))
+      (wEq (mkBufLen inp) 0w)

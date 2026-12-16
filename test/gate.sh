@@ -1,7 +1,52 @@
 #!/bin/sh
 # The kit gate. `make check` runs it from the kit directory after the build.
 set -eu
+# The focused invocation runs exactly the static row of the kit gate.
+host_boundary() {
+  if build/hostcheck; then
+    echo "barterd no crypto: 8 paths, the Makefile lists and the includes checked"
+  else
+    echo "FAIL barterd no crypto"
+    return 1
+  fi
+}
+if [ "${1-}" = --host-boundary ]; then
+  host_boundary
+  exit 0
+fi
 fail=0
+member_fill() {
+  if build/fillparity "$1"; then
+    echo "member fill guest: parity ok"
+  else
+    echo "FAIL member fill guest"
+    return 1
+  fi
+}
+if [ "${1-}" = --member-fill ]; then
+  [ "$#" -eq 2 ] || exit 2
+  member_fill "$2"
+  exit 0
+fi
+# The C runner owns each launch, the private G05 handoff and both streams.
+member_rows() {
+  member_status=0
+  build/membergate "$@" || member_status=$?
+  if [ "$member_status" -gt 15 ]; then
+    echo "FAIL incomplete member block" >&2
+    exit "$member_status"
+  fi
+  fail=$((fail + member_status))
+}
+if [ "${1-}" = --member-rows ]; then
+  # Bounded pass over a checked module directory with an external meter.
+  [ "$#" -eq 5 ] || exit 2
+  shift
+  member_rows "$@"
+  echo "gate: $fail failures"
+  [ "$fail" -eq 0 ]
+  exit 0
+fi
 count=0
 # kit LIST FILE prints --kit when FILE is a line of LIST. A row whose text uses a
 # kit name or a Nat or word literal is a kit row (orbit-lang S3); the others run
@@ -20,7 +65,7 @@ done
 echo "examples: $count checked, $fail failed"
 
 tmp=${TMPDIR:-/tmp}/langc-gate.$$
-mkdir -p "$tmp"
+mkdir -m 700 "$tmp"
 awk 'BEGIN { printf "def deep : Nat := " } { } END {
   for (i = 0; i < 1100; i++) printf "("; printf "1"; for (i = 0; i < 1100; i++) printf ")"; print "" }' </dev/null >"$tmp/deep.lang"
 
@@ -884,6 +929,12 @@ case "$wt_status|$wt_line" in
   "0|wrktool abortonline n=3: 7/7 rejected (MULD LAM GC KEY SIG CD OUT)") echo "$wt_line" ;;
   *) echo "FAIL wrktool abortonline 3: exit $wt_status: $wt_line $(head -n 1 "$tmp/wt.err")"; fail=$((fail + 1)) ;;
 esac
+# member-pins checks the separate fill build. Use this gate's own
+# module paths for all live rows, including the v1 isolation check.
+cp build/wrkfill.wasm "$tmp/wrkfill.wasm"
+cmp build/wrkfill.wasm "$tmp/wrkfill.wasm"
+member_fill "$tmp" || fail=$((fail + 1))
+member_rows "$tmp"
 hostrows wrkon domain/wrkon.lang test/ir/wrkon-rows.txt
 hostrows slot test/ir/slot.lang test/ir/slot-rows.txt
 hostrows kernel test/ir/kernel.lang test/ir/kernel-rows.txt
@@ -1032,17 +1083,9 @@ else
   echo "FAIL barterd limit: want exit 3 and halt genesis limit steps, got exit $bd_status: $bd_got"
   fail=$((fail + 1))
 fi
-# barterd and wrktool no crypto (Q-S0-17 (b), D-4): the replay host, wrktool,
-# their tools and fixtures have no include of crypto/ and no name of the fixed
-# word list. The BARTERD_, WRK_, PRICE_ and REPORT_ lists of the Makefile name
-# no file of src/crypto or src/front.
-if rg -n -i 'crypto/|keccak|poseidon|bn254|schnorr|honk|pairing|u256' src/barterd test/barterdtool.c test/wrktool.c test/wrkparamtool.c test/pricetool.c test/reporttool.c test/barterd >"$tmp/bd-crypto.txt" ||
-  rg -n '^(BARTERD|WRK|PRICE|REPORT)_[A-Z_]* *=.*src/(crypto|front)' Makefile >>"$tmp/bd-crypto.txt" ||
-  rg -n '#include "(front|crypto)/' src/barterd test/wrktool.c test/wrkparamtool.c test/reporttool.c >>"$tmp/bd-crypto.txt"; then
-  echo "FAIL barterd no crypto: $(head -n 1 "$tmp/bd-crypto.txt" | cut -c 1-160)"
+# Q-S0-17 (b), S14c D-10. Report this row independently.
+if ! host_boundary; then
   fail=$((fail + 1))
-else
-  echo "barterd no crypto: 7 paths, the Makefile lists and the includes checked"
 fi
 
 # T2 Noir export: poseidon_nr table matches `build/poseidongen nrh`,

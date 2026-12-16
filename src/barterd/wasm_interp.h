@@ -80,6 +80,9 @@ void wasm_module_free(WasmModule *m);
 /* Creates and frees a live instance of M with zeroed memory and init globals. */
 WasmErr wasm_instance_new(WasmModule *m, WasmInstance **out);
 void wasm_instance_free(WasmInstance *inst);
+/* Erase the complete live instance (including unused stack capacity)
+   and free it. The caller still owns the public module. */
+void wasm_instance_dispose(WasmInstance *inst);
 
 /* Reads and writes COUNT little-endian u64 words at BYTE_OFF in memory. */
 WasmErr wasm_mem_write_u64s(WasmInstance *inst, uint64_t byte_off,
@@ -99,5 +102,14 @@ int wasm_find_export_func(const WasmModule *m, const char *name,
 WasmErr wasm_call(WasmInstance *inst, uint32_t func_idx, const uint64_t *argv,
                   uint32_t argc, uint64_t step_limit, uint64_t *result_out,
                   WasmStats *stats, char *errbuf, size_t errcap);
+
+/* A nonzero poll result takes precedence over the Wasm status. In that
+   case *cancel contains the cause and result_out is left untouched.
+   Poll before and after execution and every 16384 instructions. */
+typedef int (*WasmPoll)(void *);
+WasmErr wasm_call_cancel(WasmInstance *inst, uint32_t func_idx, const uint64_t *argv,
+                         uint32_t argc, uint64_t step_limit, uint64_t *result_out,
+                         WasmStats *stats, char *errbuf, size_t errcap,
+                         WasmPoll poll, void *context, int *cancel);
 
 #endif

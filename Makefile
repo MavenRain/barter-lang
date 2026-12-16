@@ -15,6 +15,13 @@ BARTERD_SRC = src/barterd/wasm_interp.c src/barterd/log.c src/barterd/replay.c s
 BARTERD_TOOL = test/barterdtool.c src/barterd/wasm_interp.c src/barterd/log.c src/barterd/replay.c src/barterd/report.c
 WRK_TOOL = test/wrktool.c src/barterd/wasm_interp.c
 WRK_PARAM_TOOL = test/wrkparamtool.c src/barterd/wasm_interp.c
+MEMBER_SRC = src/barterd/member.c src/barterd/member_io.c src/barterd/member_circuit.c src/barterd/member_plan.c src/barterd/member_wire.c src/barterd/member_guest.c src/barterd/member_record.c
+MEMBER_SRC += src/barterd/member_prep.c src/barterd/member_online.c
+BARTERD_MEMBER = $(MEMBER_SRC)
+BARTERD_SRC += $(BARTERD_MEMBER)
+MEMBER_TOOL = test/membertool.c test/membervm.c test/memberio.c $(filter-out src/barterd/member_io.c src/barterd/member_wire.c,$(MEMBER_SRC))
+MEMBER_LIVE = test/memberlive.c src/barterd/wasm_interp.c $(MEMBER_SRC)
+MEMBER_HDR = $(BARTERD_HDR) src/barterd/member.h src/barterd/member_data.h src/barterd/member_io.c src/barterd/member_wire.c src/barterd/wasm_interp.c $(wildcard test/member-*.h)
 PRICE_TOOL = test/pricetool.c src/barterd/price.c src/barterd/log.c src/barterd/replay.c
 REPORT_TOOL = test/reporttool.c
 # The T3 simulator: test/tfhetool.c has no code of the emitter and no
@@ -32,9 +39,16 @@ CRYPTO_TOOL = test/cryptotool.c $(CRYPTO)
 CRYPTO_DATA = test/eip197.h test/mlkem_acvp.h
 HEADERS = $(wildcard src/*.h src/front/*.h src/crypto/*.h src/barterd/*.h)
 
-.PHONY: build check check-clang clean
+.PHONY: build check check-clang clean host-inputs
 
 build: build/langc build/fronttool build/pathtool build/notraptool build/barterd build/barterdtool build/wrktool build/wrkparamtool build/pricetool build/reporttool build/tfhetool build/bristoltool build/cryptotool build/poseidongen build/pairinggen
+build: build/membertool build/membertool-clang build/memberlive build/filloracle build/fillvectors build/hostcheck build/membergate
+build: build/fillparity build/fillsettle
+
+# Report the actual lists, including references through other variables.
+# Produce data with make itself, without evaluating the paths as commands.
+host-inputs:
+	@$(foreach v,$(filter BARTERD_% WRK_% PRICE_% REPORT_% MEMBER_%,$(.VARIABLES)),$(info $(v) $($(v))))
 
 build/domain.c: domain/domain.lang gen/embed.c
 	mkdir -p build
@@ -55,9 +69,9 @@ build/notraptool: $(NOTRAP_TOOL) $(HEADERS)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o build/notraptool $(NOTRAP_TOOL)
 
-build/barterd: $(BARTERD_SRC) $(BARTERD_HDR)
+build/barterd: $(BARTERD_SRC) $(BARTERD_HDR) build/member_pins.c | member-pins
 	mkdir -p build
-	$(TCC) $(CFLAGS) -o build/barterd $(BARTERD_SRC)
+	$(TCC) $(CFLAGS) -o build/barterd $(BARTERD_SRC) build/member_pins.c
 
 build/barterdtool: $(BARTERD_TOOL) $(BARTERD_HDR)
 	@mkdir -p build
@@ -105,11 +119,60 @@ build/pairinggen: gen/pairing.c $(CRYPTO) $(HEADERS)
 
 # S14b1 (Q-S14b-4 (a)): the WRK party module with wide-out entries.
 build/wrk.wasm: build/langc domain/wrk.lang
-	build/langc --kit build domain/wrk.lang -o build/wrk.wasm
+	env MallocMediumZone=0 build/langc --kit build domain/wrk.lang -o build/wrk.wasm
 
 # S14b4 (Q-S14b4-1 (a)): the WRK online module with wide-out entries.
 build/wrkon.wasm: build/langc domain/wrkon.lang
-	build/langc --kit build domain/wrkon.lang -o build/wrkon.wasm
+	env MallocMediumZone=0 build/langc --kit build domain/wrkon.lang -o build/wrkon.wasm
+
+# S14c. Check the embedded public modules before linking barterd.
+build/wrkfill.wasm: build/langc domain/wrkfill.lang
+	env MallocMediumZone=0 build/langc --kit build domain/wrkfill.lang -o $@
+
+build/filloracle: test/wrkfill/oracle.c $(CRYPTO_TOOL) $(CRYPTO_DATA) $(HEADERS)
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o $@ test/wrkfill/oracle.c $(CRYPTO)
+
+build/fillvectors: test/wrkfill/vectors.c
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o $@ $<
+
+build/fillparity: test/memberfill.c
+	mkdir -p build
+	$(CC) $(filter-out -fsyntax-only,$(CLANG_FLAGS)) -O2 -o $@ $<
+
+build/fillsettle: test/memberfill-settle.c test/memberfill-old.h src/barterd/member_data.h src/barterd/wasm_interp.c $(BARTERD_HDR)
+	mkdir -p build
+	$(CC) $(filter-out -fsyntax-only,$(CLANG_FLAGS)) -O2 -o $@ $<
+
+build/hostcheck: test/hostcheck.c
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o $@ $<
+
+build/membergate: test/membergate.c
+	mkdir -p build
+	$(CC) $(filter-out -fsyntax-only,$(CLANG_FLAGS)) -O2 -o $@ $<
+
+build/memberpins: test/memberpins.c
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o $@ $<
+
+build/member_pins.c: build/memberpins build/wrk.wasm build/wrkon.wasm build/wrkfill.wasm
+	build/memberpins > $@
+
+.PHONY: member-pins
+member-pins: build/member_pins.c
+	shasum -a 256 -c test/wrkfill/pins.sha256
+	shasum -a 256 -c test/wrkfill/resource.sha256
+
+build/memberlive: $(MEMBER_LIVE) $(MEMBER_HDR) build/member_pins.c | member-pins
+	$(CC) $(filter-out -fsyntax-only,$(CLANG_FLAGS)) -O2 -o $@ $(MEMBER_LIVE) build/member_pins.c
+
+build/membertool: $(MEMBER_TOOL) $(MEMBER_HDR) build/member_pins.c | member-pins
+	$(TCC) $(CFLAGS) -o $@ $(MEMBER_TOOL) build/member_pins.c
+
+build/membertool-clang: $(MEMBER_TOOL) $(MEMBER_HDR) build/member_pins.c | member-pins
+	$(CC) $(filter-out -fsyntax-only,$(CLANG_FLAGS)) -O2 -o $@ $(MEMBER_TOOL) build/member_pins.c
 
 check-clang: build/domain.c
 	$(CC) $(CLANG_FLAGS) $(SRC) build/domain.c
@@ -120,13 +183,15 @@ check-clang: build/domain.c
 	$(CC) $(CLANG_FLAGS) $(BARTERD_TOOL)
 	$(CC) $(CLANG_FLAGS) $(WRK_TOOL)
 	$(CC) $(CLANG_FLAGS) $(WRK_PARAM_TOOL)
+	$(CC) $(CLANG_FLAGS) $(MEMBER_TOOL) src/barterd/member_io.c src/barterd/member_wire.c test/memberpins.c test/wrkfill/vectors.c test/wrkfill/oracle.c
+	$(CC) $(CLANG_FLAGS) test/memberlive.c test/hostcheck.c test/membergate.c test/memberfill.c test/memberfill-settle.c
 	$(CC) $(CLANG_FLAGS) $(PRICE_TOOL)
 	$(CC) $(CLANG_FLAGS) $(REPORT_TOOL)
 	$(CC) $(CLANG_FLAGS) $(TFHE_TOOL)
 	$(CC) $(CLANG_FLAGS) $(BRISTOL_TOOL)
 	$(CC) $(CLANG_FLAGS) $(CRYPTO_TOOL)
 
-check: build/langc build/fronttool build/pathtool build/notraptool build/barterd build/barterdtool build/wrktool build/wrkparamtool build/pricetool build/reporttool build/tfhetool build/bristoltool build/cryptotool build/poseidongen build/pairinggen check-clang
+check: build check-clang
 	sh test/gate.sh
 	sh test/review.sh
 	build/fronttool

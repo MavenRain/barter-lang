@@ -836,6 +836,22 @@ void wasm_instance_free(WasmInstance *inst) {
   free(inst->mem); free(inst->vstack); free(inst->lstack); free(inst->frames); free(inst);
 }
 
+static void erase_bytes(void *p, size_t n) {
+  volatile unsigned char *b = p;
+  while (n) { *b++ = 0; n--; }
+}
+
+void wasm_instance_dispose(WasmInstance *inst) {
+  if (inst == NULL) return;
+  erase_bytes(inst->mem, inst->mem_bytes);
+  erase_bytes(inst->vstack, WASM_VSTACK_CAP * sizeof *inst->vstack);
+  erase_bytes(inst->lstack, WASM_LSTACK_CAP * sizeof *inst->lstack);
+  erase_bytes(inst->frames, WASM_CALL_DEPTH_MAX * sizeof *inst->frames);
+  free(inst->mem); free(inst->vstack); free(inst->lstack); free(inst->frames);
+  erase_bytes(inst, sizeof *inst);
+  free(inst);
+}
+
 static uint64_t load_u64_le(const uint64_t *mem, size_t mb, uint64_t ea, int le, int *ok) {
   const unsigned char *p; uint64_t v = 0u; unsigned k;
   if (mb < 8u || ea > (uint64_t)mb - 8u) { *ok = 0; return 0u; }
@@ -905,9 +921,10 @@ int wasm_find_export_func(const WasmModule *m, const char *name,
   ip = code + (pc_t); \
 } while (0)
 
-WasmErr wasm_call(WasmInstance *inst, uint32_t func_idx, const uint64_t *argv,
-                  uint32_t argc, uint64_t step_limit, uint64_t *result_out,
-                  WasmStats *stats, char *errbuf, size_t errcap) {
+static WasmErr execute(WasmInstance *inst, uint32_t func_idx, const uint64_t *argv,
+                       uint32_t argc, uint64_t step_limit, uint64_t *result_out,
+                       WasmStats *stats, char *errbuf, size_t errcap,
+                       WasmPoll poll, void *context, int *cancel) {
   WasmModule *m = inst->mod; WasmFunc *fn; const BcInsn *code, *ip;
   uint64_t *vstack = inst->vstack, *vp = vstack, *fbase = vstack;
   uint64_t *lstack = inst->lstack, *globals = inst->globals, *mem = inst->mem, *locals;
@@ -936,6 +953,8 @@ WasmErr wasm_call(WasmInstance *inst, uint32_t func_idx, const uint64_t *argv,
 
   for (;;) {
     BcInsn in;
+    if (poll && rem != start_rem && ((start_rem - rem) & 16383u) == 0u &&
+        (*cancel = poll(context)) != 0) goto exit_call;
     if (rem == 0u) { err = WASM_TRAP_STEP_LIMIT; goto exit_call; }
     rem--; in = *ip++;
     switch ((BcOp)in.op) {
@@ -1040,5 +1059,33 @@ exit_call:
     stats->steps = start_rem - rem; stats->max_call_depth = max_depth;
     stats->max_vstack = max_vstack; stats->max_lstack = max_lstack; stats->max_ctrl_depth = max_ctrl;
   }
+  return err;
+}
+
+WasmErr wasm_call(WasmInstance *inst, uint32_t func_idx, const uint64_t *argv,
+                  uint32_t argc, uint64_t step_limit, uint64_t *result_out,
+                  WasmStats *stats, char *errbuf, size_t errcap) {
+  return execute(inst, func_idx, argv, argc, step_limit, result_out, stats,
+                 errbuf, errcap, NULL, NULL, NULL);
+}
+
+WasmErr wasm_call_cancel(WasmInstance *inst, uint32_t func_idx, const uint64_t *argv,
+                         uint32_t argc, uint64_t step_limit, uint64_t *result_out,
+                         WasmStats *stats, char *errbuf, size_t errcap,
+                         WasmPoll poll, void *context, int *cancel) {
+  uint64_t result = 0;
+  WasmErr err;
+  if (!cancel) return WASM_ERR_ARITY;
+  *cancel = poll ? poll(context) : 0;
+  if (*cancel) {
+    if (stats) memset(stats, 0, sizeof *stats);
+    return WASM_OK;
+  }
+  err = execute(inst, func_idx, argv, argc, step_limit, &result, stats,
+                errbuf, errcap, poll, context, cancel);
+  if (poll && !*cancel) *cancel = poll(context);
+  if (!*cancel && err == WASM_OK && result_out && inst->mod->funcs[func_idx].result_count)
+    *result_out = result;
+  erase_bytes(&result, sizeof result);
   return err;
 }

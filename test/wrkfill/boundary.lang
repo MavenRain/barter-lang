@@ -1,0 +1,12 @@
+-- U2 diagnostics only. The ABI order is identical to settleT4.
+-- Evaluate each boundary on exactly the image sent to the frozen export.
+def observeCert : Params -> Book -> Intent -> Quote -> Certificate -> Height -> Fe -> Share -> Word -> Word -> Sigs -> Verdict (Sum Unit Unit) :=
+  fun (p : Params) (b : Book) (i : Intent) (q : Quote) (c : Certificate) (h : Height) (z : Fe) (e : Share) (pf : Word) (bit : Word) (sigs : Sigs) =>
+    accept (Sum Unit Unit) (ctCheck (prMembers p) (prT p) (smFill (itNf i) h) c)
+
+def observeOutput : Params -> Book -> Intent -> Quote -> Certificate -> Height -> Fe -> Share -> Word -> Word -> Sigs -> Verdict (Sum Unit Unit) :=
+  fun (p : Params) (b : Book) (i : Intent) (q : Quote) (c : Certificate) (h : Height) (z : Fe) (e : Share) (pf : Word) (bit : Word) (sigs : Sigs) =>
+    vdThen Outcome (Sum Unit Unit) (settle4Att p b i q h pf bit sigs)
+      (fun (o : Outcome) => accept (Sum Unit Unit)
+        (elim (fun (u : Outcome) => Sum Unit Unit)
+          (fun (x : Transfer) (y : Transfer) => inr unit) (inl unit) o))

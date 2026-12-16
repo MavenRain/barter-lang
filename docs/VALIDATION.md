@@ -1697,3 +1697,202 @@ The post-review fixes above updated `wrkon.wasm` to SHA-256
 keeping `t1.wasm` and `wrk.wasm` byte-identical, and were re-verified
 through `e2e 3 4/3` settlement, `abortonline 3`, all 167 `wrkon` host
 rows, and all 402 WRK oracle rows.
+
+## S14c U6 member mode close
+
+2026-12-16. TinyCC 0.9.28rc 2026-09-04 mob@0fb54300, Apple clang
+21.0.0 (clang-2100.0.123.102), GNU Make 3.81, Node v23.10.0 and
+WABT 1.0.39. Darwin 25.4.0 arm64 (macOS 26.4
+25E246), 12 CPUs, 32 GiB. Base commit
+ec0083c7ffbffa1d5a8389500ead4ff15449e5f0 with the S14c working tree
+changes. This section records a partial close. It does not claim a
+successful full gate, a hosted full-size run or a passing 1508-row
+oracle assertion.
+
+### Build
+
+The serial targets are `make -j 1 build check-clang`. TinyCC builds
+`langc`, `barterd`, `membertool`, `hostcheck`, `memberpins`, `filloracle`
+and `fillvectors`. Apple clang builds `membertool-clang`, `memberlive`,
+`membergate`, `fillparity` and `fillsettle`. The measured p15 build used
+the checked compiler and four separately built and compared modules.
+The following are the arguments inside the serial supervisor.
+
+```text
+nice -n 10 env MallocMediumZone=0 make -j 1 -o build/langc -o build/t1.wasm -o build/wrk.wasm -o build/wrkon.wasm -o build/wrkfill.wasm build check-clang
+```
+
+Only use those `-o` options with verified inputs. The kit builds from
+`domain/{t1,wrk,wrkon,wrkfill}.lang` matched the reference images.
+The offline generator `build/memberpins` embeds the last three in
+`build/member_pins.c`. The link prerequisite checks
+`test/wrkfill/pins.sha256` and `test/wrkfill/resource.sha256`.
+The member and reader compare bytes without computing module digests.
+
+| Image | Bytes | ABI entries |
+| --- | ---: | ---: |
+| t1 | 3828409 | 4 |
+| wrk | 12765464 | 30 |
+| wrkon | 4318848 | 15 |
+| wrkfill | 357883 | 1 |
+
+All 15 clang syntax rows passed. Both scripts enforce D-10 via
+`build/hostcheck`. The eight paths, Makefile lists and includes passed
+(`sh test/gate.sh --host-boundary`), as did the boundary cases and
+default, build and check dependency inspections. The link review of 15
+images found only libSystem as a dynamic library. The host uses no
+external digest tool. The offline test oracle stays outside the host.
+
+`sh test/gate.sh --member-rows DIR METER LOGDIR LABEL` selects the
+bounded member block with checked modules, an external meter, a private
+log directory and a fresh label. The full recipe includes held work.
+
+### Guest and regression evidence
+
+The fixed signer exports `wkFillCert slot 65545 out 1 err 1 wide
+524552 65537`. Its IR matched the reference (24803 lines, 758442 B,
+8232 IR locals, 396711 heap words). The module has 18 functions, 65
+fixed pages, no imports and at most 94 locals including parameters.
+Five deterministic signatures and two length rejections matched the
+offline oracle in eval, Node and the C interpreter. Guest checks included
+wrong key, changed statement, different message and nonempty input.
+Separate zero-key and zero-nonce controls rejected. The 12 settlement
+cases, signed zero and fresh committees were checked with both C
+compilers. Two distinct fill signers suffice on the fixture. All output
+attestations are required. The completed p15 parity check passed.
+
+The legacy blocks retained 71 host checks, one ABI comparison, six replay
+logs, three dumps, five lockstep verdicts, price counts 31 and 28, report
+counts 23 and 11 and the expected step-limit exit 3. The review script,
+fronttool and pathtool passed. The unchanged `wrkparamtool` binary
+retains U5's 42 passing parameter cases. The Noir, TFHE and Bristol
+export blocks included 4, 10 and 10 guest parity checks and five Bristol tool
+rejections. The six WRK driver cases covered prep, 6/6 prep faults, two
+and four members, 7/7 online faults and a three-member 4/3 fill (1390
+calls, 29666568574 steps). Only the completed replacement receipts count
+for the stopped fill and parity attempts.
+
+The front and IR checks include 37 examples, 19 parse, 208 check, 10 kit,
+227 + 5 JSON, 38 formatting cases plus negatives, 193 eval, IR groups
+37/10/15, writer and negative checks, 52 modules and 1846 differential
+cases per engine. These blocks do not supply any held host results.
+
+### Member results and D-11
+
+The two p15 unit suites (TinyCC and clang) each matched all 73 ordered
+IDs in 12 groups plus the summary (74 lines, 1432 B). G01..G12 then
+V01..V03 each completed on the first p15 attempt with exit 0, exact
+output and empty stderr. The block ended in `gate: 0 failures` (16
+lines, 562 B). G04 peaked at 2405564416 B RSS and 2707886640 B physical.
+G05 took 141.0453 s. The harness observed the public keys independently
+and checked agreement of all three records. V01 (33.6155 s) used only
+that run's successful G05 capture (context 240 B, roster 192 B, record
+1136 B). Opt-out ran separately with the same modules and no export
+request, exit 0 in 127.8092 s, empty stderr and one line
+`member optout n=3 pf=1 clear=1 signed=3 settle=filled`.
+
+The completed m0 controls passed. Restoring each changed file and
+rebuilding gave clean reruns matching the controls. The stopped m27
+control receives no credit. Its completed replacement passed.
+
+All 30 named mutants (m1..m30) and five record mutants (q1..q5) were
+caught. The latter cover a redaction leak, trusting record membership,
+a forged verdict, omitted module comparison and mixed versions.
+The first m4 and m14 survived until the decoder maximum and segment
+destination checks were strengthened. Both scripts rejected each of
+m28..m30. Only selected checks ran on both compilers. The 71 clean
+comparisons include auxiliary observations and a separate values
+control for m12. The echo reason check caught m12.
+
+### D-12 observations
+
+Twelve stock windows cover 766 of 1508 ordered oracle positions
+(168914 of 252945 input bytes). Each group had local exit 0, its
+complete row count, zero mismatches and empty stderr. The windows
+were 1..90, 91..135, 136..180, 181..241, 242..260, 261..270,
+271..360, 361..462, 463..519, 520..613, 954..1001 and 1113..1217.
+Only group results are available. The separately authorized Q2 window
+242..260 (coverage IDs, 19 rows, 1158 bytes, input SHA-256
+`3ab669482e4c1adfcd8a80559cde310a601a748f43059090f9024c261f164a3d`)
+ran alone once in 96.4082 s at 2372144224 B physical footprint. It
+reported `crypto oracle: 19 rows, 0 mismatches`.
+
+Slot, kernel, pairing and Honk completed independently in `p17-rest`
+(exit 0, 343 fixtures, 223 calls, expected bytes matched by both
+engines). The scalar row has independent evidence. The 106 C matches
+in `p19-wrkon-c` supply no Node result.
+
+### Not observed, held by user ruling
+
+The 2026-12-16 Q1 and Q3 rulings mark all rows below as
+"not observed, held by user ruling". No outcome is inferred. No partial
+run is joined, repeated or used as a substitute.
+
+| Area | Positions | Reason |
+| --- | --- | --- |
+| Oracle | 614..947 (334) | Honk batch probe stopped at 3669999616 B tracked |
+| Oracle | 948 (1) | Isolated Honk `zkFbV 0w` probe stopped at 3669999616 B tracked |
+| Oracle | 949..953 (5) | Related Honk hold |
+| Oracle | 1002..1112 (111) | WRK batch probe stopped at 3669966848 B tracked |
+| Oracle | 1218..1508 (291) | Related WRK hold |
+| Host | t1 fixtures 1..91, calls 1..74 | Group stopped at the memory guard (p17-hosts 3769309784 B, p18-ht1 3764395016 B physical) |
+| Host | wrk fixtures 92..345, calls 75..200 | No valid admission estimate under 4 GiB |
+| Host | wrkon fixtures 346..512, calls 201..306 | Node file empty at the stop, separate C matches only |
+
+The holds cover 340 Honk and 402 WRK positions (742 total, 84031 input
+bytes), plus 512 host fixtures and 306 calls. The 3500 MiB allocation
+probes supply no stock verdict. The first 200 host calls receive no
+credit despite matching intermediate files in the stopped group.
+Neither the original 1508-row assertion nor the combined gate exit
+was formed. U6 closes with D-12 explicitly partial (OI-31).
+
+Static review established no whole-group bound for the pinned Node
+23.10.0 build. The default 4095 MiB committed Wasm code limit alone
+exceeds the 3584 MiB admission line. A limit on one component cannot
+predict actual group use. Keep the stops, batch refusals and related
+holds in force, including isolated 948, T1 Node, WRK online Node and
+the invalid WRK estimates. Do not rerun Q2.
+
+### Resource limits and charges
+
+The resource policy requires serial supervision under the tested meter,
+admission strictly below 3758096384 B (3584 MiB) for both RSS and physical
+footprint of the whole group, a hard cap of 4294967296 B through reap and sample gaps
+at most 100 ms. A gap or monitor stop invalidates the attempt even if
+the child reports success. The workload settings include `nice -n 10`,
+`MallocMediumZone=0`, 32 MiB stack, 512 MiB file size and core 0.
+The starting ceilings were 300 s for probes, 3600 s per serial module
+build or baseline bundle and 1200 s for a focused suite unless a
+named row set its own limit. Mutants use the applicable row limits.
+G and V row caps total 8730 s of the 9000 s member ceiling, including
+120 s for each V row. The actual balance falls short of that plan.
+The columns below overlap. Balances precede the diagnostic reserve.
+
+| Column | Cap s | Spent s | Left s |
+| --- | ---: | ---: | ---: |
+| Front | 3600 | 1885.6034 | 1714.3966 |
+| Eval | 1200 | 1022.7123 | 177.2877 |
+| Oracle | 3600 | 2533.7766 | 1066.2234 |
+| IR | 3600 | 367.8847 | 3232.1153 |
+| Host | 1200 | 848.7392 | 351.2608 |
+| Engines | 3600 | 1191.8441 | 2408.1559 |
+| Members | 9000 | 541.0059 | 8458.9941 |
+
+The planning ledger charges each label once. The 158 checkpoint
+labels (9856.4964 s), 60 diagnostic labels (23.3511 s) and Q2
+(96.4082 s) give 219 labels, 9976.2557 of 28800 s, 18823.7443 s left.
+Reserving the full diagnostic overlap leaves at least 1042.8723 s for
+oracle, 327.9097 s for host and 153.9366 s for eval. No reset or
+release of held work follows from these balances.
+
+The checkpoint already includes 21 exceptions costing 1920.8572 s.
+Five completed diagnostics exited 1 (12.0787 s). Sixteen interruptions
+(1908.7785 s) include the three oracle probes, two host memory stops
+and three incomplete monitor/0 trace audits. Automatic approval review
+rejected the earlier `p18-o181` request for 181..270 before launch.
+It has no receipt and remains refused.
+
+Two subsequent trace audits cost 2.6869 s (monitor stop, child 0,
+no credit) and 3.7613 s (completed, child 0). Both are outside the
+named columns. The final total is 221 labels, 9982.7039 of 28800 s,
+18817.2961 s left.

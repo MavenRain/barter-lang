@@ -11,6 +11,7 @@
  *   or domain reject, 2 usage, IO or listen error, 3 halt (bad module,
  *   trap, limit, bound, status, xcheck, genesis, bad log, memory). */
 #include "layout.h"
+#include "member.h"
 #include "log.h"
 #include "price.h"
 #include "replay.h"
@@ -870,6 +871,8 @@ int main(int argc, char **argv) {
   if (strcmp(argv[1], "replay") == 0) return cmd_replay(argc, argv);
   if (strcmp(argv[1], "price") == 0) return cmd_price(argc, argv);
   if (strcmp(argv[1], "serve") == 0) return cmd_serve(argc, argv);
+  if (!strcmp(argv[1],"member") || !strcmp(argv[1],"verify-t4"))
+    return mb_command(argc-1,(const char *const *)(argv+1));
   fprintf(stderr, "barterd: unknown subcommand '%s'\n", argv[1]);
   return EXIT_USAGE;
 }

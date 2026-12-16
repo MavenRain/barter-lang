@@ -1,29 +1,13 @@
 #!/bin/sh
 # Regression checks for the staged compiler review.
 set -eu
+# Independently rescan the current sources and expanded host lists.
+build/hostcheck
+if [ "${1-}" = --host-boundary ]; then
+  exit 0
+fi
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/lang-review.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
-
-# S10 (Q-S0-17 (b), D-4): the replay host and wrktool have no crypto code.
-# These checks read source text only, thus they run before each check that
-# uses the build.
-if rg -n -i 'crypto/|keccak|poseidon|bn254|schnorr|honk|pairing|u256' src/barterd test/barterdtool.c test/wrktool.c test/wrkparamtool.c test/pricetool.c test/reporttool.c test/barterd >"$tmp/found"; then
-  echo "review: the replay host has a crypto reference: $(head -n 1 "$tmp/found" | cut -c 1-160)"
-  exit 1
-fi
-if rg -n '^(BARTERD|WRK|PRICE|REPORT)_[A-Z_]* *=.*src/(crypto|front)' Makefile >"$tmp/found"; then
-  echo "review: a replay host list of the Makefile names src/crypto or src/front: $(head -n 1 "$tmp/found" | cut -c 1-160)"
-  exit 1
-fi
-if rg -n '#include "(front|crypto)/' src/barterd test/wrktool.c test/wrkparamtool.c test/reporttool.c >"$tmp/found"; then
-  echo "review: the replay host has an include of front/ or crypto/: $(head -n 1 "$tmp/found" | cut -c 1-160)"
-  exit 1
-fi
-# The replay host, wrktool, their tools and fixtures are ASCII text.
-if rg -n '[^\x00-\x7F]' src/barterd test/barterdtool.c test/wrktool.c test/wrkparamtool.c test/pricetool.c test/reporttool.c test/barterd >"$tmp/found"; then
-  echo "review: the replay host has a byte that is not ASCII: $(head -n 1 "$tmp/found" | cut -c 1-160)"
-  exit 1
-fi
 
 cat >"$tmp/capture.lang" <<'EOF'
 def keep : Nat -> Nat -> Nat := fun x y => x
