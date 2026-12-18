@@ -78,8 +78,7 @@ static void public_cases(void) {
     Member *m=owner(3,pf);
     context(p,&m->args);
     MUST(mb_public(m,p,240) && m->pub[4]==0x03020100 && m->pub[11]==0x1f1e1d1c);
-    for(unsigned i=0;i<=240;i++) {
-      if(i==240) continue;
+    for(unsigned i=0;i<240;i++) {
       subcase=i;
       MUST(!mb_public(m,p,i)); clear_reason(m);
       if(pf || i<80 || i>=236) {

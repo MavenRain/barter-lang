@@ -509,14 +509,17 @@ static int collect_watch(Child *c,unsigned n,uint64_t start,unsigned seconds,Wat
       if(c[i].out.fd>=0) cap[k++]=&c[i].out;
       if(c[i].err.fd>=0) cap[k++]=&c[i].err;
     }
-    if(!k && !alive) return !w || watch_done(w);
+    /* When all children are reaped, drain the bridge until it is quiet. */
+    if(!k && !alive && (!w || watch_done(w))) return 1;
     for(unsigned j=0;j<k;j++) f[j]=(struct pollfd){cap[j]->fd,POLLIN,0};
     if(w) for(unsigned j=0;j<3;j++)
       if(!watch_poll(w->edge+j,f+k+2*j,now)) return 0;
-    if(poll(f,k+(w?6:0),25)<0) {
+    int ready=poll(f,k+(w?6:0),25);
+    if(ready<0) {
       if(errno==EINTR) continue;
       return 0;
     }
+    if(!ready && !k && !alive) return 0;
     for(unsigned j=0;j<k;j++) if(f[j].revents && !drain(cap[j])) return 0;
     if(w) for(unsigned j=0;j<3;j++)
       if(!watch_step(w,w->edge+j,f+k+2*j,now)) return 0;
@@ -566,11 +569,18 @@ static int assess(Child *c,unsigned n) {
   if(passed==n) return 0;
   return !passed && collision && !(refused & ~collision)?75:1;
 }
-/* The gate can run in a checkout without a sibling tmp directory. */
-static int context_file(char path[1024]) {
+/* The gate can run in a checkout without a sibling tmp directory, so
+   every temporary path is under TMPDIR, or /tmp when TMPDIR is empty. */
+static const char *tmp_root(void) {
   const char *tmp=getenv("TMPDIR");
-  int n=snprintf(path,1024,"%s/bpc-XXXXXX",tmp && *tmp?tmp:"/tmp");
-  return n>0 && n<1024?mkstemp(path):-1;
+  return tmp && *tmp?tmp:"/tmp";
+}
+static int tmp_path(char *path,size_t cap,const char *name) {
+  int n=snprintf(path,cap,"%s/%s",tmp_root(),name);
+  return n>0 && (size_t)n<cap;
+}
+static int context_file(char path[1024]) {
+  return tmp_path(path,1024,"bpc-XXXXXX")?mkstemp(path):-1;
 }
 static int finish_file(int *fd,int created,const char *path) {
   int ok=shut(fd);
@@ -866,7 +876,8 @@ static int decisions(void) {
   c[1].err.len=0; c[1].out.len--;
   EXPECT(assess(c,2)==1);
   {
-    char path[]="../tmp/cleanup-XXXXXX";
+    char path[1024];
+    EXPECT(tmp_path(path,sizeof path,"cleanup-XXXXXX"));
     int fd=mkstemp(path);
     EXPECT(fd>=0 && !close(fd));
     EXPECT(!finish_file(&fd,1,path) && fd==-1);
@@ -1001,7 +1012,7 @@ static int spawn_member(Child *c,unsigned me,unsigned n,char *path,char *sid,
 }
 static int make_priv_dir(char *dir,size_t cap,const char *tag) {
   unsigned char suffix[12];
-  int pos=snprintf(dir,cap,"../tmp/%s-",tag);
+  int pos=snprintf(dir,cap,"%s/%s-",tmp_root(),tag);
   if(pos<=0 || (size_t)pos+25>cap || getentropy(suffix,sizeof suffix)) goto failed;
   for(unsigned i=0;i<sizeof suffix;i++)
     if(snprintf(dir+pos+2*i,3,"%02x",(unsigned)suffix[i])!=2) goto failed;
@@ -1614,7 +1625,7 @@ static int run_att_reject(char **row) {
   Child c[3]={0};
   unsigned char meta[48]={0},pub[240]={0},share[3][16]={{0}};
   unsigned ports[4]={0};
-  char path[]="../tmp/bpc-XXXXXX",hex[97],sid[65],pdir[48]={0},rec[2][80]={{0}};
+  char path[1024]={0},hex[97],sid[65],pdir[1024]={0},rec[2][1040]={{0}};
   int fds[16],fd=-1,created=0,rc=2;
   uint64_t start;
   for(unsigned i=0;i<16;i++) fds[i]=-1;
@@ -1626,7 +1637,7 @@ static int run_att_reject(char **row) {
   share[1][0]=10; share[1][8]=5;
   share[2][0]=(unsigned char)(5u^0xau^v[0]);
   share[2][8]=(unsigned char)(0xau^5u^v[1]);
-  fd=mkstemp(path);
+  fd=context_file(path);
   if(fd<0) goto done;
   created=1;
   if(!exact(fd,pub,sizeof pub,1) || !shut(&fd)) goto done;
@@ -1668,7 +1679,7 @@ static int run_split_tiny(char **row) {
   Child c[2]={0};
   unsigned char meta[48]={0},pub[240]={0},share[2][16]={{0}};
   unsigned ports[4]={0};
-  char path[]="../tmp/bpc-XXXXXX",sid[65];
+  char path[1024]={0},sid[65];
   int fds[4]={-1,-1,-1,-1},fd=-1,created=0,rc=2;
   uint64_t start;
   c[0].out.fd=c[0].err.fd=c[1].out.fd=c[1].err.fd=-1;
@@ -1678,7 +1689,7 @@ static int run_split_tiny(char **row) {
   /* Varied split: party 0 owns o=1, party 1 owns m=1. */
   share[0][0]=1; share[0][8]=0;
   share[1][0]=0; share[1][8]=1;
-  fd=mkstemp(path);
+  fd=context_file(path);
   if(fd<0) goto done;
   created=1;
   if(!exact(fd,pub,sizeof pub,1) || !shut(&fd)) goto done;
@@ -1774,10 +1785,11 @@ static int capture_control(void) {
 /* The cleanup paths use a nonempty name as proof of ownership. Force
    both a failed mkdir and an early failure before it can be called. */
 static int ownership_control(void) {
-  char file[]="../tmp/ownXXXXXX",dir[48]={0},tag[16];
+  char file[1024],dir[1024]={0},tag[16];
+  EXPECT(tmp_path(file,sizeof file,"ownXXXXXX"));
   int fd=mkstemp(file);
   EXPECT(fd>=0 && !close(fd));
-  EXPECT(snprintf(tag,sizeof tag,"%s/x",file+7)>0);
+  EXPECT(snprintf(tag,sizeof tag,"%s/x",file+strlen(file)-9)>0);
   int made=make_priv_dir(dir,sizeof dir,tag);
   EXPECT(!unlink(file));
   EXPECT(!made && !*dir);

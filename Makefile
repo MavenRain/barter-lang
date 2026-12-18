@@ -158,7 +158,8 @@ build/memberpins: test/memberpins.c
 	$(TCC) $(CFLAGS) -o $@ $<
 
 build/member_pins.c: build/memberpins build/wrk.wasm build/wrkon.wasm build/wrkfill.wasm
-	build/memberpins > $@
+	build/memberpins > $@.tmp
+	mv $@.tmp $@
 
 .PHONY: member-pins
 member-pins: build/member_pins.c
