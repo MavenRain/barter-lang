@@ -12,7 +12,7 @@ static void resolve(unsigned i, const ServeCandidateRows *a, const ServeReviewed
     REQUIRE(box.before[j] == 0xa5 && box.after[j] == 0xa5);
   if (expected_reason == SERVE_CFG_OK) {
     REQUIRE(got.config.field == SERVE_NO_FIELD);
-    check_config(&box.result,i);
+    check_config(&box.result,i,i ? local : remote);
     ++valid;
   } else {
     REQUIRE(got.config.field == SERVE_PROFILE);

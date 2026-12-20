@@ -270,12 +270,15 @@ check-clang: build/domain.c check-serve-clang
 	$(CC) $(CLANG_FLAGS) $(BRISTOL_TOOL)
 	$(CC) $(CLANG_FLAGS) $(CRYPTO_TOOL)
 
-check: build check-clang
+include test/serve/x402/Rules.mk
+
+check: require-x402-inputs build check-clang
 	sh test/gate.sh
 	sh test/review.sh
 	build/fronttool
 	build/pathtool
 	build/wrkparamtool
+	$(MAKE) -j 1 check-x402
 
 clean:
 	rm -rf build

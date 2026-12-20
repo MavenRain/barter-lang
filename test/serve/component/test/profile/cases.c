@@ -115,12 +115,12 @@ static void owned(const char *p, size_t len, size_t cap, const char *s) {
 }
 #define OWN(v,s) owned((v).bytes,(v).len,sizeof (v).bytes,s)
 
-static void check_config(const ServeConfig *cfg, unsigned i) {
+static void check_config(const ServeConfig *cfg, unsigned i, const char *endpoint) {
   static const unsigned char loopback[] = {127,0,0,1};
   REQUIRE(!memcmp(cfg->listen.ipv4,loopback,4) && cfg->listen.port == 45671);
   REQUIRE(!memcmp(cfg->price.ipv4,loopback,4) && cfg->price.port == 45672);
   OWN(cfg->origin,"https://unit.invalid");
-  OWN(cfg->facilitator,i ? local : remote);
+  OWN(cfg->facilitator,endpoint);
   OWN(cfg->counts,"/private/unopened/example");
   REQUIRE(!memcmp(cfg->recipient.bytes,binary,20));
   REQUIRE(!memcmp(cfg->profile.asset.bytes,asset[i],20) && cfg->profile.decimals == 6);
@@ -130,8 +130,8 @@ static void check_config(const ServeConfig *cfg, unsigned i) {
 }
 
 int serve_start(const ServeConfig *config) {
-  REQUIRE(!entered);
-  check_config(config,0);
+  REQUIRE(entered < 2);
+  check_config(config,entered == 0,remote);
   ++entered;
   retained = *config;
   return 37;
@@ -149,12 +149,16 @@ int main(void) {
   independent();
   REQUIRE(serve_command(NWORDS,words) == 2 && !entered);
   words[13] = remote;
+  strcpy(selector,"eip155:1");
   REQUIRE(serve_command(NWORDS,words) == 2 && !entered);
-  strcpy(selector,networks[0]);
+  strcpy(selector,networks[1]);
   REQUIRE(serve_command(NWORDS,words) == 37 && entered == 1);
+  strcpy(selector,networks[0]);
+  check_config(&retained,1,remote);
+  REQUIRE(serve_command(NWORDS,words) == 37 && entered == 2);
   memset(payee,0,sizeof payee);
   memset(selector,0,sizeof selector);
-  check_config(&retained,0);
+  check_config(&retained,0,remote);
   independent();
   REQUIRE(printf("profile valid %u changed %u controls %u entry %u rejected 2\n",
                  valid,changed,controls,entered)>0);

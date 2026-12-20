@@ -101,19 +101,19 @@ static int resource(const Ticket *t, PaymentText *dst, int description) {
       "\"description\":\"One authoring call. Completed check and fmt diagnostics are billable.\"" : "");
 }
 
-static int payload(const Ticket *t, PaymentText *dst) {
-  char payer[43], payee[43], nonce[67], dummy[133];
+static int payload(const Ticket *t, const unsigned char signature[65], PaymentText *dst) {
+  char payer[43], payee[43], nonce[67], hex[133];
   return fixture_address(t->payer,20,payer,sizeof payer) &&
          fixture_address(t->payee,20,payee,sizeof payee) &&
          fixture_address(t->nonce,32,nonce,sizeof nonce) &&
-         fixture_address(t->dummy,65,dummy,sizeof dummy) &&
+         fixture_address(signature,65,hex,sizeof hex) &&
          add(dst,"{\"x402Version\":2,") &&
          (t->omit_resource || resource(t,dst,0)) &&
          add(dst,"\"accepted\":") && requirements(t,1,dst) &&
          add(dst,",\"payload\":{\"signature\":\"%s\",\"authorization\":{"
                  "\"from\":\"%s\",\"to\":\"%s\",\"value\":\"%u\","
                  "\"validAfter\":\"%llu\",\"validBefore\":\"%llu\","
-                 "\"nonce\":\"%s\"}},",dummy,payer,payee,t->cents*10000u,
+                 "\"nonce\":\"%s\"}},",hex,payer,payee,t->cents*10000u,
                  (unsigned long long)t->after,(unsigned long long)t->before,nonce) &&
          price_info(t,dst) && add(dst,"}");
 }
@@ -126,12 +126,17 @@ static int initial(const Ticket *t, PaymentText *dst) {
 }
 
 int fixture_payload(const Ticket *t, PaymentText *dst) {
-  return initial(t,dst) && payload(t,dst);
+  return initial(t,dst) && payload(t,t->dummy,dst);
+}
+
+int fixture_signed_payload(const Ticket *t, const unsigned char signature[65], PaymentText *dst) {
+  return initial(t,dst) && signature && (signature[64] == 27 || signature[64] == 28) &&
+         payload(t,signature,dst);
 }
 
 int fixture_exchange(const Ticket *t, PaymentText *dst) {
   return initial(t,dst) && add(dst,"{\"x402Version\":2,\"paymentPayload\":") &&
-         payload(t,dst) && add(dst,",\"paymentRequirements\":") &&
+         payload(t,t->dummy,dst) && add(dst,",\"paymentRequirements\":") &&
          requirements(t,0,dst) && add(dst,"}");
 }
 

@@ -1,5 +1,5 @@
 /* Fresh real CLI comparison. No socket or worker in this client.
-   The final vector has well-shaped options but a missing book parent. */
+   Both HTTPS profiles reach the missing book parent. */
 #define _DARWIN_C_SOURCE
 #include "checks.h"
 #include <errno.h>
@@ -91,19 +91,20 @@ int main(int argc, char **argv) {
   record_line(JOURNAL_BRANCH,argv[1]);
   for (unsigned row=0; row<32; ++row) {
     char *words[20] = {0};
+    int accepted = !before && (row == 26 || row == 31);
     const char *msg = before || row == 30 ? old_usage :
-                      row == 31 ? unavailable : rejected;
+                      accepted ? unavailable : rejected;
     unchanged();
     record_bytes(JOURNAL_CASE,&row,sizeof row);
     condition(row,words);
     launch(words);
     expect_diagnostic(msg);
-    reap_child(&app,!before && row == 31 ? 1 : 2);
+    reap_child(&app,accepted ? 1 : 2);
     check_decoy(preload);
     unchanged();
     record_line(JOURNAL_GATE,"case-complete");
   }
   client_finish();
   return printf("ordinary %s children 32 untouched 32 usage %u rejected %u unavailable %u\n",
-                argv[1],before ? 32u : 1u,before ? 0u : 30u,before ? 0u : 1u)>0 ? 0 : 1;
+                argv[1],before ? 32u : 1u,before ? 0u : 29u,before ? 0u : 2u)>0 ? 0 : 1;
 }

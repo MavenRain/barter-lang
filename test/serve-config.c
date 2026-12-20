@@ -764,9 +764,11 @@ static void profiles(void) {
   fixture(1);
   f.policy.transport = SERVE_HTTPS;
   f.policy.assigned_port = 0;
-  url(SERVE_FACILITATOR, "https", "x.invalid");
+  good_url(SERVE_FACILITATOR, "https", "x.invalid");
+  good();
+  f.data.token[0].asset[0] ^= 1;
   bad(SERVE_PROFILE, SERVE_CFG_POLICY);
-  finish(181, 26);
+  finish(182, 27);
 }
 
 static void destinations(void) {
@@ -872,7 +874,7 @@ int main(void) {
   profiles();
   destinations();
   bounds_and_reuse();
-  CHECK(group == 9 && controls == 3 && total == 5722);
+  CHECK(group == 9 && controls == 3 && total == 5723);
   printf("calls=%u controls=%u\n", total, controls);
   return 0;
 }

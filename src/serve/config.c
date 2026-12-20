@@ -174,7 +174,8 @@ static ServeConfigReason row(McpSpan network, const ServeTokenInput *token,
   if (equal(network, LITERAL("eip155:8453"))) {
     if (transport != SERVE_HTTPS) return SERVE_CFG_POLICY;
   } else if (equal(network, LITERAL("eip155:84532"))) {
-    if (transport != SERVE_TEST_LOOPBACK) return SERVE_CFG_POLICY;
+    if (transport != SERVE_HTTPS && transport != SERVE_TEST_LOOPBACK)
+      return SERVE_CFG_POLICY;
   } else return SERVE_CFG_SYNTAX;
 
   why = bounded(token->asset, sizeof empty_profile.asset.bytes);

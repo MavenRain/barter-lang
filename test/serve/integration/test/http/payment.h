@@ -11,6 +11,7 @@ typedef struct {
    here, never by importing a service or stub serializer. */
 int fixture_ticket(Ticket *, Carrier, ExampleTool, uint64_t, unsigned, uint64_t);
 int fixture_payload(const Ticket *, PaymentText *);
+int fixture_signed_payload(const Ticket *, const unsigned char signature[65], PaymentText *);
 int fixture_exchange(const Ticket *, PaymentText *);
 int fixture_offer(const Ticket *, PaymentText *);
 int fixture_address(const unsigned char *, size_t, char *, size_t);
