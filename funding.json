@@ -1,0 +1,71 @@
+{
+  "$schema": "https://fundingjson.org/schema/v1.1.0.json",
+  "entity": {
+    "type": "individual",
+    "role": "owner",
+    "name": "MavenRain",
+    "email": "",
+    "description": "Owner of the barter-lang repository on GitHub.",
+    "webpageUrl": {
+      "url": "https://github.com/MavenRain"
+    }
+  },
+  "projects": [
+    {
+      "guid": "barter-lang",
+      "name": "barter-lang",
+      "description": "A language and proof tools for private, off-chain intent swaps.",
+      "webpageUrl": {
+        "url": "https://github.com/MavenRain/barter-lang"
+      },
+      "repositoryUrl": {
+        "url": "https://github.com/MavenRain/barter-lang"
+      },
+      "licenses": [
+        "spdx:MIT",
+        "spdx:Apache-2.0"
+      ],
+      "tags": [
+        "programming-language",
+        "formal-verification",
+        "developer-tools"
+      ]
+    }
+  ],
+  "funding": {
+    "channels": [
+      {
+        "guid": "github-sponsors",
+        "type": "payment-provider",
+        "address": "https://github.com/sponsors/MavenRain",
+        "description": "Sponsor MavenRain's open source work on GitHub."
+      }
+    ],
+    "plans": [
+      {
+        "guid": "monthly",
+        "status": "active",
+        "name": "Monthly GitHub sponsorship",
+        "description": "Choose an amount on GitHub. Sponsorship is voluntary and includes no credit for paid API calls.",
+        "amount": 0,
+        "currency": "USD",
+        "frequency": "monthly",
+        "channels": [
+          "github-sponsors"
+        ]
+      },
+      {
+        "guid": "one-time",
+        "status": "active",
+        "name": "One-time GitHub sponsorship",
+        "description": "Choose a one-time amount on GitHub. Sponsorship is independent of paid API calls.",
+        "amount": 0,
+        "currency": "USD",
+        "frequency": "one-time",
+        "channels": [
+          "github-sponsors"
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.MavenRain/barter-lang",
+  "title": "Barter authoring tools",
+  "description": "Check and format Barter source, explain diagnostics, and look up operations and laws.",
+  "version": "0.1.0",
+  "repository": {
+    "url": "https://github.com/MavenRain/barter-lang",
+    "source": "github"
+  },
+  "packages": [],
+  "_meta": {
+    "io.modelcontextprotocol.registry/publisher-provided": {
+      "status": "Local preparation only. The version is from serverInfo. No package or remote is advertised.",
+      "stdio": "Run make -j 1 build/langc in the checkout, then launch build/langc mcp locally for free.",
+      "publication": "After publishing a langc mcp bundle, add an entry to packages with registryType mcpb, the GitHub or GitLab release asset URL as identifier, its verified fileSha256 and transport.type stdio. After deployment add the verified HTTPS /mcp URL to remotes with type streamable-http. Revalidate before submitting.",
+      "tools": [
+        "check",
+        "fmt",
+        "explain",
+        "list-base",
+        "show-law"
+      ],
+      "pricing": "Genesis price per HTTP tool call is US$0.01 in USDC. Governance can change it. Read current terms from the direct HTTP 402 body or the native /mcp HTTP 200 tool error in result.structuredContent. Discovery, listing, handshake and lifecycle messages are free.",
+      "billing": "A complete answer can be billed even for a valid check or fmt guest refusal with isError true. Invalid requests, lookup misses and failures before submission are free. A lost settlement reply leaves the outcome unresolved. Never resubmit it."
+    }
+  },
+  "websiteUrl": "https://github.com/MavenRain/barter-lang/blob/main/SKILL.md"
+}

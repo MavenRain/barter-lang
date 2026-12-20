@@ -1,0 +1,35 @@
+# barter-lang
+
+> Author and check Barter guest programs for private, off-chain intent swaps. The five tools work on source and references. They never run a swap. Keep credentials, private payloads and member state out of requests.
+
+## Start locally for free
+
+From the [checkout](https://github.com/MavenRain/barter-lang), run `make -j 1 build/langc`. Point your MCP client at this checkout's `build/langc` with argument `mcp` (stdio). Send one JSON-RPC object per line and wait for each reply. For files, use `build/langc check --json FILE` and `build/langc fmt FILE`. Review the formatter's stdout before saving.
+
+## Authoring loop
+
+Use `tools/list`, then `tools/call` with the tool in `params.name` and the object below in `params.arguments`. Send UTF-8 source up to 1 MiB, never a file path.
+
+- `list-base` `{}` lists types and operations. Check `protectedRead`, `lawOnly` and the usage restrictions.
+- `show-law` `{"name":"S2"}` returns a plan obligation. `{"name":"s2Cross"}` returns an embedded definition. Neither rechecks a proof.
+- `check` `{"source":"def lot : Amount := amSucc amZero\n"}` reports progress and the first diagnostic in `structuredContent`.
+- `explain` `{"code":"REFUSE_DIV"}` looks up a public diagnostic code. Keep the separate kernel cause for debugging.
+- `fmt` `{"source":"def lot :  Amount := amSucc amZero\n"}` returns canonical text or a syntax diagnostic. Check the returned text again for type errors.
+
+## Paid HTTP access
+
+Use the operator's HTTPS origin after deployment of `langc serve`. No public endpoint is listed here. **Before paying**, allow for a charge on any complete answer, even if `check` or `fmt` reports a valid guest refusal with `isError: true`. Invalid requests, lookup misses and failures before submission are free. A lost settlement reply leaves the outcome unresolved. Never resubmit it.
+
+The genesis price is US$0.01 in USDC on Base per offered tool call. Governance can change it. Read the current amount and terms from each challenge, including `accepts[0]` and `extensions["barter-price"].info`. Recheck any new quote before authorizing payment.
+
+- Direct JSON POST to `/check`, `/fmt`, `/explain`, `/list-base` or `/show-law` uses the argument object alone. A valid unpaid call returns HTTP 402 with the current challenge in the body and the same JSON in base64 in `PAYMENT-REQUIRED`. Send the authorized payload as base64 JSON in `PAYMENT-SIGNATURE`. Decode `PAYMENT-RESPONSE` the same way for the receipt.
+- Streamable HTTP POST to `/mcp` uses JSON-RPC. Accept both `application/json` and `text/event-stream`. A challenge is an HTTP 200 tool error with current terms in `result.structuredContent` and matching JSON text in `result.content[0].text`. Use `params._meta["x402/payment"]` and read `result._meta["x402/payment-response"]`. Discovery, listing, handshake and lifecycle messages are free.
+- For `2026-07-28`, send `io.modelcontextprotocol/protocolVersion` and `io.modelcontextprotocol/clientCapabilities` (e.g. `{}`) in `params._meta` on each request. Over HTTP match `MCP-Protocol-Version` and `MCP-Method` to the body and send `MCP-Name` only for tool calls. For `2025-11-25`, start with `initialize` (without MCP headers over HTTP), then send `notifications/initialized`. Include `MCP-Protocol-Version` and the returned `MCP-Session-Id` on every HTTP message after `initialize`, beginning with `notifications/initialized`.
+
+## References
+
+- [Graded examples and repairs](https://github.com/MavenRain/barter-lang/blob/main/SKILL.md)
+- [Domain declarations](https://github.com/MavenRain/barter-lang/blob/main/domain/domain.lang)
+- [HTTP schemas and examples](./openapi.yaml)
+- [Local MCP setup and pricing](./server.json)
+- [Support MavenRain on GitHub Sponsors](https://github.com/sponsors/MavenRain)
