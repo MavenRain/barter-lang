@@ -74,14 +74,16 @@ static void put_position(int value, FILE *out) {
    position is that of the failing program decl in PROGRESS. */
 static void diag_position(const char *path, const Diag *diag, const CheckProgress *progress, int *line, int *col, const char **rest) {
   size_t path_len = strlen(path);
-  const char *p = diag->msg + path_len;
+  const char *p;
   char *end = NULL;
   long l;
   long c;
-  *line = progress->fail_line;
-  *col = progress->fail_col;
+  *line = progress ? progress->fail_line : 0;
+  *col = progress ? progress->fail_col : 0;
   *rest = diag->msg;
-  if (strncmp(diag->msg, path, path_len) != 0 || *p != ':') return;
+  if (strncmp(diag->msg, path, path_len) != 0) return;
+  p = diag->msg + path_len;
+  if (*p != ':') return;
   l = strtol(p + 1, &end, 10);
   if (end == p + 1 || *end != ':') return;
   p = end;
@@ -92,7 +94,8 @@ static void diag_position(const char *path, const Diag *diag, const CheckProgres
   *rest = end + 2;
 }
 
-void json_check(FILE *out, const char *path, const Diag *diag, const CheckProgress *progress) {
+void json_check_object(FILE *out, const char *path, const Diag *diag,
+                       const CheckProgress *progress) {
   fputs("{\"diagnostics\":[", out);
   if (diag->set) {
     int line;
@@ -119,6 +122,15 @@ void json_check(FILE *out, const char *path, const Diag *diag, const CheckProgre
     put_text_or_null(code_hint(diag->code), out);
     fputc('}', out);
   }
-  fprintf(out, "],\"progress\":{\"parsed\":%d,\"typed\":%d,\"laws_discharged\":%d,\"laws_total\":%d}}\n",
+  if (!progress) {
+    fputs("]}", out);
+    return;
+  }
+  fprintf(out, "],\"progress\":{\"parsed\":%d,\"typed\":%d,\"laws_discharged\":%d,\"laws_total\":%d}}",
           progress->parsed, progress->typed, progress->laws_discharged, progress->laws_total);
+}
+
+void json_check(FILE *out, const char *path, const Diag *diag, const CheckProgress *progress) {
+  json_check_object(out, path, diag, progress);
+  fputc('\n', out);
 }

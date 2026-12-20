@@ -1,0 +1,2 @@
+-- A proof can mention open. An Amount result cannot expose it.
+def leakLot : Sealed Amount -> Amount := open Amount

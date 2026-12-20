@@ -241,13 +241,26 @@ static void put_head(FmtText *out, const Decl *decls, size_t i) {
   put_str(out, d->name);
 }
 
-/* BROKEN: a def body goes on line 2 at a 2-space indent; an axiom never
+void fmt_decl_head(FmtText *out, const Decl *decls, size_t i) {
+  const Decl *d = &decls[i];
+  put_head(out, decls, i);
+  if (d->kind == DECL_DEF || d->kind == DECL_AXIOM) {
+    put_str(out, " : ");
+    put_term(out, d->type, LEVEL_TERM);
+  } else {
+    put_fields(out, d->params, d->param_count);
+    if (d->index != NULL) {
+      put_str(out, " : ");
+      put_term(out, d->index, LEVEL_TERM);
+    }
+  }
+}
+
+/* BROKEN: a def body goes on line 2 at a 2-space indent. An axiom never
    breaks. */
 static void put_def(FmtText *out, const Decl *decls, size_t i, int broken) {
   const Decl *d = &decls[i];
-  put_head(out, decls, i);
-  put_str(out, " : ");
-  put_term(out, d->type, LEVEL_TERM);
+  fmt_decl_head(out, decls, i);
   if (d->kind == DECL_AXIOM) return;
   put_str(out, broken ? " :=\n  " : " := ");
   put_term(out, d->body, LEVEL_TERM);
@@ -256,12 +269,7 @@ static void put_def(FmtText *out, const Decl *decls, size_t i, int broken) {
 /* BROKEN: each constructor after the first goes on its own line `  | c`. */
 static void put_family(FmtText *out, const Decl *decls, size_t i, int broken) {
   const Decl *d = &decls[i];
-  put_head(out, decls, i);
-  put_fields(out, d->params, d->param_count);
-  if (d->index != NULL) {
-    put_str(out, " : ");
-    put_term(out, d->index, LEVEL_TERM);
-  }
+  fmt_decl_head(out, decls, i);
   put_str(out, " :=");
   for (size_t k = 0; k < d->ctor_count; k++) {
     put_str(out, k == 0 ? " " : broken ? "\n  | " : " | ");
@@ -333,4 +341,32 @@ int fmt_validate(const FmtText *out, const char *source, Diag *diag) {
       || !parse_source(out->arena, "canonical text", ORIGIN_PROGRAM, &toks, &decls, &parsed))
     return diag_fail(diag, parsed.code, parsed.def, "%s: cannot emit canonical text: %s", source, parsed.msg);
   return 1;
+}
+
+FmtStatus fmt_source(Arena *arena, const char *path, const char *text, size_t len,
+                     FmtText *out, Diag *diag) {
+  TokenList toks;
+  DeclList decls = {0};
+  if (!lex_source(arena, path, text, len, &toks, diag) ||
+      !parse_source(arena, path, ORIGIN_PROGRAM, &toks, &decls, diag))
+    return (diag->set && diag->code != NULL && strcmp(diag->code, "OOM") == 0)
+      ? FMT_NO_MEMORY : FMT_REFUSED;
+  fmt_text_init(out, arena);
+  if (!fmt_program(out, decls.items, decls.count, &toks)) {
+    diag_fail(diag, "OOM", NULL, "no memory for the canonical text of %s", path);
+    return FMT_NO_MEMORY;
+  }
+  if (!fmt_validate(out, path, diag))
+    return (diag->set && diag->code != NULL && strcmp(diag->code, "OOM") == 0)
+      ? FMT_NO_MEMORY : FMT_REFUSED;
+  return FMT_OK;
+}
+
+/* The line of the first byte where TEXT and the canonical text CANON
+   differ (1 + the newlines in the common prefix), or 0 when they are equal. */
+size_t fmt_first_diff_line(const char *text, size_t len, const FmtText *canon) {
+  size_t same = 0;
+  size_t line = 1;
+  for (; same < len && same < canon->len && text[same] == canon->data[same]; same++) line += text[same] == '\n' ? 1u : 0u;
+  return same == len && same == canon->len ? 0 : line;
 }

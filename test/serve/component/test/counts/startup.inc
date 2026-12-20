@@ -1,0 +1,62 @@
+static void startup(void) {
+  char path[NAME_CAP], other[NAME_CAP], too_long[1026];
+  struct stat st;
+  size_t i;
+  static const mode_t wrong[] = {0400,0200,0640,0604,0660,0700,0000};
+  phase = "destination";
+  pin_watch(NULL,FILE_OK);
+  expect_refusal((McpSpan){NULL,0});
+  expect_refusal((McpSpan){NULL,1});
+  expect_refusal(view(""));
+  expect_refusal(view("private-counts/missing"));
+  memset(too_long,'a',sizeof too_long);
+  too_long[0] = '/';
+  expect_refusal((McpSpan){too_long,sizeof too_long});
+  CHECK(watch.opens == 0);
+  path_for(path,"missing");
+  expect_refusal(view(path));
+  CHECK(lstat(path,&st) != 0 && errno == ENOENT);
+  expect_refusal(view(home));
+  path_for(path,"fifo");
+  CHECK(mkfifo(path,0600) == 0);
+  expect_refusal(view(path));
+  fixture(NULL,0);
+  for (i=0; i<ITEMS(wrong); ++i) {
+    CHECK(chmod(file_name,wrong[i]) == 0);
+    expect_refusal(view(file_name));
+  }
+  CHECK(chmod(file_name,0600) == 0);
+  path_for(path,"soft");
+  CHECK(symlink(file_name,path) == 0);
+  expect_refusal(view(path));
+  path_for(path,"alias");
+  CHECK(symlink(home,path) == 0);
+  path_for(path,"alias/fixture-0001");
+  expect_refusal(view(path));
+  path_for(path,"../private-counts/fixture-0001");
+  expect_refusal(view(path));
+  path_for(path,"./fixture-0001");
+  expect_refusal(view(path));
+  path_for(path,"/fixture-0001");
+  expect_refusal(view(path));
+  memcpy(path,file_name,strlen(file_name)+1);
+  CHECK(strlen(file_name)+2 < sizeof path);
+  path[strlen(file_name)+1] = 'x';
+  expect_refusal((McpSpan){path,strlen(file_name)+2});
+  path_for(other,"hard");
+  CHECK(link(file_name,other) == 0);
+  expect_refusal(view(file_name));
+  expect_refusal(view(other));
+  exact_file(file_name,NULL,0);
+  fixture(NULL,0);
+  begin_log();
+  CHECK(!logbook.sequence && !logbook.revenue_cents && !logbook.length &&
+        strcmp(logbook.path,file_name) == 0);
+  expect_refusal(view(file_name));
+  end_log();
+  begin_log();
+  end_log();
+  CHECK(watch.locks >= 3);
+  exact_file(file_name,NULL,0);
+  evidence |= 1;
+}

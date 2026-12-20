@@ -1,0 +1,5 @@
+def stampedFee : Height -> Amount -> Prod Height Amount :=
+  fun (height : Height) (fee : Amount) => pair height fee
+def sealedFeeStamp : (height : Height) -> (fee : Amount) ->
+  Path (Prod Height Amount) (stampedFee height (open Amount (seal Amount fee))) (pair height fee) :=
+  fun (height : Height) (fee : Amount) => cong (stampedFee height) (openSeal Amount fee)

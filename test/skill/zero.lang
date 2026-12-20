@@ -1,0 +1,2 @@
+def lotEmpty : Amount -> Sum Unit Unit :=
+  fun (a : Amount) => amLe a amZero

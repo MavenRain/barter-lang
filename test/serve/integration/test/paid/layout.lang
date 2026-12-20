@@ -1,0 +1,3 @@
+-- Keep this line with the quoted word "stamp".
+def paidAt  : Height  :=  htSucc   htZero
+def quotedFee :  Amount :=  amSucc amZero

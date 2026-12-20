@@ -452,6 +452,32 @@ ruling, and section 1.1 has one row for each.
   lines 188 to 201; gavel 310e708 `docs/PLAN.md` lines 84 to 86). (b) Keep
   the row until S9 (T1). RULED (a).
 
+S15 U1 follow-up to the authoring tools in Q-S0-20 and Q-S0-21. The USER
+ruled all three questions on 2026-12-16.
+
+- Q-S15-1. `langc mcp` supports both the 2026-07-28 per-request metadata
+  and the 2025-11-25 initialization handshake.
+- Q-S15-2. `list-base` exposes implemented guest types and operations with
+  their restrictions. The nine families with protected reads are a subset.
+- Q-S15-3. `show-law` distinguishes an embedded domain law definition from
+  a named plan obligation. Each has its own result kind.
+
+S16 U1 follow-up to Q-S0-20 and Q-S1-7. The USER chose A on all three
+questions on 2026-12-18. See section 8.4 and the OI-1 field review.
+
+- Q-S16-1 (A, OI-18). Read the current terms on payment and again just
+  before submitting settlement. Requote if the effective terms change,
+  including a price decrease. A height change alone needs no new quote.
+- Q-S16-2 (A). The five direct JSON POST routes use HTTP 402. On `/mcp`
+  use native x402 tool errors and metadata. Discovery, tool listing,
+  handshake and lifecycle messages are free.
+- Q-S16-3 (A). Bill a verified call for a complete answer, including a
+  valid guest refusal from `check` or `fmt`. Disclose this policy before
+  payment and retain `isError: true` on the diagnostic. Invalid requests,
+  lookup misses and failures before submission incur no charge. A lost
+  settlement reply leaves the outcome unresolved. Never resubmit it.
+  Release a billable result only after confirmed settlement.
+
 ### 1.3 Questions for the USER (S1)
 
 The two rulings that are not the recommendation (Q-S0-11 (b) and Q-S0-17
@@ -2073,14 +2099,26 @@ run only.
 `langc serve` gives the `langc mcp` tools over HTTP (Q-S0-20 (a)) on the
 network of Q-S0-22 (a). The price list is a field of `Params` (Q-S0-11
 (b)); its genesis value is the Q-S0-21 (a) list. `langc serve` asks a
-local `barterd` for the price list at the log head (Q-S1-7 (a)). A request
-with no payment gets a 402 response with the price and the log height of
-that price. An amendment certified at height h changes a price from
-h + 1 (OI-18). `langc serve` calls the facilitator verify
-and settle routes through libcurl. The facilitator URL and the payTo
-address are USER inputs; `langc serve` does not start without them (OI-5).
-The x402 shape follows mandate-lang `docs/VALIDATION.md` "The x402 route
-(S8)". Field names are checked against the x402 text in S16 (OI-1).
+local `barterd` for the price list at the log head (Q-S1-7 (a)). Use
+the current triple at H <= AT and the next triple at H > AT. Check all
+six prices in 1 to 20 cents. Only the low tier applies to `check`, `fmt`,
+`explain`, `list-base` and `show-law`. An unavailable price prevents an
+offer or settlement. Never reuse a previous price.
+
+For a valid unpaid direct call, return the price and head in the HTTP
+402 body and the same challenge in `PAYMENT-REQUIRED`. On `/mcp` return an
+HTTP 200 tool error with the challenge in `structuredContent` and matching
+JSON text. Use `params._meta["x402/payment"]` and
+`result._meta["x402/payment-response"]` there (Q-S16-2). Keep the two
+carriers separate. The local price extension remains a proposal.
+
+`langc serve` calls the facilitator verify and settle routes through
+libcurl. The USER supplies the facilitator URL and the payTo address.
+Both are required at startup (OI-5). Verify before evaluation. Only a
+complete billable outcome (Q-S16-3) may advance to the final price check
+(OI-18). Submit at most once. Separate confirmation from delivery.
+See mandate-lang `docs/VALIDATION.md` "The x402 route (S8)" for the
+precedent and OI-1 for the x402 v2 field references.
 
 ### 8.5 The demo
 
@@ -2315,8 +2353,20 @@ and S14b. S9 needs S8b to S8d.
 
 ## 13. Open items
 
-- OI-1 The field names of the x402 402 body and of the facilitator
-  routes. Check them against the x402 text in S16. Do not guess.
+- OI-1 Field review completed in S16 U1 (2026-12-18). See the x402
+  [v2 core, sections 5 to 7 and 9](https://github.com/x402-foundation/x402/blob/main/specs/x402-specification-v2.md),
+  [HTTP](https://github.com/x402-foundation/x402/blob/main/specs/transports-v2/http.md),
+  [MCP](https://github.com/x402-foundation/x402/blob/main/specs/transports-v2/mcp.md)
+  and [exact EVM, section 1](https://github.com/x402-foundation/x402/blob/main/specs/schemes/exact/scheme_exact_evm.md).
+  `PaymentRequired` carries `x402Version` 2, `resource` and `accepts`.
+  One `PaymentRequirements` has `scheme`, `network`, `asset`, `amount`,
+  `payTo`, `maxTimeoutSeconds` and `extra` with `name`, `version`,
+  `assetTransferMethod` and `paymentFlow`. Direct retries and receipts
+  use `PAYMENT-SIGNATURE` and `PAYMENT-RESPONSE`. Both `/verify` and
+  `/settle` take `x402Version`, `paymentPayload` and server-derived
+  `paymentRequirements`. Check `isValid` for verification and `success`,
+  `transaction` and `network` for settlement. Recheck and pin the primary
+  texts before wire fixtures. See section 8.4 for the carrier ruling.
 - OI-2 The `server.json` schema of the MCP Registry. Check it in S17.
 - OI-3 The `funding.json` schema. Check it in S17.
 - OI-4 The kit row "a trap is equal to a trap" (Q-S0-33). Closed at S3
@@ -2415,9 +2465,14 @@ and S14b. S9 needs S8b to S8d.
   (gavel d71bd96:66). It is a question at S8b. RULED by Q-S8b-6 (a):
   Schnorr on BN254 G1 with a keccak-256 challenge, built at S8b2. Closed
   at S8b2 (2026-11-11): `csHas` and `settle` run the Schnorr check.
-- OI-18 A race: a 402 names the price at height h, and then an amendment
-  changes the price from h + 1 before the payment comes. The price that
-  the payment must meet is a question at S16.
+- OI-18 Ruled in Q-S16-1 (2026-12-18, section 1.2). Compare tool,
+  canonical resource, scheme, network, asset, recipient, exact amount,
+  transfer method, flow, token domain and timeout at both observations.
+  One cent is 10,000 atomic USDC units. Encode amount and height as
+  decimal strings. An echoed height cannot select a price. Changes to
+  AT or unused tiers alone do not change terms. A mismatch stops the
+  attempt and requires a fresh challenge at the new terms. The last
+  observation governs submission without locking the log.
 - OI-19 `openapi.yaml` lists the genesis price only (Q-S0-24 (a)) and says
   that the 402 body carries the current price.
 - OI-20 The price text in `server.json` and `llms.txt` likewise gives the

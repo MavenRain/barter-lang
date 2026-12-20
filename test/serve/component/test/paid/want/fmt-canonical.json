@@ -1,0 +1,1 @@
+{"text":"-- Keep this line with the quoted word \"stamp\".\ndef paidAt : Height := htSucc htZero\n\ndef quotedFee : Amount := amSucc amZero\n","changed":false,"firstDifferenceLine":null}

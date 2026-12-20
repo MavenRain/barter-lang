@@ -235,6 +235,23 @@ static int find_law_group(const char *name, LawGroup *out) {
   return 0;
 }
 
+size_t report_law_count(void) {
+  return sizeof DOMAIN_LAW_GROUPS / sizeof DOMAIN_LAW_GROUPS[0];
+}
+
+const char *report_law_group(const char *name) {
+  LawGroup group;
+  if (!find_law_group(name, &group)) return NULL;
+  switch (group) {
+    case LAW_GRP_ENC: return "enc";
+    case LAW_GRP_VERDICT: return "verdict";
+    case LAW_GRP_SWAP: return "swap";
+    case LAW_GRP_NULLIFIER: return "nullifier";
+    case LAW_GRP_GOVERNANCE: return "governance";
+  }
+  return NULL;
+}
+
 static int in_name_list(const char *name, const char *const *list, size_t count) {
   size_t i;
   if (name == NULL) return 0;

@@ -8,6 +8,32 @@ CLANG_FLAGS = -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only -Isrc
 FRONT = src/front/base.c src/front/lexer.c src/front/parser.c src/front/front.c src/front/eval.c src/front/check.c src/front/lower.c src/front/json.c src/front/codes.c src/front/fmt.c src/front/report.c src/front/noir.c src/front/tfhe.c src/front/bristol.c
 TARGET = src/wasm.c
 SRC = src/main.c $(FRONT) $(TARGET)
+# Only dedicated test builds link a fixture or enable worker controls.
+MCP_SRC = src/mcp/json.c src/mcp/rpc.c src/mcp/stdio.c src/mcp/worker.c
+MCP_HDR = src/mcp/json.h src/mcp/mcp.h src/mcp/rpc.h src/mcp/worker.h
+MCP_TEST = $(MCP_SRC) test/mcp-dispatch.c
+MCP_SERVER = $(MCP_SRC) src/mcp/tools.c src/mcp/catalog.c
+MCP_GUEST = $(MCP_SERVER) test/mcp-worker.c
+MCP_GUEST_FLAGS = -DBARTER_MCP_WORKER_TEST
+# The HTTP parent owns network and payment state. Its sibling receives
+# only a validated tool call on a private channel.
+SERVE_ENTRY_HDR = src/serve/entry.h src/serve/arguments.h src/serve/config.h src/serve/contracts.h
+SERVE_HDR = $(wildcard src/serve/*.h)
+SERVE_SRC = src/serve/arguments.c src/serve/config.c src/serve/contracts.c src/serve/entry.c \
+            src/serve/profiles.c src/serve/profile_reference.c src/serve/counts.c \
+            src/serve/frame.c src/serve/field.c src/serve/routing.c \
+            src/serve/evaluation.c src/serve/response.c \
+            src/serve/invoice.c src/serve/receipts.c src/serve/reservations.c src/serve/sequence.c \
+            src/serve/head.c src/serve/post.c src/serve/remote_options.c src/serve/author.c \
+            src/serve/service.c src/serve/loop.c src/serve/announce.c
+AUTHOR_SRC = src/serve/author_main.c src/serve/author_process.c \
+             src/mcp/json.c src/mcp/worker.c src/mcp/tools.c src/mcp/catalog.c \
+             src/front/base.c src/front/lexer.c src/front/parser.c src/front/front.c \
+             src/front/eval.c src/front/check.c src/front/json.c src/front/codes.c \
+             src/front/fmt.c src/front/report.c
+AUTHOR_HDR = src/serve/author.h src/serve/author_wire.h src/serve/author_child.h \
+             src/mcp/json.h src/mcp/mcp.h \
+             src/mcp/rpc.h src/mcp/worker.h src/mcp/tools.h $(wildcard src/front/*.h)
 FRONT_TOOL = test/fronttool.c $(filter-out src/front/front.c src/front/lower.c,$(FRONT))
 PATH_TOOL = test/pathtool.c $(filter-out src/front/front.c src/front/lower.c,$(FRONT))
 NOTRAP_TOOL = test/notraptool.c
@@ -54,8 +80,56 @@ build/domain.c: domain/domain.lang gen/embed.c
 	mkdir -p build
 	$(TCC) -run gen/embed.c domain/domain.lang build/domain.c
 
-build/langc: $(SRC) $(HEADERS) build/domain.c
-	$(TCC) $(CFLAGS) -o build/langc $(SRC) build/domain.c
+build/langc-author: $(AUTHOR_SRC) $(AUTHOR_HDR) build/domain.c
+	$(TCC) $(CFLAGS) -o $@ $(AUTHOR_SRC) build/domain.c
+
+build/langc: $(SRC) $(HEADERS) $(MCP_SERVER) $(MCP_HDR) src/mcp/tools.h build/domain.c $(SERVE_SRC) $(SERVE_HDR) build/langc-author
+	$(TCC) $(CFLAGS) -o $@ $(SRC) $(MCP_SERVER) $(SERVE_SRC) build/domain.c -lcurl
+
+build/langc-mcp-test: $(SRC) $(HEADERS) $(MCP_TEST) $(MCP_HDR) build/domain.c $(SERVE_ENTRY_HDR) test/mcp-no-http.c
+	$(TCC) $(CFLAGS) -o $@ $(SRC) $(MCP_TEST) build/domain.c test/mcp-no-http.c
+
+build/langc-mcp-guest: $(SRC) $(HEADERS) $(MCP_GUEST) $(MCP_HDR) src/mcp/tools.h build/domain.c $(SERVE_ENTRY_HDR) test/mcp-no-http.c
+	$(TCC) $(CFLAGS) $(MCP_GUEST_FLAGS) -o $@ $(SRC) $(MCP_GUEST) build/domain.c test/mcp-no-http.c
+
+build/mcptool: test/mcptool.c test/mcp-client.h
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o $@ test/mcptool.c
+
+MCP_CLIENT_HDR = test/mcp-client.h test/mcp-lifecycle.h test/mcp-limits.h
+build/mcpguest: test/mcp-guest.c $(MCP_CLIENT_HDR) src/mcp/json.c src/mcp/rpc.c $(MCP_HDR)
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o $@ test/mcp-guest.c src/mcp/json.c src/mcp/rpc.c
+
+# The skill client talks to the ordinary compiler over pipes.
+MCP_SKILL = test/mcp-skill.c src/mcp/json.c
+build/mcpskill: $(MCP_SKILL) test/mcp-client.h src/mcp/json.h
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o $@ $(MCP_SKILL)
+
+.PHONY: check-mcp-skill-clang
+check-mcp-skill-clang: $(MCP_SKILL) test/mcp-client.h src/mcp/json.h
+	$(CC) $(CLANG_FLAGS) $(MCP_SKILL)
+
+# The reference client has its own domain parser and guest check. It
+# includes the hint table, but links no catalogue or server handlers.
+MCP_REF = test/mcp-reference.c src/mcp/json.c src/front/base.c src/front/lexer.c \
+          src/front/parser.c src/front/front.c src/front/eval.c src/front/check.c src/front/fmt.c
+MCP_REF_HDR = test/mcp-client.h test/mcp-inventory.h src/mcp/json.h src/front/codes.c $(wildcard src/front/*.h)
+build/mcpref: $(MCP_REF) $(MCP_REF_HDR) build/domain.c
+	$(TCC) $(CFLAGS) -o $@ $(MCP_REF) build/domain.c
+
+.PHONY: check-mcp-clang check-mcp-guest-clang
+check-mcp-clang: src/main.c $(MCP_TEST) $(MCP_HDR) test/mcptool.c test/mcp-client.h
+	$(CC) $(CLANG_FLAGS) src/main.c $(MCP_TEST) test/mcptool.c
+
+check-mcp-guest-clang: $(MCP_HDR) src/mcp/tools.h $(MCP_CLIENT_HDR)
+	$(CC) $(CLANG_FLAGS) $(MCP_GUEST_FLAGS) src/main.c src/front/json.c src/front/fmt.c $(MCP_GUEST) test/mcp-guest.c test/mcptool.c
+
+.PHONY: check-mcp-integrated-clang
+check-mcp-integrated-clang: $(MCP_HDR) src/mcp/tools.h $(MCP_REF_HDR) $(MCP_CLIENT_HDR)
+	$(CC) $(CLANG_FLAGS) src/main.c $(MCP_SERVER) src/front/fmt.c src/front/report.c test/mcp-reference.c
+	$(CC) $(CLANG_FLAGS) $(MCP_GUEST_FLAGS) src/mcp/worker.c src/mcp/tools.c test/mcp-worker.c test/mcp-guest.c
 
 build/fronttool: $(FRONT_TOOL) $(HEADERS)
 	mkdir -p build
@@ -175,8 +249,12 @@ build/membertool: $(MEMBER_TOOL) $(MEMBER_HDR) build/member_pins.c | member-pins
 build/membertool-clang: $(MEMBER_TOOL) $(MEMBER_HDR) build/member_pins.c | member-pins
 	$(CC) $(filter-out -fsyntax-only,$(CLANG_FLAGS)) -O2 -o $@ $(MEMBER_TOOL) build/member_pins.c
 
-check-clang: build/domain.c
-	$(CC) $(CLANG_FLAGS) $(SRC) build/domain.c
+.PHONY: check-serve-clang
+check-serve-clang: $(SERVE_SRC) $(SERVE_HDR) $(AUTHOR_SRC) $(AUTHOR_HDR) test/mcp-no-http.c
+	$(CC) $(CLANG_FLAGS) $(SERVE_SRC) $(AUTHOR_SRC) test/mcp-no-http.c
+
+check-clang: build/domain.c check-serve-clang
+	$(CC) $(CLANG_FLAGS) $(SRC) $(MCP_SERVER) build/domain.c
 	$(CC) $(CLANG_FLAGS) $(FRONT_TOOL)
 	$(CC) $(CLANG_FLAGS) $(PATH_TOOL)
 	$(CC) $(CLANG_FLAGS) $(NOTRAP_TOOL)

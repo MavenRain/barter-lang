@@ -16,6 +16,9 @@ typedef struct {
 } FmtText;
 
 void fmt_text_init(FmtText *out, Arena *arena);
+/* The canonical declaration through its type or family parameters and
+   indices, before the definition token, with no trailing space. */
+void fmt_decl_head(FmtText *out, const Decl *decls, size_t i);
 /* Appends the canonical text of declaration I. An `and` sort (block_first
    != I) prints the `and` head. No newline after the last line. */
 void fmt_decl(FmtText *out, const Decl *decls, size_t i);
@@ -33,5 +36,12 @@ int fmt_program(FmtText *out, const Decl *decls, size_t count, const TokenList *
 /* Checks the source size and reparses OUT before a command emits it. A
    canonical spelling can use more bytes or parser depth than its input. */
 int fmt_validate(const FmtText *out, const char *source, Diag *diag);
+
+/* The command and the in-memory formatter share parsing, printing,
+   validation and the LF-based first differing line (zero for equality). */
+typedef enum { FMT_OK, FMT_REFUSED, FMT_NO_MEMORY } FmtStatus;
+FmtStatus fmt_source(Arena *arena, const char *path, const char *text, size_t len,
+                     FmtText *out, Diag *diag);
+size_t fmt_first_diff_line(const char *text, size_t len, const FmtText *canon);
 
 #endif

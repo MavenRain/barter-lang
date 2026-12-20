@@ -1,0 +1,2 @@
+def lotEmpty : Amount -> Sum Unit Unit :=
+  fun (a : Amount) => elim (fun (x : Amount) => Sum Unit Unit) (inr unit) (fun (p : Amount) (ih : Sum Unit Unit) => inl unit) a

@@ -1,0 +1,2 @@
+def firstHeight : Height := htZero
+def nextCharge : Amount :=

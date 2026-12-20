@@ -1,0 +1,6 @@
+def lotEmpty : Amount -> Sum Unit Unit :=
+  fun (a : Amount) => amLe a amZero
+
+def lotBoundary : Path (Prod (Sum Unit Unit) (Sum Unit Unit))
+  (pair (lotEmpty amZero) (lotEmpty (amSucc amZero)))
+  (pair (inr unit) (inl unit)) := refl

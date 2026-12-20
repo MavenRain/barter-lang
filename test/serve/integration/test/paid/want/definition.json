@@ -1,0 +1,1 @@
+{"kind":"definition","name":"openSeal","group":"enc","line":295,"declaration":"law def openSeal : (A : Type 0) -> (a : A) -> Path A (open A (seal A a)) a :=\n  fun (A : Type 0) (a : A) => refl"}

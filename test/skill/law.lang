@@ -1,0 +1,1 @@
+law def lotReflexive : Path Amount (amSucc amZero) (amSucc amZero) := refl

@@ -1,0 +1,31 @@
+#ifndef BARTER_TEST_FRAMING_CONTRACT_H
+#define BARTER_TEST_FRAMING_CONTRACT_H
+
+#include "mcp/json.h"
+
+typedef enum {
+  FRAME_UNKNOWN, FRAME_CHECK, FRAME_FMT, FRAME_EXPLAIN, FRAME_LIST, FRAME_LAW, FRAME_RPC
+} FrameRoute;
+typedef enum { FRAME_BODY, FRAME_DELETE } FrameAction;
+typedef enum { FRAME_MORE, FRAME_BOUNDARY, FRAME_EOF, FRAME_EXPIRED } FrameInput;
+typedef enum { FRAME_WAIT, FRAME_FULL, FRAME_ACCEPT, FRAME_REJECT } FrameState;
+typedef struct {
+  FrameRoute route;
+  FrameAction method;
+  McpSpan host, origin, payment, session, protocol, rpc_method, tool, body;
+} FrameRequest;
+typedef struct {
+  FrameState state;
+  unsigned status;
+  size_t consumed, headers, wanted;
+  FrameRequest partial;
+  const char *base;
+} ServeFrame;
+
+/* Stable, append-only receive buffer. More input may be fragmented.
+   FULL needs a final check for already queued bytes. Only the boundary
+   or a clean EOF on an exact message exposes the view to a caller.
+   Any extra buffered request rejects the whole exchange. */
+FrameState serve_http_frame(ServeFrame *state, McpSpan configured_origin,
+                            McpSpan available, FrameInput signal, FrameRequest *out);
+#endif

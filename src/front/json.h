@@ -24,5 +24,9 @@ const char *code_hint(const char *code);
    line and col are null when there is no position. PATH is the program
    file, as given. */
 void json_check(FILE *out, const char *path, const Diag *diag, const CheckProgress *progress);
+/* The same object without the command's line terminator. A NULL progress
+   pointer selects the diagnostics-only form for a formatting refusal. */
+void json_check_object(FILE *out, const char *path, const Diag *diag,
+                       const CheckProgress *progress);
 
 #endif

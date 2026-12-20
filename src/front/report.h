@@ -7,6 +7,11 @@
 
 #include "front/check.h"
 
+/* Read-only domain inventory shared with authoring. No report generation
+   or checker state is needed. An unclassified name returns NULL. */
+size_t report_law_count(void);
+const char *report_law_group(const char *name);
+
 /* Formats the single-line static JSON record in memory and writes it with a
    trailing LF to OUT. M may be NULL when loading failed before the checker
    ran. OK is 1 when the program passed, 0 when it was refused. Returns 1 on

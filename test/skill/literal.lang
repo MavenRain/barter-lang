@@ -1,0 +1,1 @@
+def lot :  Amount := amSucc amZero

@@ -14,6 +14,8 @@
 #include "front/tfhe.h"
 #include "front/bristol.h"
 #include "target.h"
+#include "mcp/mcp.h"
+#include "serve/entry.h"
 
 #define ARENA_LIMIT_BYTES ((size_t)5 << 30) /* 1 << 32 before S8c2 u6 (Q-S8c2-u6-7 (a)): the FA verifier row stopped at 4 GiB; 1 << 31 before S8c2 u4 (ruling A): the FA delta row (one feInv) stopped at 2 GB; 1 << 30 before S8c u3b (Q-S8c-12 (a)): the u3b domain load adds 65 MB to each row; fpPtGuest rows 5 and 6 take 1.11 GB */
 
@@ -65,6 +67,7 @@ static const struct {
 
 static int usage(FILE *err) {
   fputs("usage: langc [--kit] check [--json] PROG\n"
+        "       langc mcp\n"
         "       langc [--kit] eval PROG NAME [ARGS...] | -\n"
         "       langc [--kit] ir PROG\n"
         "       langc [--kit] abi PROG [--text]\n"
@@ -400,15 +403,6 @@ static int run_bristol(const Options *opt, Arena *arena, Diag *diag) {
   return 0;
 }
 
-/* The line of the first byte where TEXT and the canonical text CANON
-   differ (1 + the newlines in the common prefix), or 0 when they are equal. */
-static size_t first_diff_line(const char *text, size_t len, const FmtText *canon) {
-  size_t same = 0;
-  size_t line = 1;
-  for (; same < len && same < canon->len && text[same] == canon->data[same]; same++) line += text[same] == '\n' ? 1u : 0u;
-  return same == len && same == canon->len ? 0 : line;
-}
-
 /* langc fmt (S8, Q-S8-4 (a), ported from tranche-lang): lexes and parses
    the program only (no domain, no check), then prints the canonical text.
    With --check it prints nothing when the file is canonical, else
@@ -418,18 +412,11 @@ static int run_fmt(const Options *opt, Arena *arena, Diag *diag) {
   char *text = NULL;
   size_t len = 0;
   if (!read_source(arena, opt->prog_path, &text, &len, diag)) return 2;
-  TokenList toks;
-  DeclList decls = {0};
-  if (!lex_source(arena, opt->prog_path, text, len, &toks, diag)) return 1;
-  if (!parse_source(arena, opt->prog_path, ORIGIN_PROGRAM, &toks, &decls, diag)) return 1;
   FmtText out;
-  fmt_text_init(&out, arena);
-  if (!fmt_program(&out, decls.items, decls.count, &toks)) {
-    return diag_fail(diag, "OOM", NULL, "no memory for the canonical text of %s", opt->prog_path) + 2;
-  }
-  if (!fmt_validate(&out, opt->prog_path, diag)) return strcmp(diag->code, "OOM") == 0 ? 2 : 1;
+  FmtStatus status = fmt_source(arena, opt->prog_path, text, len, &out, diag);
+  if (status != FMT_OK) return status == FMT_NO_MEMORY ? 2 : 1;
   if (opt->fmt_check) {
-    size_t line = first_diff_line(text, len, &out);
+    size_t line = fmt_first_diff_line(text, len, &out);
     if (line != 0) fprintf(stderr, "%s:%zu: not canonical\n", opt->prog_path, line);
     return line != 0;
   }
@@ -473,6 +460,9 @@ static int run(const Options *opt, Arena *arena, Diag *diag) {
 }
 
 int main(int argc, char **argv) {
+  /* Match the complete invocation before stripping any global option. */
+  if (argc == 2 && strcmp(argv[1], "mcp") == 0) return mcp_stdio();
+  if (argc > 1 && strcmp(argv[1], "serve") == 0) return serve_command(argc, argv);
   Diag diag;
   diag_init(&diag);
   Options opt;

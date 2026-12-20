@@ -1,0 +1,2 @@
+def scaledLot : Intent -> Amount :=
+  fun (i : Intent) => amScale (wLen (itWindow i)) (itStartOut i)

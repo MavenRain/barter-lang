@@ -1,0 +1,1 @@
+{"kind":"obligation","name":"S2","bucket":"DISCHARGED","summary":"Opening cross agrees with decayAt on the open quote output and minimum at the given height.","definitions":["openMap2","s2Cross"]}

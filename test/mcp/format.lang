@@ -1,0 +1,3 @@
+-- Keep the "price" and the backslash \ here. λ
+def reserve  :  Amount :=  amZero
+-- End of source

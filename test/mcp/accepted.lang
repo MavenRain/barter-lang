@@ -1,0 +1,5 @@
+def opening : (a : Amount) -> Path Amount (open Amount (seal Amount a)) a :=
+  openSeal Amount
+def identities : (a : Amount) -> (h : Height) ->
+  Path (Prod Amount Height) (pair a h) (pair a h) :=
+  fun (a : Amount) (h : Height) => refl

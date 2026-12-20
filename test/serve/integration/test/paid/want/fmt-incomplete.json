@@ -1,0 +1,1 @@
+{"diagnostics":[{"code":"PARSE_EXPECT","kernel":null,"file":"snippet.lang","line":3,"col":1,"def":"nextCharge","message":"expected a term, found end of input","hint":"Write the token that the parser expects at this position."}]}
