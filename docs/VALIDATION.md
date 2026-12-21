@@ -1896,3 +1896,38 @@ Two subsequent trace audits cost 2.6869 s (monitor stop, child 0,
 no credit) and 3.7613 s (completed, child 0). Both are outside the
 named columns. The final total is 221 labels, 9982.7039 of 28800 s,
 18817.2961 s left.
+
+## S20 local closeout
+
+The [README](../README.md) and [agent instructions](../AGENTS.md) cover
+local authoring, replay and the boundary between free and hosted use.
+The three [candidate milestones](PLAN.md#candidate-milestones) are proposals.
+The following focused results close S20 locally.
+
+- **Offline demo.** The [fixture](DEMO.md) combined two existing signed
+  replay fixtures with four deterministic public test signatures from
+  `build/cryptotool demo-fixtures` (the second intent and height-4 fill
+  statement). At
+  height 2 the guest and the clear-input T3 simulation accepted 3 and
+  rejected 2. The second intent expired at 3. The old threshold still
+  applied at 3. At 4 the same statement failed with two signatures and
+  passed with three. T1 replay and the guest fold agreed on all 2,311 words
+  of the next `Params`. All four laws passed. The false floor and all eight
+  fixture mutations were rejected.
+- **Authoring.** A fresh `make -j 1 check-authoring` checked five Skill
+  snippets and nine reference replies. The CLI, modern stdio and legacy
+  stdio each gave the expected results on ten source inputs and nine
+  formatted inputs. All 66 reference hashes matched. Two complete runs
+  took 140.5081 s and 466.7212 s. Seven earlier failed invocations included
+  13 worker expiries. Their cause remains unknown. Keep the 30 s worker
+  deadline and 32 s client check wait. A timeout earns no proof credit.
+- **Usage.** The [reader](USAGE.md) passed 24 existing and three new C
+  cases on synthetic data. A closed output pipe now produces exit 1,
+  including when the test parent ignores and blocks `SIGPIPE`. The child
+  resets and unblocks it before executing the reader. Ready, argument
+  error and unresolved results retain exits 0, 2 and 3. The nine-event
+  report was byte-identical.
+
+The [open checks](STATUS.md#open-checks) still require separate evidence
+for D-12, OI-21 and the six trusted token counts. No full gate, campaign
+or release is claimed.

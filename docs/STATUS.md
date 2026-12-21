@@ -16,8 +16,9 @@ remain open. No release, deployment or campaign is implied by these files.
 | Equal outputs and source length | The [offline comparison](TOKEN-OFFLINE.md) uses Qwen2 on six source files. All three languages emit the same twelve rows. |
 
 Run heavy checks serially under the limits in [AGENTS.md](../AGENTS.md).
-The [plan](PLAN.md) tracks the implementation. [Validation](VALIDATION.md)
-records the scope of earlier results.
+[S20 closed locally](VALIDATION.md#s20-local-closeout) with the README,
+agent instructions, offline demo and [candidate milestones](PLAN.md#candidate-milestones).
+The cause of intermittent authoring timeouts remains open.
 
 ## Open checks
 

@@ -2366,7 +2366,7 @@ gate; logs that are kept come from a serial run.
 | S17 | `server.json`, `openapi.yaml`, `llms.txt`, `funding.json`, `.github/FUNDING.yml`; the price text (OI-19, OI-20) | PREPARED (`funding.json` uses blank owner email; external publication and listing are owner steps) |
 | S18 | The public test-network row (Q-S0-29 (a), OI-21) | OPEN (prior Base Sepolia attempt has unknown settlement and delivery; operator reconciliation required) |
 | S19 | Token comparison against Python and Rust | OPEN / PENDING (offline output parity and Qwen2 counts in `docs/TOKEN-OFFLINE.md`; `docs/TOKEN-BASELINE.md` and `test/tokens/counts.tsv` await six trusted Claude `count_tokens` observations) |
-| S20 | README and AGENTS final, the demo, candidate milestones | IMPLEMENTED (local docs, offline demo `docs/DEMO.md`, candidate milestones; full gate, S18 and S19 remain open) |
+| S20 | README and AGENTS final, the demo, candidate milestones | CLOSED ([local evidence](VALIDATION.md#s20-local-closeout) covers these deliverables only) |
 | S21 | Close | OPEN |
 
 Order: the `langc serve` x402 slices (S16 to S18) need S10, because

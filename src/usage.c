@@ -1,5 +1,7 @@
 /* Summarize an operator-supplied snapshot. Never open a log for writing. */
+#define _POSIX_C_SOURCE 200809L
 #include "serve/counts.h"
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include "serve/count_record.h"
@@ -73,6 +75,8 @@ int main(int argc, char **argv) {
   const CountLog *book = &usage.book;
   const char *state;
   (void)argv;
+  /* Let stdio report a closed pipe as an output error. */
+  if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) return 1;
   if (argc != 1) {
     fputs("Usage: barter-usage < count-snapshot\n", stderr);
     return 2;

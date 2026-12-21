@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "mcp/json.h"
 #include <errno.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/wait.h>
@@ -11,7 +12,9 @@ static McpDocument doc;
 static char response[16384];
 static int runs;
 
-static int report(const char *data, size_t size, int code) {
+enum Output { CAPTURE, CLOSED_PIPE };
+
+static int report_to(const char *data, size_t size, int code, enum Output output) {
   FILE *in = tmpfile(), *out = tmpfile(), *err = tmpfile();
   int status, ok = 0;
   pid_t pid, got;
@@ -25,14 +28,30 @@ static int report(const char *data, size_t size, int code) {
     if (dup2(fileno(in), STDIN_FILENO) < 0 ||
         dup2(fileno(out), STDOUT_FILENO) < 0 ||
         dup2(fileno(err), STDERR_FILENO) < 0) _exit(125);
+    if (output == CLOSED_PIPE) {
+      int p[2];
+      sigset_t set;
+      /* Only the child owns the pipe. No reader can race the first write. */
+      if (pipe(p) || close(p[0]) || dup2(p[1], STDOUT_FILENO) < 0 || close(p[1]) ||
+          signal(SIGPIPE, SIG_DFL) == SIG_ERR || sigemptyset(&set) ||
+          sigaddset(&set, SIGPIPE) || sigprocmask(SIG_UNBLOCK, &set, NULL))
+        _exit(125);
+    }
     execl("build/barter-usage", "barter-usage", code == 2 ? "extra" : NULL, (char *)NULL);
     _exit(126);
   }
   do {
     got = waitpid(pid, &status, 0);
   } while (got < 0 && errno == EINTR);
-  if (got != pid || !WIFEXITED(status) || WEXITSTATUS(status) != code ||
-      fseek(out, 0, SEEK_SET) || fseek(err, 0, SEEK_SET)) goto done;
+  if (got != pid) goto done;
+  if (WIFSIGNALED(status))
+    fprintf(stderr, "Reader terminated by signal %d.\n", WTERMSIG(status));
+  if (!WIFEXITED(status) || WEXITSTATUS(status) != code) goto done;
+  if (output == CLOSED_PIPE) {
+    ok = 1;
+    goto done;
+  }
+  if (fseek(out, 0, SEEK_SET) || fseek(err, 0, SEEK_SET)) goto done;
   n = fread(response, 1, sizeof response, out);
   if (n == sizeof response || ferror(out)) goto done;
   if (code == 1 || code == 2) {
@@ -51,6 +70,10 @@ done:
   if (err) fclose(err);
   if (!ok) fprintf(stderr, "Usage case %d failed (expected exit %d).\n", runs, code);
   return ok;
+}
+
+static int report(const char *data, size_t size, int code) {
+  return report_to(data, size, code, CAPTURE);
 }
 
 static int number(const McpValue *object, const char *key, const char *expected) {
@@ -140,6 +163,9 @@ int main(void) {
   memset(long_line, 'x', sizeof long_line);
   long_line[sizeof long_line - 1] = '\n';
   REQUIRE(report(long_line, sizeof long_line, 1));
+  REQUIRE(report_to(sample, len, 1, CLOSED_PIPE));
+  REQUIRE(report_to(SUB, sizeof SUB - 1, 1, CLOSED_PIPE));
+  REQUIRE(report_to(HELD, sizeof HELD - 1, 1, CLOSED_PIPE));
   printf("PASS %d usage checks on synthetic snapshots.\n", runs);
   return 0;
 }
