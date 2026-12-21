@@ -8,10 +8,17 @@
 #define _POSIX_C_SOURCE 200809L
 #include "mcp-client.h"
 #include "mcp/json.h"
+#include "mcp/worker.h"
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 #define MAX_SOURCE 1024
 #define MAX_CHECK 4096
+/* Full-domain checking can outlast the short reference lookup timeout.
+   Allow the server to report its own deadline plus one pipe read. */
+static int first_byte_ms(const char *verb) {
+  return !strcmp(verb, "check") ? MCP_WORK_MS + 2000 : 9000;
+}
+
 #define DIV_HINT "Use the operations of the domain on this word. Do not read its value."
 
 typedef struct {
@@ -116,7 +123,7 @@ static const McpValue *call(const char *name, const char *args, int error,
        ",\"params\":{%s\"name\":\"%s\",\"arguments\":%s}}\n",
        ++serial, modern ? META "," : "", name, args), sizeof request);
   send_line(request);
-  REQUIRE(ready(out_fd, POLLIN, 9000));
+  REQUIRE(ready(out_fd, POLLIN, first_byte_ms(name)));
   size_t n = 0;
   do {
     REQUIRE(n < sizeof raw - 1);
@@ -235,7 +242,7 @@ static void references(int profile) {
 static void cli(char *command, char *flag, char *path, int status, const char *reason,
                 char *out, size_t cap) {
   start(path, command, flag ? flag : path, flag ? path : NULL);
-  REQUIRE(ready(out_fd, POLLIN, 9000));
+  REQUIRE(ready(out_fd, POLLIN, first_byte_ms(command)));
   size_t n = 0;
   for (;;) {
     REQUIRE(n < cap - 1);

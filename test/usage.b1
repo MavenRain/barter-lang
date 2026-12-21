@@ -1,0 +1,9 @@
+B1 1 direct check received - -
+B1 2 direct check challenge 0 1
+B1 3 direct check delivered 0 1
+B1 4 direct check received - -
+B1 5 direct check verify 0 1
+B1 6 direct check guest-refused 0 1
+B1 7 direct check submit 0 1
+B1 8 direct check confirmed 0 1
+B1 9 direct check delivered 0 1

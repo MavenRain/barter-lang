@@ -1,0 +1,38 @@
+-- The demo target supplies the public fixtures of examples/spend.lang,
+-- demoGenesis and the additional signatures from cryptotool.
+def demoThree : Height := htSucc ht2
+def demoFour : Height := htSucc demoThree
+def demoB : Intent := intent (token 1) (token 2) (seal Amount amt3) (seal Amount amt2) (seal Height htZero) amt4 (window ht1 ht1) ht2 nfB (key fxKey2) (sig fxDemoOwner2R fxDemoOwner2S)
+def demoBid : Quote := quote (seal Amount amt2) (key fxKey1)
+def demoOwners : Prod (Sum Unit Unit) (Sum Unit Unit) := pair (sgVrf (itOwner intentA) (itSig intentA) (itMsg intentA)) (sgVrf (itOwner demoB) (itSig demoB) (itMsg demoB))
+def demoQuotes : Prod (Sum Unit Unit) (Sum Unit Unit) := pair (open (Sum Unit Unit) (cross intentA quoteA ht2)) (open (Sum Unit Unit) (cross demoB demoBid ht2))
+def demoFloor : Path (Prod (Sum Unit Unit) (Sum Unit Unit)) demoQuotes (pair (inr unit) (inl unit)) := refl
+
+-- The deadline check precedes the fill certificate and share checks.
+-- The rejected attempt is outside the committed log.
+def demoExpired : Verdict Outcome := settle demoGenesis bookSpent demoB demoBid certOne demoThree (itStmt demoB) shareEmpty
+def demoExpiry : Path (Verdict Outcome) demoExpired (reject Outcome expired) := refl
+
+def demoNew : Members := mbCons (key fxKey1) (mbCons (key fxKey2) (mbCons (key fxKey3) mbNil))
+def demoChange : Amendment := amendment demoNew demoThree ht2 demoPairs demoPrices (root 9)
+def demoApproval : Certificate := certificate (smAmend (root 9) demoThree) (csCons (key fxKey1) (sig fxAmend1R fxAmend1S) (csCons (key fxKey2) (sig fxAmend2R fxAmend2S) csNil))
+def demoEntry : Entry := enAmend demoChange demoApproval demoThree
+def demoLog : Log :=
+  lgCons (enDeposit (key fxKey9) (token 2) amt3 htZero)
+    (lgCons (enDeposit (key fxKey7) (token 1) amt3 htZero)
+      (lgCons (enFill intentA quoteA certA ht2 shareA) (lgCons demoEntry lgNil)))
+def demoFold : Verdict Params := amendFold demoGenesis demoLog
+def demoState : Verdict GovState := govReplay demoGenesis (lgAmends demoLog)
+def demoG1 : Path (Verdict Params) (vdThen GovState Params demoState (fun (s : GovState) => accept Params (ssNext s))) demoFold := g1Fix demoGenesis demoLog
+
+-- Hold the fill statement fixed to isolate the admission threshold.
+def demoStmt : Statement := smFill (nullifier 3) demoFour
+def demoTwoSigs : Sigs := csCons (key fxKey1) (sig fxDemoFill1R fxDemoFill1S) (csCons (key fxKey2) (sig fxDemoFill2R fxDemoFill2S) csNil)
+def demoThreeSigs : Sigs := csCons (key fxKey3) (sig fxDemoFill3R fxDemoFill3S) demoTwoSigs
+def demoPermit : Height -> Sigs -> Verdict (Prod Height (Sum Unit Unit)) :=
+  fun (h : Height) (xs : Sigs) =>
+    vdThen GovState (Prod Height (Sum Unit Unit)) demoState (fun (s : GovState) =>
+      accept (Prod Height (Sum Unit Unit)) (pair (prT (gsCur s h)) (ctCheck (prMembers (gsCur s h)) (prT (gsCur s h)) demoStmt (certificate demoStmt xs))))
+def demoAt : Verdict (Prod Height (Sum Unit Unit)) := demoPermit demoThree demoTwoSigs
+def demoShort : Verdict (Prod Height (Sum Unit Unit)) := demoPermit demoFour demoTwoSigs
+def demoEnough : Verdict (Prod Height (Sum Unit Unit)) := demoPermit demoFour demoThreeSigs

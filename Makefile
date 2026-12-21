@@ -69,7 +69,7 @@ HEADERS = $(wildcard src/*.h src/front/*.h src/crypto/*.h src/barterd/*.h)
 
 build: build/langc build/fronttool build/pathtool build/notraptool build/barterd build/barterdtool build/wrktool build/wrkparamtool build/pricetool build/reporttool build/tfhetool build/bristoltool build/cryptotool build/poseidongen build/pairinggen
 build: build/membertool build/membertool-clang build/memberlive build/filloracle build/fillvectors build/hostcheck build/membergate
-build: build/fillparity build/fillsettle
+build: build/fillparity build/fillsettle build/barter-usage
 
 # Report the actual lists, including references through other variables.
 # Produce data with make itself, without evaluating the paths as commands.
@@ -103,13 +103,41 @@ build/mcpguest: test/mcp-guest.c $(MCP_CLIENT_HDR) src/mcp/json.c src/mcp/rpc.c 
 
 # The skill client talks to the ordinary compiler over pipes.
 MCP_SKILL = test/mcp-skill.c src/mcp/json.c
-build/mcpskill: $(MCP_SKILL) test/mcp-client.h src/mcp/json.h
+build/mcpskill: $(MCP_SKILL) test/mcp-client.h $(MCP_HDR)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o $@ $(MCP_SKILL)
 
 .PHONY: check-mcp-skill-clang
-check-mcp-skill-clang: $(MCP_SKILL) test/mcp-client.h src/mcp/json.h
+check-mcp-skill-clang: $(MCP_SKILL) test/mcp-client.h $(MCP_HDR)
 	$(CC) $(CLANG_FLAGS) $(MCP_SKILL)
+
+# Local agent walkthrough. Always regenerate the CLI observations from
+# the same bytes the two stdio clients send. A decimal fails before fmt.
+SKILL_CASES = literal read zero scale cross boundary prefix decimal law open
+SKILL_ORIGINAL = $(addprefix skill-source-,$(SKILL_CASES))
+SKILL_CANONICAL = $(addprefix skill-canon-,$(filter-out decimal,$(SKILL_CASES)))
+SKILL_CLIENT = build/mcpskill build/langc
+
+.PHONY: check-authoring skill-references $(SKILL_ORIGINAL) $(SKILL_CANONICAL)
+check-authoring: check-mcp-skill-clang skill-references $(SKILL_ORIGINAL) $(SKILL_CANONICAL)
+	@echo "Authoring passed for the Skill, CLI and both stdio profiles."
+
+skill-references: build/mcpskill build/langc SKILL.md
+	$(SKILL_CLIENT) fences
+	$(SKILL_CLIENT) references
+
+$(SKILL_ORIGINAL): skill-source-%: test/skill/%.lang build/mcpskill build/langc
+	@echo "Checking $<"
+	@$(SKILL_CLIENT) cli $* > build/$@.json
+	@$(SKILL_CLIENT) modern $* build/$@.json > build/$@.modern.jsonl
+	@$(SKILL_CLIENT) legacy $* build/$@.json > build/$@.legacy.jsonl
+
+$(SKILL_CANONICAL): skill-canon-%: test/skill/%.lang build/mcpskill build/langc
+	@echo "Formatting and rechecking $<"
+	@$(SKILL_CLIENT) fmt $* > build/$@.lang
+	@$(SKILL_CLIENT) cli $* build/$@.lang > build/$@.json
+	@$(SKILL_CLIENT) modern $* build/$@.json build/$@.lang > build/$@.modern.jsonl
+	@$(SKILL_CLIENT) legacy $* build/$@.json build/$@.lang > build/$@.legacy.jsonl
 
 # The reference client has its own domain parser and guest check. It
 # includes the hint table, but links no catalogue or server handlers.
@@ -253,7 +281,7 @@ build/membertool-clang: $(MEMBER_TOOL) $(MEMBER_HDR) build/member_pins.c | membe
 check-serve-clang: $(SERVE_SRC) $(SERVE_HDR) $(AUTHOR_SRC) $(AUTHOR_HDR) test/mcp-no-http.c
 	$(CC) $(CLANG_FLAGS) $(SERVE_SRC) $(AUTHOR_SRC) test/mcp-no-http.c
 
-check-clang: build/domain.c check-serve-clang
+check-clang: build/domain.c check-serve-clang check-usage-clang check-mcp-skill-clang check-demo-clang check-tokens-clang
 	$(CC) $(CLANG_FLAGS) $(SRC) $(MCP_SERVER) build/domain.c
 	$(CC) $(CLANG_FLAGS) $(FRONT_TOOL)
 	$(CC) $(CLANG_FLAGS) $(PATH_TOOL)
@@ -270,6 +298,25 @@ check-clang: build/domain.c check-serve-clang
 	$(CC) $(CLANG_FLAGS) $(BRISTOL_TOOL)
 	$(CC) $(CLANG_FLAGS) $(CRYPTO_TOOL)
 
+build/barter-usage: src/usage.c $(SERVE_HDR) $(MCP_HDR)
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o $@ $<
+
+build/usagetest: test/usage.c src/mcp/json.c src/mcp/json.h
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o $@ test/usage.c src/mcp/json.c
+
+.PHONY: check-usage-clang check-usage check-tokens-clang
+check-usage-clang: src/usage.c test/usage.c $(SERVE_HDR) $(MCP_HDR)
+	$(CC) $(CLANG_FLAGS) src/usage.c test/usage.c
+
+check-usage: build/barter-usage build/usagetest check-usage-clang
+	build/usagetest
+
+check-tokens-clang: test/tokens/check.c
+	$(CC) $(CLANG_FLAGS) test/tokens/check.c
+
+include test/demo/Rules.mk
 include test/serve/x402/Rules.mk
 
 check: require-x402-inputs build check-clang
@@ -278,6 +325,7 @@ check: require-x402-inputs build check-clang
 	build/fronttool
 	build/pathtool
 	build/wrkparamtool
+	$(MAKE) -j 1 check-usage
 	$(MAKE) -j 1 check-x402
 
 clean:

@@ -921,6 +921,21 @@ static void fx_sig(const char *name, unsigned n, const Fe *m) {
 /* The intentA message of examples/spend.lang: nf, tin, tout, st, ws, wl, dl. */
 static const uint64_t SC_INTENT[7] = {1u, 1u, 2u, 4u, 1u, 1u, 5u};
 
+/* Only fixed public test vectors for test/demo/scenario.lang. Keep the
+   domain fixture block and the existing first fill unchanged. */
+static void demo_fixtures(void) {
+  static PoseidonParams p;
+  static const uint64_t second[7] = {2u, 1u, 2u, 4u, 1u, 1u, 2u};
+  Fe m;
+  unsigned key;
+  poseidon_params(&p, &BN254_FR);
+  sc_msg_intent(&m, &p, second);
+  fx_sig("DemoOwner", 2u, &m);
+  sc_msg_pair(&m, &p, 0u, 3u, 4u);
+  for (key = 1u; key <= 3u; key++)
+    fx_sig("DemoFill", key, &m);
+}
+
 /* `cryptotool fixtures` (Q-S8b2-4 (a)): the fixture block of
    domain/domain.lang, the two @FIX@ lines too. test/gate.sh compares the
    block with this print. The keys 1, 2, 3, 4, 7 and 9 of the examples, and
@@ -8894,6 +8909,10 @@ int main(int argc, char **argv) {
     fixtures();
     return 0;
   }
+  if (argc == 2 && strcmp(argv[1], "demo-fixtures") == 0) {
+    demo_fixtures();
+    return fflush(stdout) || ferror(stdout) ? 1 : 0;
+  }
   if (argc == 2 && strcmp(argv[1], "pairing-fixtures") == 0) {
     pf_fixtures();
     return 0;
@@ -8903,7 +8922,7 @@ int main(int argc, char **argv) {
   if (argc == 2 && strcmp(argv[1], "noirguest") == 0)
     return noirguest_data();
   if (argc != 1) {
-    fputs("usage: cryptotool [fixtures | pairing-fixtures | noirkat DIR | noirguest]\n", stderr);
+    fputs("usage: cryptotool [fixtures | demo-fixtures | pairing-fixtures | noirkat DIR | noirguest]\n", stderr);
     return 2;
   }
   word_rows(&rng);

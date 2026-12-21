@@ -1,0 +1,28 @@
+def sale : Window := window (htSucc htZero) (htSucc htZero)
+
+def opening : Amount := amSucc (amSucc (amSucc (amSucc (amSucc amZero))))
+
+def minimum : Amount := amSucc (amSucc amZero)
+
+def clears : Height -> Amount -> Sum Unit Unit :=
+  fun (h : Height) (offer : Amount) => decayTest (wLen sale) (wStart sale) h offer opening minimum
+
+def QuoteRow : Type 0 := Prod Height (Prod (Sum Unit Unit) (Sum Unit Unit))
+
+def observe : Height -> Amount -> Amount -> QuoteRow :=
+  fun (h : Height) (x : Amount) (y : Amount) => pair h (pair (clears h x) (clears h y))
+
+def trial : Height -> Amount -> Amount -> QuoteRow :=
+  fun (h : Height) (x : Amount) (y : Amount) => observe (wClamp sale h) x y
+
+def before : QuoteRow := trial htZero (amSucc (amSucc (amSucc (amSucc amZero)))) opening
+
+def atStart : QuoteRow :=
+  trial (htSucc htZero) opening (amSucc (amSucc (amSucc (amSucc (amSucc (amSucc amZero))))))
+
+def inside : QuoteRow :=
+  trial (htSucc (htSucc htZero)) (amSucc (amSucc (amSucc amZero))) (amSucc (amSucc (amSucc (amSucc amZero))))
+
+def atEnd : QuoteRow := trial (htSucc (htSucc (htSucc htZero))) minimum (amSucc amZero)
+
+def after : QuoteRow := trial (htSucc (htSucc (htSucc (htSucc htZero)))) amZero minimum

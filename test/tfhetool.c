@@ -10,6 +10,7 @@
                           and the circuit; one `inr unit` (yes) or
                           `inl unit` (no) line for each vector, in the
                           order of test/tfhe/parity.lang
+     tfhetool quotes FILE  the two solver quotes from test/demo/scenario.lang
    The oracle is wl*so + hc*m + s*so <= wl*o + hc*so + s*m in exact unsigned
    128-bit arithmetic on two 64-bit halves (TinyCC has no 128-bit type).
    Wires: sealed o then m (amt_bits each, least significant bit first),
@@ -647,12 +648,29 @@ static int shape_defect(const char *file, const char *why) {
   return 1;
 }
 
+/* The two quotes in test/demo/scenario.lang, in solver order. Run the
+   exported gates, check them against the oracle, then print the wire bits
+   in the same representation as the guest compiler. */
+static int run_quotes(const char *file, const Circuit *k, uint64_t *val) {
+  static const Vec quotes[] = {{2, 1, 2, 3, 4, 2}, {2, 1, 2, 2, 4, 2}};
+  if (k->amt < 3 || k->ht < 2)
+    return shape_defect(file, "quotes require at least 3 amount and 2 height bits");
+  if (!run_vectors(file, k, quotes, 2, val, NULL))
+    return 1;
+  printf("pair (%s unit) (%s unit)\n", val[k->out] & 1 ? "inr" : "inl",
+         val[k->out] & 2 ? "inr" : "inl");
+  return 0;
+}
+
 static int run(const char *mode, const char *file, const Circuit *k) {
   uint64_t *val = calloc((size_t)k->inputs + k->gate_count, sizeof(uint64_t));
   int rc;
   if (val == NULL)
     return shape_defect(file, "no memory for the wires");
-  rc = strcmp(mode, "sim") == 0 ? run_sim(file, k, val) : run_guest(file, k, val);
+  if (!strcmp(mode, "quotes"))
+    rc = run_quotes(file, k, val);
+  else
+    rc = !strcmp(mode, "sim") ? run_sim(file, k, val) : run_guest(file, k, val);
   free(val);
   return rc;
 }
@@ -675,8 +693,8 @@ int main(int argc, char **argv) {
   char *buf;
   size_t len = 0;
   int rc;
-  if (argc != 3 || (strcmp(argv[1], "sim") != 0 && strcmp(argv[1], "guest") != 0)) {
-    fprintf(stderr, "usage: tfhetool sim FILE\n       tfhetool guest FILE\n");
+  if (argc != 3 || (strcmp(argv[1], "sim") && strcmp(argv[1], "guest") && strcmp(argv[1], "quotes"))) {
+    fprintf(stderr, "usage: tfhetool sim FILE\n       tfhetool guest FILE\n       tfhetool quotes FILE\n");
     return 2;
   }
   buf = read_all(argv[2], &len);

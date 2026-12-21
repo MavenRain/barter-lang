@@ -115,3 +115,43 @@ static int decode_record(char *line, size_t n, uint64_t expected, CountRecord *r
                        (CountEvent)event, height, (unsigned)price};
   return count_fields(*row);
 }
+
+/* The writer and the read-only usage report share these state transitions. */
+static int count_allows(const CountLog *book, CountRecord row) {
+  int disposition = row.event == COUNT_CONFIRMED || row.event == COUNT_DECLINED ||
+                    row.event == COUNT_UNRESOLVED;
+  const CountRecord *pending = &book->pending;
+  if (!count_fields(row)) return 0;
+  if (book->state == COUNT_READY) return !disposition;
+  return book->state == COUNT_SUBMITTED && disposition &&
+         row.transport == pending->transport && row.subject == pending->subject &&
+         row.height == pending->height && row.cents == pending->cents;
+}
+
+/* A submission needs headroom for every disposition. Only a confirmed
+   payment can add revenue. Failure here closes admission before I/O. */
+static int count_capacity(const CountLog *book, CountRecord row) {
+  if (book->sequence == UINT64_MAX || book->totals[row.event] == UINT64_MAX)
+    return 0;
+  if ((row.event == COUNT_SUBMIT || row.event == COUNT_CONFIRMED) &&
+      book->revenue_cents > UINT64_MAX - row.cents) return 0;
+  return row.event != COUNT_SUBMIT ||
+         (book->sequence < UINT64_MAX - 1 &&
+          book->totals[COUNT_CONFIRMED] != UINT64_MAX &&
+          book->totals[COUNT_DECLINED] != UINT64_MAX &&
+          book->totals[COUNT_UNRESOLVED] != UINT64_MAX);
+}
+
+static void count_commit(CountLog *book, CountRecord row, size_t bytes) {
+  ++book->sequence;
+  ++book->totals[row.event];
+  book->length += bytes;
+  if (row.event == COUNT_SUBMIT) {
+    book->pending = row;
+    book->state = COUNT_SUBMITTED;
+  } else if (book->state == COUNT_SUBMITTED) {
+    if (row.event == COUNT_CONFIRMED) book->revenue_cents += row.cents;
+    book->pending = (CountRecord){0};
+    book->state = row.event == COUNT_UNRESOLVED ? COUNT_HELD : COUNT_READY;
+  }
+}

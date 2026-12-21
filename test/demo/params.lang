@@ -1,0 +1,7 @@
+-- Four public fixture members. The first fill uses members 3 and 4.
+-- Members 1 and 2 sign the amendment at height 3.
+def demoMembers : Members := mbCons (key fxKey1) (mbCons (key fxKey2) (mbCons (key fxKey3) (mbCons (key fxKey4) mbNil)))
+def demoTwo : Height := htSucc (htSucc htZero)
+def demoPairs : Pairs := paCons (tradePair (token 1) (token 2)) paNil
+def demoPrices : Prices := prices (amSucc amZero) (amSucc (amSucc (amSucc (amSucc (amSucc amZero))))) pcMax
+def demoGenesis : Params := params demoMembers demoTwo demoTwo demoPairs demoPrices refl refl

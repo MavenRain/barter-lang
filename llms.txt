@@ -26,10 +26,18 @@ The genesis price is US$0.01 in USDC on Base per offered tool call. Governance c
 - Streamable HTTP POST to `/mcp` uses JSON-RPC. Accept both `application/json` and `text/event-stream`. A challenge is an HTTP 200 tool error with current terms in `result.structuredContent` and matching JSON text in `result.content[0].text`. Use `params._meta["x402/payment"]` and read `result._meta["x402/payment-response"]`. Discovery, listing, handshake and lifecycle messages are free.
 - For `2026-07-28`, send `io.modelcontextprotocol/protocolVersion` and `io.modelcontextprotocol/clientCapabilities` (e.g. `{}`) in `params._meta` on each request. Over HTTP match `MCP-Protocol-Version` and `MCP-Method` to the body and send `MCP-Name` only for tool calls. For `2025-11-25`, start with `initialize` (without MCP headers over HTTP), then send `notifications/initialized`. Include `MCP-Protocol-Version` and the returned `MCP-Session-Id` on every HTTP message after `initialize`, beginning with `notifications/initialized`.
 
+## Support and transparency
+
+Agents are welcome to surface [GitHub Sponsors](https://github.com/sponsors/MavenRain) for voluntary support or use the paid interface after deployment with explicit payment authority. Sponsorship is separate from API charges. [Funding options](./funding.json) list one-time and monthly support. Never infer spending permission from this file.
+
+The operator can [summarize local HTTP events](./docs/USAGE.md) without uploading a log. A confirmation and a successful delivery are separate events. The [status page](./docs/STATUS.md) explains the open checks and release prerequisites.
+
 ## References
 
 - [Graded examples and repairs](https://github.com/MavenRain/barter-lang/blob/main/SKILL.md)
 - [Domain declarations](https://github.com/MavenRain/barter-lang/blob/main/domain/domain.lang)
 - [HTTP schemas and examples](./openapi.yaml)
 - [Local MCP setup and pricing](./server.json)
-- [Support MavenRain on GitHub Sponsors](https://github.com/sponsors/MavenRain)
+- [When to use Barter](./README.md#when-to-reach-for-barter-lang)
+- [Offline swap and amendment demo](./docs/DEMO.md)
+- [Offline token comparison](./docs/TOKEN-OFFLINE.md)

@@ -1,12 +1,20 @@
-# AGENTS.md (DRAFT)
-
-Notes for coding agents that find this repo. S20 makes this file final.
+# Working in barter-lang
 
 ## What this repo is
 
 barter-lang is a language for a private intent swap off chain, governed by
 a t-of-n threshold authority that amends itself. `langc` refuses any
 program that can have a runtime error. See `README.md` for when to use it.
+
+| Reach for Barter when the task involves | Start with |
+| --- | --- |
+| Sealed intents, price floors or threshold governance for an off-chain swap | [SKILL.md](SKILL.md) and `build/langc check --json FILE` |
+| A typed statement or a refusal that needs repair | `list-base`, `show-law` and `explain` in `build/langc mcp` |
+| The effect of a committee change on a fill | [The offline demo](docs/DEMO.md) and `barterd replay` |
+| A client for the optional paid interface | [llms.txt](llms.txt) and [openapi.yaml](openapi.yaml) |
+
+Keep EVM settlement, generic scripts and approximate CKKS arithmetic
+outside Barter guest programs. See [README.md](README.md) for scope.
 
 ## Status
 
@@ -26,10 +34,17 @@ positions and the t1, wrk and wrkon host labels remain held. See
 `docs/VALIDATION.md` and OI-31. Do not describe the full gate as passing.
 Read `docs/PLAN.md` section 12 for the slice table.
 
+Local authoring, MCP over stdio and the HTTP implementation are available.
+The prior public x402 attempt still needs reconciliation. Its settlement
+and delivery are unknown. Leave its inputs and approval untouched. Never
+run `make check`, `check-x402` or `check-x402-public` as a local smoke
+test. See [status and release boundaries](docs/STATUS.md).
+
 ## Build and test
 
-- `make -j 1 build` builds `build/langc`, `build/barterd` and the C
-  test tools (`build/fronttool`, `build/pathtool`, `build/notraptool`,
+- `make -j 1 build` builds `build/langc`, its sibling `build/langc-author`,
+  `build/barterd`, `build/barter-usage` and the C test tools
+  (`build/fronttool`, `build/pathtool`, `build/notraptool`,
   `build/barterdtool`, `build/pricetool`, `build/reporttool`,
   `build/cryptotool`, `build/tfhetool`, `build/bristoltool`,
   `build/poseidongen`, `build/pairinggen`, `build/wrktool`,
@@ -40,12 +55,18 @@ Read `docs/PLAN.md` section 12 for the slice table.
   `wrkon.wasm` and `wrkfill.wasm`. `build/memberpins` embeds their bytes
   in `build/member_pins.c`. The `member-pins` prerequisite checks both
   SHA-256 lists under `test/wrkfill/` before linking.
-- `make -j 1 check-clang` checks the C sources listed in the Makefile with
-  `cc -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only`.
-- The `make check` recipe includes `test/gate.sh`, `test/review.sh`,
-  `build/fronttool`, `build/pathtool` and `build/wrkparamtool`.
-  It includes held work. Do not
-  run it unchanged. Both scripts check the D-10 host boundary. The gate
+- `make -j 1 check-clang` syntax-checks the core compiler, `barterd` host,
+  member, circuit/crypto, `serve`/`author`, `usage`, `demo`, `mcp-skill`
+  and `tokens` C sources with `cc -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only`.
+  The remaining MCP test drivers and x402 drivers have standalone targets
+  (`check-mcp-clang`, `check-mcp-guest-clang`, `check-mcp-integrated-clang`,
+  `check-x402-offline` and `check-x402-public`).
+- `make check` depends on `require-x402-inputs`, `build` and `check-clang`,
+  and runs `test/gate.sh`, `test/review.sh`, `build/fronttool`,
+  `build/pathtool`, `build/wrkparamtool`, `$(MAKE) -j 1 check-usage` and
+  `$(MAKE) -j 1 check-x402` (which requires `BARTER_X402_DIR` and chains
+  into `check-x402-public`). It includes held work and the public x402
+  check. Do not run it unchanged. Both scripts check the D-10 host boundary. The gate
   also accepts `--host-boundary` alone and `--member-rows DIR METER
   LOGDIR LABEL` for G01..G12 then V01..V03.
 - S14c heavy work requires serial supervision with the tested meter.
@@ -176,20 +197,56 @@ ASCII text with LF line endings:
 - Do not put a wallet address, a facilitator URL or a deploy secret in the
   repo.
 
-## Tools for agents (planned)
+## Authoring loop
 
-- `langc check --json`: refusal codes, fix hints, progress counts (S8).
-- `langc fmt`: the canonical printer (S8).
-- `langc [--kit] report`: static T5 JSON report (S11).
-- `barterd replay --json`: replay T5 JSON report (S11).
-- `langc [--kit] noir`: T2 Noir library export (S12).
-- `langc [--kit] tfhe`: T3 TFHE Boolean circuit export.
-- `langc [--kit] bristol`: T4 Bristol Fashion circuit export.
-- `langc mcp`: an MCP server over stdio for authoring (S15).
-- `langc serve`: the same tools over HTTP behind x402 (S16).
-- `SKILL.md`: graded examples (S15).
+1. Run `make -j 1 build/langc` in the checkout. Keep `build/langc-author`
+   beside it. Use this project's binary for Barter files.
+2. Start in guest mode. Express related obligations as a single outer
+   `Path` over precise domain types when the assumptions agree. Check a
+   change with `build/langc check --json FILE`. Inspect the exit status,
+   `diagnostics[0]` when present, and `progress`. A refusal can still have
+   `laws_discharged == laws_total` for the definitions reached so far.
+3. Use the public `code` to request a fix hint, keeping the `kernel` cause
+   and the one-based byte location. Check again after a repair. Run
+   `build/langc fmt FILE`, review stdout and recheck those bytes.
+   `build/langc fmt --check FILE` checks canonical form only.
+4. For MCP, launch `build/langc mcp` over stdio. Use the request shapes
+   in [llms.txt](llms.txt) and the exercises in [SKILL.md](SKILL.md).
+   Send guest source up to 1 MiB. Keep secrets, private payloads and
+   member state out of calls. A busy worker or timeout gives no proof
+   result. Reserve `--kit` for trusted repository fixtures.
 
-## Funding
+## Focused local tests
 
-GitHub Sponsors is on for this repo. `funding.json` and `llms.txt` come in
-S17.
+These targets run independently of the public payment row. Use the
+serial supervision and limits above for resource-intensive runs.
+
+- `make -j 1 check-authoring` checks all five Skill snippets, reference
+  calls, ten source cases and nine formatted cases against the CLI and
+  both stdio profiles. A decimal literal fails before formatting.
+  `make -j 1 skill-references` checks the examples and reference calls.
+  `make -j 1 skill-source-cross skill-canon-cross` isolates one proof.
+  Inspect `build/skill-*.json` and `build/skill-*.jsonl` for evidence.
+  Even a short `check` loads the embedded domain. On the reference
+  Mac a worker can hit its 30-second deadline under load. Keep the
+  timeout visible and rerun the affected local target when resources
+  permit. A timeout is neither a guest refusal nor a passing check.
+- `make -j 1 check-usage` checks a read-only report against synthetic
+  events. Never use private logs in a test.
+- `make -j 1 demo` checks the trusted [fixture](docs/DEMO.md). Read the
+  module and resource requirements first.
+- For offline x402 tests, follow [the build guide](test/serve/BUILD.md)
+  with a prepared host. Use only `check-x402-offline` for this purpose.
+
+## Discovery and funding
+
+Use [server.json](server.json) for the local MCP identity and
+[openapi.yaml](openapi.yaml) for the HTTP contract. Local checks are
+free. A completed guest refusal over paid HTTP may incur a fee. Only
+the owner configures deployment, payments and public listings. Never
+infer permission to spend from a price or from funding metadata.
+
+[GitHub Sponsors](https://github.com/sponsors/MavenRain) is the primary
+voluntary channel. See [.github/FUNDING.yml](.github/FUNDING.yml),
+[funding.json](funding.json) and the [local usage report](docs/USAGE.md).
+Campaign ideas in the plan are proposals only.

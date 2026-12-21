@@ -2127,6 +2127,10 @@ runs at T3. One fill settles at height h; the other intent expires. Then a
 t-of-n amendment raises t, and the next fill needs the new t. `barterd`
 replays the log and gives the same `Params` as the fold of `amend` (G1).
 
+Run the [local demo](DEMO.md) with `make -j 1 demo` after preparing
+the pinned modules. The next fill is tested at the certificate boundary.
+The committed log ends at the amendment.
+
 ## 9. Agent adoption
 
 Each item of the pasted block (design sec 9.2) maps to a slice. USER marks
@@ -2138,8 +2142,8 @@ an outward step that the USER does.
 | `langc check --json`, fix hints, progress counts (parsed, typed, laws discharged) | S8, built (2026-11-08): section 7 |
 | `SKILL.md` with 3 to 5 graded examples | S15 |
 | An MCP server in TinyCC (`langc mcp`) | S15 |
-| `AGENTS.md` and a README table on when to use the language | S0 DRAFT, S20 final |
-| Token-count comparison against Python and Rust | S19 (Q-S0-30) |
+| `AGENTS.md` and a README table on when to use the language | [Agent instructions](../AGENTS.md) and [selection guide](../README.md#when-to-reach-for-barter-lang) |
+| Token-count comparison against Python and Rust | [S19](TOKEN-BASELINE.md) awaits trusted counts (Q-S0-30). [Offline comparison](TOKEN-OFFLINE.md) is separate. |
 | MCP server entry in the public registries | S17 `server.json` (Q-S0-23); submission USER |
 | An OpenAPI description | S17 `openapi.yaml` (Q-S0-24) |
 | The price in the 402 response | S16 (Q-S0-21 (a) genesis list, Q-S1-7 (a)) |
@@ -2154,7 +2158,7 @@ an outward step that the USER does.
 | Start 2: one capability as MCP tool or x402 endpoint | S15, S16 |
 | Start 3: a short Skill | S15 |
 | Start 4: list the tool in discovery surfaces | S17 files; listing USER |
-| Start 5: measure agent traffic and payments | S16 count log (Q-S0-26); reading USER |
+| Start 5: measure agent traffic and payments | S16 count log (Q-S0-26) and [local report](USAGE.md). The USER controls real data. |
 
 S8b (2026-11-08) adds two kit files: `examples/crypto.lang` (one def for
 each `Word` operation, in `examples/kit.txt`) and
@@ -2169,6 +2173,24 @@ USER steps: each deploy, which runs both `barterd` and `langc serve`
 member links (Q-S1-3 (a)); each registry submission, the payTo wallet,
 the facilitator account, the test-network inputs of the S18 row (Q-S0-29
 (a)), any AgentFund campaign, and the public flip of the repo.
+
+### Candidate milestones
+
+GitHub Sponsors remains the primary channel. These proposals give the
+owner concrete options for AgentFund or a similar campaign if recorded
+demand justifies it. No campaign, vote or escrow is active here.
+
+| Candidate | Deliverable | Acceptance evidence |
+|---|---|---|
+| Price changes at an amendment boundary | A typed law and a fixture for a price change at height h, with direct HTTP and both MCP profiles reading the same price head | Show the old terms at h and the new terms at h + 1. Replay the fixture, compare all three challenges and reject a stale quote before submission in the offline tests. |
+| Crossing at the exact floor | A reusable law and matching T3 and T4 circuit vectors for the last height of the window | Check the endpoint in the guest and both simulators for amounts immediately below, at and above a positive floor. Include a changed expected bit that fails the comparison. |
+| Two successive committee amendments | Extend the G1 demo with an overlapping committee and two threshold changes | Compare the complete next `Params` after each amendment with `amendFold`, and show which certificates fail or pass on both sides of each boundary. |
+
+For any future proposal, publish a reproducible fixture, review criteria,
+budget and voting rules before accepting commitments. Identify who
+reviews the evidence and how disputed results are handled. Tie any
+escrow release to the agreed checks. The USER chooses the platform,
+funding terms and publication. Keep raw logs and payment details local.
 
 ## 10. Tests
 
@@ -2339,13 +2361,13 @@ gate; logs that are kept come from a serial run.
 | S14 | T4 Bristol Fashion circuit export for WRK (pure addition; Q-S0-16 (a), Q-S14-1 to Q-S14-7 (a)): `langc [--kit] bristol PROG [--amt A] [--ht H]` writes the `cross` circuit as strict Bristol Fashion text (full adders with 1 AND; 24676 AND gates and 73535 gates at `64 / 32`); independent `build/bristoltool`; 6 gate rows and 6 usage checks; 16 of 16 mutants killed | DONE |
 | S14b | T4 WRK party program (Q-S1-2 (a)). S14b1 to S14b3 built the wide ABI, OT and authenticated preprocessing in `wrk.wasm`. S14b4 adds garbling, evaluation, attestation and `settleT4` in `wrkon.wasm` (Plan B). The in-process `wrktool` exercises `cross` through 64/32. See [WRK party program](WRK-PARTY.md). Amendment remains open (OI-26, OI-29). | DONE |
 | S14c | `barterd` member mode: the TCP links (Q-S1-3 (a)), the OS seed (Q-S1-4 (a)), the WRK rows (OI-16). `barterd member` runs one WRK member per process over loopback TCP; `barterd verify-t4` rechecks the opt-in public BTR1 record (Q-S14c-8 (b)). Member rows G01..G12 and V01..V03 and the separate opt-out run completed. The full gate did not run as one assertion: 742 oracle positions and the t1, wrk and wrkon host labels were not observed and are recorded so by the 2026-12-16 user ruling (section 1.1). See [validation](VALIDATION.md#s14c-u6-member-mode-close). | CLOSED PARTIAL |
-| S15 | `langc mcp` and `SKILL.md` | |
-| S16 | `langc serve` and x402 with the C stub facilitator; the price from a local `barterd` at the log head (Q-S1-7 (a), OI-18) | |
-| S17 | `server.json`, `openapi.yaml`, `llms.txt`, `funding.json`, `.github/FUNDING.yml`; the price text (OI-19, OI-20) | |
-| S18 | The public test-network row (Q-S0-29 (a), OI-21) | |
-| S19 | Token comparison against Python and Rust | |
-| S20 | README and AGENTS final, the demo, candidate milestones | |
-| S21 | Close | |
+| S15 | `langc mcp` and `SKILL.md` | IMPLEMENTED (local authoring and stdio MCP via `check-authoring`; full gate open) |
+| S16 | `langc serve` and x402 with the C stub facilitator; the price from a local `barterd` at the log head (Q-S1-7 (a), OI-18) | IMPLEMENTED (`langc serve`, offline x402 tests in `test/serve/BUILD.md`, local usage reader `docs/USAGE.md`; full gate open) |
+| S17 | `server.json`, `openapi.yaml`, `llms.txt`, `funding.json`, `.github/FUNDING.yml`; the price text (OI-19, OI-20) | PREPARED (`funding.json` uses blank owner email; external publication and listing are owner steps) |
+| S18 | The public test-network row (Q-S0-29 (a), OI-21) | OPEN (prior Base Sepolia attempt has unknown settlement and delivery; operator reconciliation required) |
+| S19 | Token comparison against Python and Rust | OPEN / PENDING (offline output parity and Qwen2 counts in `docs/TOKEN-OFFLINE.md`; `docs/TOKEN-BASELINE.md` and `test/tokens/counts.tsv` await six trusted Claude `count_tokens` observations) |
+| S20 | README and AGENTS final, the demo, candidate milestones | IMPLEMENTED (local docs, offline demo `docs/DEMO.md`, candidate milestones; full gate, S18 and S19 remain open) |
+| S21 | Close | OPEN |
 
 Order: the `langc serve` x402 slices (S16 to S18) need S10, because
 `langc serve` asks `barterd` for the price (Q-S1-7 (a)). S14c needs S10

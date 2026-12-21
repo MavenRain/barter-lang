@@ -1,0 +1,62 @@
+def KeyImage : Type 0 := Sum Unit Unit
+
+def Choice : Type 0 := Sum Unit Unit
+
+def Mark : Type 0 := Sum Unit Unit
+
+def Decision : Type 0 := Sum Unit Unit
+
+def Ledger : Type 0 := Prod (KeyImage -> Mark) (Choice -> Size)
+
+def Step : Type 0 := Prod Decision Ledger
+
+def empty : Ledger := pair (fun (k : KeyImage) => inl unit) (fun (c : Choice) => sz0)
+
+def same : Sum Unit Unit -> Sum Unit Unit -> Sum Unit Unit :=
+  fun (x : Sum Unit Unit) (y : Sum Unit Unit) => either (fun (u : Unit) => y) (fun (u : Unit) => either (fun (v : Unit) => inr unit) (fun (v : Unit) => inl unit) y) x
+
+def mark : KeyImage -> Ledger -> KeyImage -> Mark :=
+  fun (k : KeyImage) (l : Ledger) (j : KeyImage) => either (fun (u : Unit) => inr unit) (fun (u : Unit) => first l j) (same j k)
+
+def bump : Choice -> Ledger -> Choice -> Size :=
+  fun (c : Choice) (l : Ledger) (d : Choice) => either (fun (u : Unit) => szS (second l d)) (fun (u : Unit) => second l d) (same d c)
+
+def cast : KeyImage -> Choice -> Ledger -> Step :=
+  fun (k : KeyImage) (c : Choice) (l : Ledger) => either (fun (u : Unit) => pair (inl unit) (pair (mark k l) (bump c l))) (fun (u : Unit) => pair (inr unit) l) (first l k)
+
+def keyA : KeyImage := inl unit
+
+def keyB : KeyImage := inr unit
+
+def yes : Choice := inl unit
+
+def no : Choice := inr unit
+
+def Row : Type 0 := Prod Decision (Prod Size Size)
+
+def observe : Step -> Row :=
+  fun (s : Step) => pair (first s) (pair (second (second s) yes) (second (second s) no))
+
+def initial : Step := cast keyA yes empty
+
+def changed : Step := cast keyA no (second initial)
+
+def other : Step := cast keyB yes (second changed)
+
+def firstCast : Row := observe initial
+
+def reuseCast : Row := observe changed
+
+def otherCast : Row := observe other
+
+def repeatCast : Row := observe (cast keyB yes (second other))
+
+def negative : Step := cast keyB no empty
+
+def replay : Step := cast keyB no (second negative)
+
+def freshPoll : Row := observe negative
+
+def duplicate : Row := observe replay
+
+def splitVote : Row := observe (cast keyA yes (second replay))
